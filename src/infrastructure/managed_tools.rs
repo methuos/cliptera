@@ -594,9 +594,10 @@ fn install(root: &Path, platform: &str) -> Result<(), String> {
             "yt-dlp",
         ]);
     // conda-forge's Windows FFmpeg has no libass; FFmpeg comes from
-    // `install_windows_ffmpeg` there.
+    // `install_windows_ffmpeg` there. libmpv needs vulkan-1.dll, which only
+    // some graphics drivers install.
     spec = if cfg!(windows) {
-        spec.arg("7zip")
+        spec.args(["7zip", "libvulkan-loader"])
     } else {
         spec.args(["ffmpeg[build=gpl*]", "mpv"])
     };

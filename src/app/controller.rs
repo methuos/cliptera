@@ -2645,7 +2645,9 @@ fn recent_range(
     let wanted_start = end.as_micros().saturating_sub(length.as_micros());
     let start = Timecode::from_micros(wanted_start.max(lower.as_micros()));
     let range = TimeRange::new(start, end).map_err(|e| e.to_string())?;
-    let shortfall = (wanted_start < lower.as_micros()).then(|| range.duration());
+    // Measured, not from `wanted_start`: that stops at 0 on a timeline
+    // starting there.
+    let shortfall = (range.duration() < length).then(|| range.duration());
     Ok((range, shortfall))
 }
 
@@ -4198,6 +4200,11 @@ mod tests {
         assert_eq!((range.start(), range.end(), short), (s(70), s(100), None));
         let (range, short) = recent_range(Some((s(90), s(100))), s(100), s(30)).unwrap();
         assert_eq!((range.start(), short), (s(90), Some(s(10))));
+        // A stream whose timeline starts at 0, played for less than asked.
+        let (range, short) = recent_range(Some((s(0), s(100))), s(8), s(60)).unwrap();
+        assert_eq!((range.start(), short), (s(0), Some(s(8))));
+        let (_, short) = recent_range(Some((s(0), s(100))), s(60), s(60)).unwrap();
+        assert_eq!(short, None);
         assert!(recent_range(None, s(5), s(15)).is_err());
     }
 
