@@ -67,8 +67,12 @@ installed beside the program for testers. The installer isn't code-signed yet.
 
 `bash packaging/release.sh [notes.md]` publishes the version in `Cargo.toml`:
 it checks that everything is committed and pushed and that the tag is new,
-builds the installer, and creates the GitHub release `v<version>` (a
-pre-release when the version has a `-beta`-style suffix) with the installer
-and its `.sha256` attached. Running Cliptera finds the release through the
+builds the installer, waits for the "Linux build and tests" run of the same
+commit and downloads its packages, and creates the GitHub release
+`v<version>` (a pre-release when the version has a `-beta`-style suffix) with
+the installer, the `.deb` and the `.tar.gz` attached, each with a `.sha256`.
+The Linux packages come from that CI run on Ubuntu 24.04 rather than from this
+machine, so they start on every system with glibc 2.39 or newer. The `.deb`
+writes a beta as `0.1.0~beta.1`, which Debian sorts before `0.1.0`. Running Cliptera finds the release through the
 GitHub API and offers it; the installer must keep its name
 `Cliptera-<version>-windows-x64-setup.exe` and GitHub's SHA-256 digest.

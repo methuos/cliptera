@@ -121,6 +121,27 @@ Emerald's green), the window uses a deeper shade of it; the logo and the swatch
 in Settings show it exactly. Every page keeps its own colour in every theme.
 Settings saved when "System" was still a choice open in Dark.
 
+## Download
+
+Every version is on the [releases page](https://github.com/methuos/cliptera/releases).
+On first start Cliptera downloads its media tools (FFmpeg, yt-dlp, mpv), so
+keep the internet on for a few minutes.
+
+- **Windows 10/11 (64-bit):** `Cliptera-<version>-windows-x64-setup.exe`.
+  Unsigned for now: at "Windows protected your PC" choose **More info → Run
+  anyway**. Later versions install themselves from inside the app.
+- **Ubuntu, Debian and Linux Mint:** `cliptera_<version>_amd64.deb`, installed
+  with `sudo apt install ./cliptera_<version>_amd64.deb`, then start Cliptera
+  from the applications menu.
+- **Other Linux (Fedora, Arch, openSUSE…):**
+  `cliptera-<version>-linux-x86_64.tar.gz`. Unpack it and run `bin/cliptera`;
+  `INSTALL.md` inside lists the system libraries it needs.
+
+The Linux packages are built on Ubuntu 24.04 and need glibc 2.39 or newer
+(Ubuntu 24.04, Debian 13, Fedora 40 and later). Each file has a `.sha256`
+beside it. On Linux, Cliptera says when a new version is out and opens its
+page; download it the same way.
+
 ## Building and running
 
 ```sh
@@ -244,8 +265,10 @@ SHA-256 GitHub publishes for it; it installs silently as Cliptera closes
 (`setup.exe /S /UPDATE`, plus `/RESTART` after **Restart to update**), keeping
 settings, tools and shortcuts. On other systems the card opens the release
 page. To publish a version: raise `version` in `Cargo.toml`, commit and push,
-then run `bash packaging/release.sh [notes.md]`. It builds the installer and
-creates the release (a pre-release for betas) with the installer attached.
+then run `bash packaging/release.sh [notes.md]`. It builds the installer,
+waits for GitHub's Linux build and tests of the same commit, and creates the
+release (a pre-release for betas) with the installer and the Linux `.deb` and
+`.tar.gz` attached.
 
 ### Known limitations
 

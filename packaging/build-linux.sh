@@ -21,6 +21,8 @@ tar -C "$staging" -czf "$destination/$name.tar.gz" "$name"
 if command -v dpkg-deb >/dev/null && [[ "$arch" == x86_64 || "$arch" == aarch64 ]]; then
     debarch=amd64
     [[ "$arch" != aarch64 ]] || debarch=arm64
+    # Debian sorts 0.1.0~beta.1 before 0.1.0; with a hyphen it would come after.
+    debversion=${version/-/\~}
     deb="$staging/deb"
     mkdir -p "$deb/DEBIAN" "$deb/usr" "$deb/usr/share/doc/cliptera"
     cp -a "$package/bin" "$package/share" "$deb/usr/"
@@ -29,7 +31,7 @@ if command -v dpkg-deb >/dev/null && [[ "$arch" == x86_64 || "$arch" == aarch64 
     cp -a "$package/docs" "$deb/usr/share/doc/cliptera/"
     cat > "$deb/DEBIAN/control" <<EOF
 Package: cliptera
-Version: $version
+Version: $debversion
 Architecture: $debarch
 Maintainer: Cliptera contributors
 Section: video
