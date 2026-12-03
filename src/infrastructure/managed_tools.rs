@@ -262,11 +262,20 @@ struct Asset {
     digest: Option<String>,
 }
 fn release(client: &Client, repo: &str) -> Result<Release, String> {
-    client
+    let mut request = client
         .get(format!(
             "https://api.github.com/repos/{repo}/releases/latest"
         ))
-        .timeout(Duration::from_secs(20))
+        .timeout(Duration::from_secs(20));
+    // Anonymous requests share a small hourly allowance per address, which
+    // CI machines use up. Only sent to the GitHub API, and only when set.
+    if let Some(token) = std::env::var("CLIPTERA_GITHUB_TOKEN")
+        .ok()
+        .filter(|token| !token.is_empty())
+    {
+        request = request.bearer_auth(token);
+    }
+    request
         .send()
         .and_then(|r| r.error_for_status())
         .and_then(|r| r.json())

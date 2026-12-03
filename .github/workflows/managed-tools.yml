@@ -16,8 +16,10 @@ jobs:
     env:
       CARGO_BUILD_JOBS: 2
       CARGO_PROFILE_DEV_DEBUG: 0
+      # Shared runners use up GitHub's API allowance for anonymous requests.
+      CLIPTERA_GITHUB_TOKEN: ${{ github.token }}
     steps:
-      - uses: actions/checkout@v4
+      - uses: actions/checkout@v7
       - name: Private tools folder
         shell: python
         run: |
@@ -69,7 +71,7 @@ jobs:
           HTTP_PROXY: http://127.0.0.1:9
           ALL_PROXY: http://127.0.0.1:9
         run: target/debug/cliptera --prepare-tools
-      - uses: actions/upload-artifact@v4
+      - uses: actions/upload-artifact@v7
         with:
           name: cliptera-native-${{ runner.os }}-${{ runner.arch }}
           path: |

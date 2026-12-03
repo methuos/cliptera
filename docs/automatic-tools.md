@@ -37,6 +37,9 @@ is built without libass, which subtitles, Edit texts and Studio names need.
 Every installation checks that FFmpeg has the `ass` filter, and FFmpeg is
 downloaded again only when a newer build is published.
 Bootstrap/release downloads must match the release asset's SHA-256 digest.
+Release lookups use GitHub's API, which allows 60 anonymous requests an hour
+per address; when `CLIPTERA_GITHUB_TOKEN` is set (CI does), it is sent to
+`api.github.com` only, to use the token's allowance instead.
 HTTPS certificate verification remains enabled and uses the OS trust store.
 Package/archive license files are retained in the installed runtime.
 
