@@ -73,57 +73,65 @@ impl LiveServer {
                     std::thread::sleep(Duration::from_millis(5));
                     continue;
                 };
-                // On macOS a connection takes over the listener's non-blocking
-                // mode, and a long answer would stop as soon as the buffer fills.
-                stream.set_nonblocking(false).unwrap();
-                stream
-                    .set_read_timeout(Some(Duration::from_secs(2)))
-                    .unwrap();
-                let mut request = Vec::new();
-                let mut buffer = [0u8; 2048];
-                while !request.windows(4).any(|w| w == b"\r\n\r\n") {
-                    match stream.read(&mut buffer) {
-                        Ok(0) | Err(_) => break,
-                        Ok(n) => request.extend_from_slice(&buffer[..n]),
+                // The stream's clock, read when the request comes in.
+                let elapsed = start.elapsed() - held;
+                let (refuse, over, hls) = (refuse.clone(), over.clone(), hls.clone());
+                // Each answer on its own: a player fetches the playlist while
+                // a segment is still on its way to it.
+                std::thread::spawn(move || {
+                    // On macOS a connection takes over the listener's
+                    // non-blocking mode, and a long answer would stop as soon as
+                    // the buffer fills.
+                    if stream.set_nonblocking(false).is_err() {
+                        return;
                     }
-                }
-                let request = String::from_utf8_lossy(&request).into_owned();
-                let path = request.split_whitespace().nth(1).unwrap_or("/");
-                let body = if refuse.load(Ordering::Relaxed) {
-                    None
-                } else if path.starts_with("/live.m3u8") {
-                    let sent = 15 + (start.elapsed() - held).as_secs();
-                    let end = sent.min(u64::from(seconds) - 1);
-                    let first = end.saturating_sub(10);
-                    let mut list = format!(
-                        "#EXTM3U\n#EXT-X-VERSION:3\n#EXT-X-TARGETDURATION:2\n\
-                         #EXT-X-MEDIA-SEQUENCE:{first}\n"
-                    );
-                    for n in first..end {
-                        list.push_str(&format!("#EXTINF:1.0,\nseg{n:03}.ts\n"));
+                    let _ = stream.set_read_timeout(Some(Duration::from_secs(2)));
+                    let mut request = Vec::new();
+                    let mut buffer = [0u8; 2048];
+                    while !request.windows(4).any(|w| w == b"\r\n\r\n") {
+                        match stream.read(&mut buffer) {
+                            Ok(0) | Err(_) => break,
+                            Ok(n) => request.extend_from_slice(&buffer[..n]),
+                        }
                     }
-                    if over.load(Ordering::Relaxed) {
-                        list.push_str("#EXT-X-ENDLIST\n");
-                    }
-                    Some(("application/vnd.apple.mpegurl", list.into_bytes()))
-                } else {
-                    std::fs::read(hls.join(path.trim_start_matches('/')))
-                        .ok()
-                        .map(|bytes| ("video/mp2t", bytes))
-                };
-                let _ = match body {
-                    Some((kind, bytes)) => write!(
-                        stream,
-                        "HTTP/1.1 200 OK\r\nContent-Type: {kind}\r\nContent-Length: {}\r\n\
-                         Connection: close\r\n\r\n",
-                        bytes.len()
-                    )
-                    .and_then(|()| stream.write_all(&bytes)),
-                    None => write!(
-                        stream,
-                        "HTTP/1.1 404 Not Found\r\nContent-Length: 0\r\nConnection: close\r\n\r\n"
-                    ),
-                };
+                    let request = String::from_utf8_lossy(&request).into_owned();
+                    let path = request.split_whitespace().nth(1).unwrap_or("/");
+                    let body = if refuse.load(Ordering::Relaxed) {
+                        None
+                    } else if path.starts_with("/live.m3u8") {
+                        let sent = 15 + elapsed.as_secs();
+                        let end = sent.min(u64::from(seconds) - 1);
+                        let first = end.saturating_sub(10);
+                        let mut list = format!(
+                            "#EXTM3U\n#EXT-X-VERSION:3\n#EXT-X-TARGETDURATION:2\n\
+                             #EXT-X-MEDIA-SEQUENCE:{first}\n"
+                        );
+                        for n in first..end {
+                            list.push_str(&format!("#EXTINF:1.0,\nseg{n:03}.ts\n"));
+                        }
+                        if over.load(Ordering::Relaxed) {
+                            list.push_str("#EXT-X-ENDLIST\n");
+                        }
+                        Some(("application/vnd.apple.mpegurl", list.into_bytes()))
+                    } else {
+                        std::fs::read(hls.join(path.trim_start_matches('/')))
+                            .ok()
+                            .map(|bytes| ("video/mp2t", bytes))
+                    };
+                    let _ = match body {
+                        Some((kind, bytes)) => write!(
+                            stream,
+                            "HTTP/1.1 200 OK\r\nContent-Type: {kind}\r\nContent-Length: {}\r\n\
+                             Connection: close\r\n\r\n",
+                            bytes.len()
+                        )
+                        .and_then(|()| stream.write_all(&bytes)),
+                        None => write!(
+                            stream,
+                            "HTTP/1.1 404 Not Found\r\nContent-Length: 0\r\nConnection: close\r\n\r\n"
+                        ),
+                    };
+                });
             }
         });
         Self {
