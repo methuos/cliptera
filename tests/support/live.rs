@@ -73,6 +73,9 @@ impl LiveServer {
                     std::thread::sleep(Duration::from_millis(5));
                     continue;
                 };
+                // On macOS a connection takes over the listener's non-blocking
+                // mode, and a long answer would stop as soon as the buffer fills.
+                stream.set_nonblocking(false).unwrap();
                 stream
                     .set_read_timeout(Some(Duration::from_secs(2)))
                     .unwrap();
