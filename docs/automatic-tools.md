@@ -16,7 +16,7 @@ is ready at once.
 | --- | --- |
 | Linux x86_64 / aarch64 | conda-forge FFmpeg GPL build, yt-dlp, mpv/libmpv |
 | macOS Intel / Apple Silicon | conda-forge FFmpeg GPL build, yt-dlp, mpv/libmpv |
-| Windows x86_64 | conda-forge FFmpeg GPL build, yt-dlp, 7zip; shinchiro libmpv development archive |
+| Windows x86_64 | yt-dlp and 7zip from conda-forge; BtbN FFmpeg GPL shared build; shinchiro libmpv development archive |
 
 Windows ARM64 and 32-bit targets do not yet have automatic provisioning.
 Native GUI/system library requirements still apply. The cross-platform CI
@@ -31,6 +31,11 @@ The installer downloads micromamba from the official
 media packages exclusively from conda-forge, with its package integrity checks.
 The Windows shared library comes from `shinchiro/mpv-winbuild-cmake`, linked
 by mpv.io's installation page; player-only Windows archives omit libmpv.
+Windows FFmpeg comes from `BtbN/FFmpeg-Builds` (the newest release-branch
+`win64-gpl-shared` build), linked by ffmpeg.org: conda-forge's Windows FFmpeg
+is built without libass, which subtitles, Edit texts and Studio names need.
+Every installation checks that FFmpeg has the `ass` filter, and FFmpeg is
+downloaded again only when a newer build is published.
 Bootstrap/release downloads must match the release asset's SHA-256 digest.
 HTTPS certificate verification remains enabled and uses the OS trust store.
 Package/archive license files are retained in the installed runtime.
@@ -46,7 +51,8 @@ Package/archive license files are retained in the installed runtime.
   `tools/background-update.log`). It skips itself if another instance is
   running. There is no system service.
 - "Latest" means the newest compatible version published by the selected
-  source. conda-forge can lag upstream; Windows libmpv uses rolling builds.
+  source. conda-forge can lag upstream; Windows FFmpeg and libmpv use rolling
+  builds.
   Internet availability, upstream packaging and API compatibility still matter.
 - A process lock prevents updates while another managed Cliptera instance
   holds the runtime. The next eligible startup checks again.

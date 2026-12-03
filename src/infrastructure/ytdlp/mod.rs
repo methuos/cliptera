@@ -12,13 +12,13 @@ use std::time::Duration;
 pub use json::{classify_error, parse_info};
 
 use super::{
-    auto_edit::filter_path,
+    auto_edit::{filter_path, CAPTION_FONT},
     job_process,
     output::{self, OutputWorkspace},
 };
 use crate::domain::media::Rational;
 use crate::domain::source::{RemoteMediaInfo, SourceUrl};
-use crate::domain::studio::names_ass;
+use crate::domain::studio::{names_ass, NAMES_FILE};
 use crate::domain::{StudioComposition, StudioCrop, Timecode};
 use crate::infrastructure::process::{self, ProcessError, ProcessSpec};
 use crate::services::background::BoxFuture;
@@ -627,11 +627,15 @@ pub async fn export_cached(
             .to_str()
             .unwrap_or("clip.mp4"),
     );
+    // The names and their font, alone in a folder: FFmpeg reads all of it.
+    let names = tempfile::tempdir().map_err(|e| format!("Cannot write the names: {e}"))?;
     let username = match studio.as_ref().and_then(|s| names_ass(&s.username)) {
         Some(document) => {
-            let path = work.path("names.ass");
-            std::fs::write(&path, document).map_err(|e| format!("Cannot write the names: {e}"))?;
-            Some(filter_path(&path))
+            let write = |name: &str, bytes: &[u8]| std::fs::write(names.path().join(name), bytes);
+            write(NAMES_FILE, document.as_bytes())
+                .and_then(|()| write("names.ttf", CAPTION_FONT))
+                .map_err(|e| format!("Cannot write the names: {e}"))?;
+            Some(filter_path(names.path()))
         }
         None => None,
     };

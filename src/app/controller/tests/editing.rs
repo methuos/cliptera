@@ -526,7 +526,7 @@ fn deleting_the_original_neither_breaks_the_edit_nor_the_next_export() {
     assert!(h.controller.state.edit.status.starts_with("Saved "));
 
     // Another video saved under the freed name is a new one.
-    std::fs::write(&file, b"something else, and longer than before").unwrap();
+    std::fs::write(&file, b"something else, and longer than the fake video was").unwrap();
     h.controller.saved_to_edit(std::slice::from_ref(&file));
     h.imported();
     assert_eq!(h.controller.state.edit.project.assets.len(), 2);

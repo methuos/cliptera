@@ -5,7 +5,7 @@
 
 use serde::{Deserialize, Serialize};
 
-use super::captions::clean;
+use super::captions::{clean, FONT};
 
 #[derive(Debug, Clone, Copy, PartialEq, Serialize, Deserialize)]
 #[serde(default)]
@@ -46,12 +46,15 @@ impl StudioCrop {
     }
 
     /// Filter graph composing the face-cam above gameplay at 1080×1920.
-    /// `names` is the escaped path of the document made by [`names_ass`],
-    /// drawn over the sides of the webcam area. The webcam's size is the
-    /// same with and without it.
+    /// `names` is the escaped path of a folder holding [`NAMES_FILE`], made
+    /// by [`names_ass`], and its font and nothing else: FFmpeg reads every
+    /// file there. They are drawn over the sides of the webcam area, whose
+    /// size is the same with and without them.
     pub fn filter(self, input: &str, output: &str, names: Option<&str>) -> String {
         let crop = Self::new(self.x, self.y, self.width, self.height);
-        let names = names.map_or(String::new(), |path| format!(",ass=filename={path}"));
+        let names = names.map_or(String::new(), |dir| {
+            format!(",ass=filename={dir}/{NAMES_FILE}:fontsdir={dir}")
+        });
         // Video needs even edges. Odd ones move inwards, so no line of
         // gameplay shows beside the webcam.
         let low = |size, at: f32| format!("ceil({size}*{at}/2-0.01)*2");
@@ -235,6 +238,9 @@ pub fn clean_username(text: &str) -> String {
         .to_owned()
 }
 
+/// The document of [`names_ass`] in the folder given to [`StudioCrop::filter`].
+pub const NAMES_FILE: &str = "names.ass";
+
 /// ASS document for the 1080×480 webcam area: `username` up the left side and
 /// the Cliptera logo and name down the right. `None` without a username.
 pub fn names_ass(username: &str) -> Option<String> {
@@ -262,7 +268,7 @@ pub fn names_ass(username: &str) -> Option<String> {
          [V4+ Styles]\nFormat: Name, Fontname, Fontsize, PrimaryColour, SecondaryColour, \
          OutlineColour, BackColour, Bold, Italic, Underline, StrikeOut, ScaleX, ScaleY, Spacing, \
          Angle, BorderStyle, Outline, Shadow, Alignment, MarginL, MarginR, MarginV, Encoding\n\
-         Style: Name,Sans,{size},&H00FFFFFF,&H00FFFFFF,&H00000000,&H00000000,-1,0,0,0,100,100,0,\
+         Style: Name,{FONT},{size},&H00FFFFFF,&H00FFFFFF,&H00000000,&H00000000,-1,0,0,0,100,100,0,\
          0,1,3,0,5,0,0,0,-1\n\n\
          [Events]\nFormat: Layer, Start, End, Style, Name, MarginL, MarginR, MarginV, Effect, Text\n"
     );
@@ -297,8 +303,11 @@ mod tests {
     fn names_never_change_the_webcam_size() {
         let crop = StudioCrop::default();
         let plain = crop.filter("0:v", "v", None);
-        let named = crop.filter("0:v", "v", Some("/tmp/n.ass"));
-        assert_eq!(named.replace(",ass=filename=/tmp/n.ass", ""), plain);
+        let named = crop.filter("0:v", "v", Some("/tmp/n"));
+        assert_eq!(
+            named.replace(",ass=filename=/tmp/n/names.ass:fontsdir=/tmp/n", ""),
+            plain
+        );
         assert_ne!(named, plain);
     }
 

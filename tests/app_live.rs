@@ -92,10 +92,13 @@ fn a_live_stream_is_clipped_recorded_and_made_vertical() {
     let range = rig.app.with_state(|s| s.selection).unwrap();
     assert!(range.duration().as_secs_f64() > 7.0);
     assert!(rig.app.with_state(|s| s.saving_live()));
+    // Some players keep the stream's whole minute; then nothing is missing.
     let notice = rig.app.with_state(|s| s.selection_notice.clone());
-    assert!(
+    let kept = range.duration().as_secs_f64();
+    assert_eq!(
         notice.as_deref().is_some_and(|n| n.starts_with("Only 0:")),
-        "{notice:?}"
+        kept < 59.9,
+        "{kept:.1}s kept: {notice:?}"
     );
     rig.shot("live-typed");
     // Nothing is locked meanwhile: 9:16 is shown as soon as the footage is

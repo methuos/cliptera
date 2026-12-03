@@ -572,8 +572,13 @@ fn install(root: &Path, platform: &str) -> Result<(), String> {
     let env = root.join("env");
     let existing = env.join("conda-meta/history").exists();
     tracing::info!(
-        "Media tools: {} FFmpeg and yt-dlp from conda-forge (several minutes)",
-        if existing { "updating" } else { "installing" }
+        "Media tools: {} {} from conda-forge (several minutes)",
+        if existing { "updating" } else { "installing" },
+        if cfg!(windows) {
+            "yt-dlp"
+        } else {
+            "FFmpeg and yt-dlp"
+        }
     );
     let mut spec = ProcessSpec::new(&manager)
         .args(["--no-rc", "--root-prefix"])
@@ -586,13 +591,20 @@ fn install(root: &Path, platform: &str) -> Result<(), String> {
             "--channel",
             "conda-forge",
             "--strict-channel-priority",
-            "ffmpeg[build=gpl*]",
             "yt-dlp",
         ]);
-    spec = spec.arg(if cfg!(windows) { "7zip" } else { "mpv" });
+    // conda-forge's Windows FFmpeg has no libass; FFmpeg comes from
+    // `install_windows_ffmpeg` there.
+    spec = if cfg!(windows) {
+        spec.arg("7zip")
+    } else {
+        spec.args(["ffmpeg[build=gpl*]", "mpv"])
+    };
     run(&spec, Duration::from_secs(15 * 60))?;
     #[cfg(windows)]
     {
+        tracing::info!("Media tools: downloading FFmpeg");
+        install_windows_ffmpeg(&client, root)?;
         tracing::info!("Media tools: downloading the mpv player library");
         install_windows_mpv(&client, root)?;
     }
@@ -608,9 +620,36 @@ fn install(root: &Path, platform: &str) -> Result<(), String> {
         runtime_environment(&mut command, &bins, &library)?;
         run_command(&mut command, Duration::from_secs(30))?;
     }
+    draws_subtitles(&bins, &library)?;
     verify_in_child(root)?;
     tracing::info!("Cliptera media tools are installed and verified");
     Ok(())
+}
+
+/// Subtitles, Edit texts and Studio names are drawn by FFmpeg's `ass` filter.
+fn draws_subtitles(bins: &[PathBuf], library: &Path) -> Result<(), String> {
+    let ffmpeg = find_executable(bins, "ffmpeg").ok_or("Missing ffmpeg")?;
+    let mut command = ProcessSpec::new(ffmpeg)
+        .args(["-hide_banner", "-filters"])
+        .to_command();
+    runtime_environment(&mut command, bins, library)?;
+    let output = command
+        .stdin(Stdio::null())
+        .stderr(Stdio::null())
+        .output()
+        .map_err(|e| e.to_string())?;
+    if has_filter(&String::from_utf8_lossy(&output.stdout), "ass") {
+        Ok(())
+    } else {
+        Err("This FFmpeg cannot draw subtitles (it was built without libass)".into())
+    }
+}
+
+/// Whether `ffmpeg -filters` lists `name`: ` .. ass   V->V   Render ASS…`.
+fn has_filter(listing: &str, name: &str) -> bool {
+    listing
+        .lines()
+        .any(|line| line.split_whitespace().nth(1) == Some(name))
 }
 fn runtime_environment(
     command: &mut std::process::Command,
@@ -730,6 +769,7 @@ fn layout(root: &Path) -> Result<(Vec<PathBuf>, PathBuf), String> {
     let env = root.join("env");
     let dirs = if cfg!(windows) {
         vec![
+            root.join("ffmpeg/bin"),
             env.join("Library/bin"),
             env.join("Scripts"),
             env.clone(),
@@ -742,6 +782,10 @@ fn layout(root: &Path) -> Result<(Vec<PathBuf>, PathBuf), String> {
         if find_executable(&dirs, name).is_none() {
             return Err(format!("Managed {name} is not installed"));
         }
+    }
+    // Earlier versions used conda-forge's FFmpeg, which can't draw subtitles.
+    if cfg!(windows) && find_executable(&dirs[..1], "ffmpeg").is_none() {
+        return Err("Managed FFmpeg with subtitles is not installed".into());
     }
     let library = if cfg!(windows) {
         root.join("mpv/libmpv-2.dll")
@@ -773,6 +817,65 @@ fn install_windows_mpv(client: &Client, root: &Path) -> Result<(), String> {
     let archive = root.join("mpv.7z");
     download(client, asset, &archive)?;
     let stage = tempfile::tempdir_in(root).map_err(|e| e.to_string())?;
+    extract(root, &archive, stage.path())?;
+    if !stage.path().join("libmpv-2.dll").is_file() {
+        return Err("Archive contains no libmpv-2.dll".into());
+    }
+    replace_folder(stage.path(), &root.join("mpv"))?;
+    let _ = fs::remove_file(archive);
+    Ok(())
+}
+
+/// FFmpeg with libass, from the Windows builds linked by ffmpeg.org. Not
+/// downloaded again while the installed build is the newest.
+#[cfg(windows)]
+fn install_windows_ffmpeg(client: &Client, root: &Path) -> Result<(), String> {
+    let release = release(client, "BtbN/FFmpeg-Builds")?;
+    let asset = windows_ffmpeg(&release.assets).ok_or("Missing Windows FFmpeg build")?;
+    let digest = asset.digest.clone().unwrap_or_default();
+    let target = root.join("ffmpeg");
+    let current = fs::read_to_string(target.join("cliptera-build")).is_ok_and(|d| d == digest);
+    if current && target.join("bin/ffmpeg.exe").is_file() {
+        tracing::info!("Media tools: FFmpeg is up to date");
+        return Ok(());
+    }
+    let archive = root.join("ffmpeg.zip");
+    download(client, asset, &archive)?;
+    let stage = tempfile::tempdir_in(root).map_err(|e| e.to_string())?;
+    extract(root, &archive, stage.path())?;
+    // The archive holds one folder, named like itself.
+    let folder = fs::read_dir(stage.path())
+        .map_err(|e| e.to_string())?
+        .filter_map(Result::ok)
+        .map(|entry| entry.path())
+        .find(|dir| dir.join("bin/ffmpeg.exe").is_file() && dir.join("bin/ffprobe.exe").is_file())
+        .ok_or("Archive contains no ffmpeg.exe")?;
+    fs::write(folder.join("cliptera-build"), &digest).map_err(|e| e.to_string())?;
+    replace_folder(&folder, &target)?;
+    let _ = fs::remove_file(archive);
+    Ok(())
+}
+
+/// The newest release build, as programs and their DLLs:
+/// `ffmpeg-n9.1-latest-win64-gpl-shared-9.1.zip`.
+#[cfg(any(windows, test))]
+fn windows_ffmpeg(assets: &[Asset]) -> Option<&Asset> {
+    assets
+        .iter()
+        .filter_map(|asset| {
+            let name = asset.name.strip_prefix("ffmpeg-n")?.strip_suffix(".zip")?;
+            let (version, again) = name.split_once("-latest-win64-gpl-shared-")?;
+            let mut parts = version.split('.').map(|part| part.parse::<u32>().ok());
+            let key = (parts.next()??, parts.next().unwrap_or(Some(0))?);
+            (version == again && parts.next().is_none()).then_some((key, asset))
+        })
+        .max_by_key(|(key, _)| *key)
+        .map(|(_, asset)| asset)
+}
+
+/// Unpacks with the 7-Zip installed alongside yt-dlp.
+#[cfg(windows)]
+fn extract(root: &Path, archive: &Path, into: &Path) -> Result<(), String> {
     let env = root.join("env");
     let extractor = [
         env.join("Library/bin/7z.exe"),
@@ -785,34 +888,68 @@ fn install_windows_mpv(client: &Client, root: &Path) -> Result<(), String> {
     run(
         &ProcessSpec::new(extractor)
             .args(["x", "-y"])
-            .arg(&archive)
-            .arg(format!("-o{}", stage.path().display())),
-        Duration::from_secs(60),
-    )?;
-    if !stage.path().join("libmpv-2.dll").is_file() {
-        return Err("Archive contains no libmpv-2.dll".into());
-    }
-    let target = root.join("mpv");
-    let old = root.join("mpv-old");
+            .arg(archive)
+            .arg(format!("-o{}", into.display())),
+        Duration::from_secs(120),
+    )
+}
+
+/// Puts `new` in place of `target`, keeping the old one if that fails.
+#[cfg(windows)]
+fn replace_folder(new: &Path, target: &Path) -> Result<(), String> {
+    let mut old = target.as_os_str().to_owned();
+    old.push("-old");
+    let old = PathBuf::from(old);
     if old.exists() {
         fs::remove_dir_all(&old).map_err(|e| e.to_string())?;
     }
     if target.exists() {
-        fs::rename(&target, &old).map_err(|e| e.to_string())?;
+        fs::rename(target, &old).map_err(|e| e.to_string())?;
     }
-    if let Err(error) = fs::rename(stage.path(), &target) {
+    if let Err(error) = fs::rename(new, target) {
         if old.exists() {
-            let _ = fs::rename(&old, &target);
+            let _ = fs::rename(&old, target);
         }
         return Err(error.to_string());
     }
-    let _ = fs::remove_file(archive);
     Ok(())
 }
 
 #[cfg(test)]
 mod tests {
     use super::*;
+    #[test]
+    fn the_newest_windows_ffmpeg_release_build_is_chosen() {
+        let assets: Vec<Asset> = [
+            "ffmpeg-master-latest-win64-gpl-shared.zip",
+            "ffmpeg-n8.1-latest-win64-gpl-shared-8.1.zip",
+            "ffmpeg-n9.1-latest-win64-gpl-9.1.zip",
+            "ffmpeg-n10.0-latest-win64-gpl-shared-9.1.zip",
+            "ffmpeg-n9.1-latest-win64-lgpl-shared-9.1.zip",
+            "ffmpeg-n9.1-latest-win64-gpl-shared-9.1.zip",
+            "ffmpeg-n9.1-latest-linux64-gpl-shared-9.1.tar.xz",
+        ]
+        .map(|name| Asset {
+            name: name.into(),
+            browser_download_url: String::new(),
+            digest: None,
+        })
+        .into();
+        assert_eq!(
+            windows_ffmpeg(&assets).map(|a| a.name.as_str()),
+            Some("ffmpeg-n9.1-latest-win64-gpl-shared-9.1.zip")
+        );
+        assert!(windows_ffmpeg(&assets[..3]).is_some_and(|a| a.name.contains("n8.1")));
+        assert!(windows_ffmpeg(&assets[..1]).is_none());
+    }
+    #[test]
+    fn subtitle_drawing_is_found_in_the_filter_list() {
+        let listing = " T.. adelay   A->A   Delay one or more audio channels.\n \
+                       ... ass       V->V   Render ASS subtitles onto input video.\n";
+        assert!(has_filter(listing, "ass"));
+        assert!(!has_filter(listing, "subtitles"));
+        assert!(!has_filter(" ... assi  V->V  x", "ass"));
+    }
     #[test]
     fn checksumless_downloads_are_rejected_before_network_access() {
         let client = Client::new();

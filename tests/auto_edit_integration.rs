@@ -197,11 +197,13 @@ fn cutting_by_time_keeps_every_frame_once_and_the_short_rest() {
         (&short, (20, 1), true, 30, vec![30.0, 30.0, 20.0]),
         (&ntsc, (30_000, 1_001), true, 33, vec![33.0, 33.0, 14.0]),
     ] {
-        let mut request = request(
-            source,
-            80.0,
-            dir.path().join("o #1 ?a=b%20 ＂x＂/shorts #2_parts"),
-        );
+        // Windows names can't hold `?`.
+        let folder = if cfg!(windows) {
+            "o #1 &a=b%20 ＂x＂/shorts #2_parts"
+        } else {
+            "o #1 ?a=b%20 ＂x＂/shorts #2_parts"
+        };
+        let mut request = request(source, 80.0, dir.path().join(folder));
         request.settings.cut = CutMode::ByTime;
         request.settings.part_seconds = every;
         request.frame_rate = cliptera::domain::media::Rational::new(rate.0, rate.1);

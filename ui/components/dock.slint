@@ -1,7 +1,7 @@
 // The bar at the bottom of every page but Edit: its buttons, how far its work
 // is and where the result went. It never scrolls away.
 
-import { Theme } from "../theme.slint";
+import { Metrics, Theme } from "../theme.slint";
 import { UiState, AppModeKind, SubtitleCheck } from "../state.slint";
 import { Icons } from "icons.slint";
 import { ButtonStyle, IconButton, ToneButton } from "controls.slint";
@@ -182,7 +182,8 @@ component AutoActions inherits HorizontalLayout {
         clicked => { UiState.auto-write(); }
     }
     if !UiState.auto-speech-ready && UiState.auto-options.subtitles: ToneButton {
-        text: "Set up subtitles (" + UiState.auto-setup-size + ")";
+        // The download size, where there is room for it.
+        text: Metrics.wide ? "Set up subtitles (" + UiState.auto-setup-size + ")" : "Set up subtitles";
         icon: Icons.download;
         button-style: ButtonStyle.outline;
         enabled: !UiState.auto-busy;

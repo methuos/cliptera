@@ -31,7 +31,7 @@ const RATE: usize = 8_000;
 const STEP: f64 = 0.05;
 const LISTENING: &str = "Listening to the audio";
 /// [`crate::domain::captions::FONT`].
-const CAPTION_FONT: &[u8] = include_bytes!("../../assets/fonts/Almarai-ExtraBold.ttf");
+pub(crate) const CAPTION_FONT: &[u8] = include_bytes!("../../assets/fonts/Almarai-ExtraBold.ttf");
 /// Pieces of speech recognised by one process.
 const PIECES_AT_ONCE: usize = 24;
 /// A part of a word is noticed in the middle of its sound. Measured against
