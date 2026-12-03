@@ -1,0 +1,511 @@
+// Root of the Cliptera UI. Everything Rust needs is exported from here.
+//
+// ┌──────────┬──────────────────────────────────────────┐
+// │ Sidebar  │ Clip  Download  Record  9:16 …  Settings │
+// │          │ active mode page                          │
+// │          │ [ its buttons ]              its progress │
+// ├──────────┴───────────────────────────────────────────┤
+// │ Live Terminal                                        │
+// └──────────────────────────────────────────────────────┘
+
+import { ScrollView } from "std-widgets.slint";
+import { Theme, ThemeMode, Metrics } from "theme.slint";
+import {
+    UiState, RenderModeChoice, VideoQualityChoice, LogRow, LogLevelKind, MediaStatusKind, MediaView,
+    AppModeKind, PlatformKind, UrlStatusKind, SourceStateKind, StatusKind, SourceView, TimelineView, StatusView,
+    PlaybackView, RenderView, AutoOptionsView, CropSnapView, DockView, NoticeView, QuitView, RecentView,
+    WorkView, SubtitleCheck, SubtitleLineView
+} from "state.slint";
+import {
+    EditUi, EditKind, EditNumber, EditChoice, EditCommand, EditAssetView, EditClipView, EditTextView,
+    EditOverlayView, EditClipProps, EditTextProps, EditMusicView
+} from "edit-state.slint";
+import { Sidebar } from "components/sidebar.slint";
+import { ModeTabs } from "components/mode-tabs.slint";
+import { UsernameDialog } from "components/username-dialog.slint";
+import { CropEditor } from "components/crop-editor.slint";
+import { LogPanel } from "components/log-panel.slint";
+import { ClipPage } from "pages/clip-page.slint";
+import { DownloadPage } from "pages/download-page.slint";
+import { RecordPage } from "pages/record-page.slint";
+import { AutoPage } from "pages/auto-page.slint";
+import { EditPage } from "pages/edit-page.slint";
+import { ActionDock, ProgressLine } from "components/dock.slint";
+import { Blink } from "components/badges.slint";
+import { NoticeCard } from "components/notice.slint";
+import { UpdateCard } from "components/update-card.slint";
+import { QuitDialog, ShortcutsDialog } from "components/dialogs.slint";
+import { StudioPage } from "pages/studio-page.slint";
+import { SettingsPage } from "pages/settings-page.slint";
+import { Backdrop } from "components/panel.slint";
+
+export { SetupWindow } from "setup-window.slint";
+export {
+    Theme, ThemeMode, Metrics, UiState, RenderModeChoice, VideoQualityChoice, LogRow, LogLevelKind, MediaStatusKind,
+    MediaView, AppModeKind, PlatformKind, UrlStatusKind, SourceStateKind, StatusKind, SourceView, TimelineView,
+    StatusView, PlaybackView, RenderView, AutoOptionsView, CropSnapView, DockView, NoticeView, QuitView,
+    RecentView, WorkView, SubtitleCheck, SubtitleLineView, EditUi, EditKind, EditNumber, EditChoice, EditCommand, EditAssetView, EditClipView, EditTextView,
+    EditOverlayView, EditClipProps, EditTextProps, EditMusicView
+}
+
+export component AppWindow inherits Window {
+    title: "Cliptera";
+    icon: @image-url("../assets/icon.svg");
+    preferred-width: 1280px;
+    preferred-height: 760px;
+    // Small enough to tile to half or a quarter of any common screen.
+    min-width: 480px;
+    min-height: 360px;
+    background: Theme.window-bg;
+    default-font-size: Theme.font;
+
+    // Below this width the sidebar starts hidden, so the page keeps its room.
+    property <bool> narrow: false;
+    property <length> sidebar-width: Metrics.sidebar-open ? 236px : 0px;
+    property <length> terminal-min: 140px;
+    // The same on every page, so nothing jumps when switching. What the Clip
+    // page has no use for, unless the user dragged it. Set from change
+    // handlers: as a binding it would be part of what it depends on.
+    property <length> terminal-height: 140px;
+    function update-terminal() {
+        self.terminal-height = clamp(
+            Metrics.terminal-size > 0px ? Metrics.terminal-size : min(self.height * 0.26, self.height - 650px),
+            self.terminal-min, max(self.terminal-min, self.height - 260px));
+    }
+    property <length> terminal-size: Metrics.terminal-size;
+    changed terminal-size => { self.update-terminal(); }
+
+    // Tall windows get a larger preview slot. Set from a change handler,
+    // not a binding, because the preview's size feeds back into layout.
+    property <length> studio-preview-width: 640px;
+    property <length> studio-preview-height: 260px;
+
+    property <bool> fixed-source: UiState.source.state == SourceStateKind.ready && !UiState.source.live;
+    changed fixed-source => { self.update-height(); }
+
+    function update-narrow() {
+        // Only crossing the threshold changes the sidebar, so a manual toggle
+        // survives ordinary resizing.
+        if (self.narrow != (self.width < 1100px)) {
+            self.narrow = self.width < 1100px;
+            Metrics.sidebar-open = !self.narrow;
+        }
+    }
+    function update-width() {
+        Metrics.tab-labels = self.width - self.sidebar-width >= 660px;
+        Metrics.wide = self.width - self.sidebar-width >= 700px;
+        // The 9:16 preview beside it is as tall as the picture and what is
+        // under it.
+        self.studio-preview-width = clamp((self.width - self.sidebar-width - 132px) / 1.32, 240px, 800px);
+    }
+    function update-height() {
+        self.terminal-min = self.height < 860px ? 100px : 140px;
+        self.studio-preview-height = clamp(self.height - (self.fixed-source ? 540px : 420px), 140px, 480px);
+        Metrics.tall = self.height >= 960px;
+        Metrics.roomy = self.height >= 640px;
+        self.update-terminal();
+    }
+    // Shortcuts of the pages that play the open source.
+    function player-key(event: KeyEvent) -> bool {
+        if (event.modifiers.control || event.modifiers.alt || event.modifiers.meta
+            || UiState.mode == AppModeKind.settings) {
+            return false;
+        }
+        if (UiState.mode == AppModeKind.clip || UiState.mode == AppModeKind.studio) {
+            if (event.text == "i" || event.text == "I") {
+                UiState.mark-selection-start();
+                return true;
+            }
+            if (event.text == "o" || event.text == "O") {
+                UiState.mark-selection-end();
+                return true;
+            }
+            if (event.text == "p" || event.text == "P") {
+                UiState.play-selection();
+                return true;
+            }
+        }
+        // Auto Cut doesn't show an online source.
+        if (!UiState.playback.loaded || UiState.source.state != SourceStateKind.ready) {
+            return false;
+        }
+        if (event.text == " ") {
+            UiState.toggle-play();
+            return true;
+        }
+        if (event.text == "m" || event.text == "M") {
+            UiState.toggle-mute();
+            return true;
+        }
+        if (event.text == Key.LeftArrow) {
+            UiState.seek-by(event.modifiers.shift ? -1 : -5);
+            return true;
+        }
+        if (event.text == Key.RightArrow) {
+            UiState.seek-by(event.modifiers.shift ? 1 : 5);
+            return true;
+        }
+        return false;
+    }
+    // Edit's own shortcuts; whether the key was one.
+    function edit-key(event: KeyEvent) -> bool {
+        if (event.modifiers.control && !event.modifiers.alt) {
+            if (event.text == "z" || event.text == "Z") {
+                EditUi.do(event.modifiers.shift ? EditCommand.redo : EditCommand.undo);
+                return true;
+            }
+            if (event.modifiers.shift) {
+                return false;
+            }
+            if (event.text == "y" || event.text == "Y") {
+                EditUi.do(EditCommand.redo);
+                return true;
+            }
+            if (event.text == "d" || event.text == "D") {
+                EditUi.do(EditCommand.duplicate);
+                return true;
+            }
+            if (event.text == "e" || event.text == "E") {
+                EditUi.do(EditCommand.export);
+                return true;
+            }
+            return false;
+        }
+        if (event.modifiers.alt || event.modifiers.meta) {
+            return false;
+        }
+        if (event.text == " ") {
+            EditUi.do(EditCommand.play);
+            return true;
+        }
+        if (event.text == "s" || event.text == "S") {
+            EditUi.do(EditCommand.split);
+            return true;
+        }
+        if (event.text == "i" || event.text == "I") {
+            EditUi.do(EditCommand.trim-start);
+            return true;
+        }
+        if (event.text == "o" || event.text == "O") {
+            EditUi.do(EditCommand.trim-end);
+            return true;
+        }
+        if (event.text == Key.Delete || event.text == Key.Backspace) {
+            EditUi.do(EditCommand.delete);
+            return true;
+        }
+        if (event.text == Key.LeftArrow) {
+            EditUi.do(EditCommand.step-back);
+            return true;
+        }
+        if (event.text == Key.RightArrow) {
+            EditUi.do(EditCommand.step-forward);
+            return true;
+        }
+        return false;
+    }
+    property <AppModeKind> mode: UiState.mode;
+    // Where Escape leaves Settings for.
+    property <AppModeKind> page-before-settings: AppModeKind.clip;
+    changed mode => {
+        // A field that had the keyboard is gone with its page.
+        shortcuts.focus();
+        if (self.mode != AppModeKind.settings) {
+            self.page-before-settings = self.mode;
+        }
+    }
+    changed width => {
+        self.update-narrow();
+        self.update-width();
+    }
+    changed sidebar-width => { self.update-width(); }
+    property <bool> terminal-shown: Metrics.terminal-open && UiState.mode != AppModeKind.clip
+        && UiState.mode != AppModeKind.studio && UiState.mode != AppModeKind.edit
+        && UiState.mode != AppModeKind.settings;
+    changed height => { self.update-height(); }
+    init => {
+        // The std widgets follow the theme from the first frame.
+        Theme.apply(Theme.mode);
+        self.update-narrow();
+        self.update-width();
+        self.update-height();
+    }
+
+    Backdrop { }
+
+    // Keyboard shortcuts, listed in components/dialogs.slint. Typing in a
+    // field takes priority: text inputs consume key events before they reach
+    // this scope. Tiling left/right (Super+arrows) belongs to the desktop.
+    shortcuts := FocusScope {
+        width: 100%;
+        height: 100%;
+        init => {
+            self.focus();
+        }
+        key-pressed(event) => {
+            if (event.text == Key.F11) {
+                root.full-screen = !root.full-screen;
+                accept
+            } else if (event.text == Key.F1) {
+                UiState.shortcuts-open = true;
+                accept
+            } else if (event.text == Key.Escape && UiState.mode == AppModeKind.settings) {
+                UiState.set-mode(root.page-before-settings);
+                accept
+            } else if (UiState.mode == AppModeKind.edit && root.edit-key(event)) {
+                accept
+            } else if (event.modifiers.control && !event.modifiers.alt && !event.modifiers.shift) {
+                if (event.text == "b" || event.text == "B") {
+                    Metrics.sidebar-open = !Metrics.sidebar-open;
+                    accept
+                } else if (event.text == "j" || event.text == "J") {
+                    // Clip, 9:16, Edit and Settings have no terminal to toggle.
+                    if (UiState.mode != AppModeKind.clip && UiState.mode != AppModeKind.studio
+                        && UiState.mode != AppModeKind.edit && UiState.mode != AppModeKind.settings) {
+                        Metrics.terminal-open = !Metrics.terminal-open;
+                    }
+                    accept
+                } else if (event.text == "o" || event.text == "O") {
+                    if (UiState.mode == AppModeKind.edit) {
+                        EditUi.add-files();
+                    } else {
+                        UiState.open-media();
+                    }
+                    accept
+                } else if (event.text == "1") {
+                    UiState.set-mode(AppModeKind.clip);
+                    accept
+                } else if (event.text == "2") {
+                    UiState.set-mode(AppModeKind.download);
+                    accept
+                } else if (event.text == "3") {
+                    UiState.set-mode(AppModeKind.record);
+                    accept
+                } else if (event.text == "4") {
+                    UiState.set-mode(AppModeKind.studio);
+                    accept
+                } else if (event.text == "5") {
+                    UiState.set-mode(AppModeKind.auto);
+                    accept
+                } else if (event.text == "6") {
+                    UiState.set-mode(AppModeKind.edit);
+                    accept
+                } else if (event.text == ",") {
+                    UiState.set-mode(AppModeKind.settings);
+                    accept
+                } else {
+                    reject
+                }
+            } else if (UiState.mode != AppModeKind.edit && root.player-key(event)) {
+                accept
+            } else {
+                reject
+            }
+        }
+
+    VerticalLayout {
+        // When the window is too small the page scrolls; its buttons stay.
+        HorizontalLayout {
+            vertical-stretch: 1;
+            min-height: 0px;
+
+            sidebar := Sidebar {
+                width: root.sidebar-width;
+                visible: Metrics.sidebar-open;
+                clip: true;
+            }
+
+            VerticalLayout {
+                horizontal-stretch: 1;
+                ModeTabs { }
+                scroll := ScrollView {
+                    horizontal-stretch: 1;
+                    vertical-stretch: 1;
+                    min-width: 0px;
+                    min-height: 0px;
+                    content-width: max(self.width, page.min-width);
+                    content-height: max(self.height, page.min-height);
+
+                    page := VerticalLayout {
+                        width: scroll.content-width;
+                        height: scroll.content-height;
+                        if UiState.mode == AppModeKind.clip: ClipPage { }
+                        if UiState.mode == AppModeKind.download: DownloadPage { }
+                        if UiState.mode == AppModeKind.record: RecordPage { }
+                        if UiState.mode == AppModeKind.auto: AutoPage { }
+                        if UiState.mode == AppModeKind.edit: EditPage {
+                            focus-keys => { shortcuts.focus(); }
+                        }
+                        if UiState.mode == AppModeKind.studio: StudioPage {
+                            preview-width: root.studio-preview-width;
+                            preview-height: root.studio-preview-height;
+                        }
+                        if UiState.mode == AppModeKind.settings: SettingsPage { }
+                    }
+                }
+                // Edit has its buttons on the page, Settings has none.
+                if UiState.mode != AppModeKind.edit && UiState.mode != AppModeKind.settings: ActionDock { }
+            }
+        }
+
+        // Live Terminal spans the full width at the bottom, except on Clip,
+        // 9:16, Edit and Settings. The window's backdrop shows around it.
+        if root.terminal-shown: terminal := Rectangle {
+            height: root.terminal-height;
+
+            Rectangle {
+                y: 0;
+                height: 1px;
+                background: Theme.border;
+            }
+
+            HorizontalLayout {
+                padding: 10px;
+                LogPanel {
+                    horizontal-stretch: 1;
+                }
+            }
+
+            // Its top edge can be dragged; a double-click lets it fit again.
+            TouchArea {
+                y: -3px;
+                height: 8px;
+                mouse-cursor: ns-resize;
+                property <length> grabbed;
+                property <length> from;
+                pointer-event(event) => {
+                    if (event.kind == PointerEventKind.down) {
+                        self.grabbed = self.absolute-position.y + self.mouse-y;
+                        self.from = root.terminal-height;
+                    }
+                }
+                moved => {
+                    if (self.pressed) {
+                        Metrics.terminal-size = max(1px, self.from + self.grabbed
+                            - self.absolute-position.y - self.mouse-y);
+                    }
+                }
+                double-clicked => { Metrics.terminal-size = 0px; }
+            }
+        }
+    }
+
+    }
+
+    property <bool> working: UiState.work.clip || UiState.work.download || UiState.work.record
+        || UiState.work.vertical || UiState.work.auto || UiState.work.edit;
+    changed working => { Blink.on = true; }
+    Timer {
+        interval: 800ms;
+        running: root.working;
+        triggered => { Blink.on = !Blink.on; }
+    }
+
+    if UiState.mode == AppModeKind.edit && EditUi.exporting: ProgressLine {
+        x: root.sidebar-width;
+        y: 45px;
+        width: parent.width - self.x;
+        progress: EditUi.progress;
+        tone: Theme.mode-edit;
+    }
+
+    // Covers neither the button that closes a source nor, in Edit, the name
+    // field and Export. Edit and Settings have no such button.
+    if UiState.notice.shown: NoticeCard {
+        x: max(8px, parent.width - self.width
+            - (UiState.mode == AppModeKind.edit || UiState.mode == AppModeKind.settings ? 14px : 58px));
+        y: 46px + (UiState.mode == AppModeKind.edit ? 56px : 8px);
+        width: min(470px, parent.width - 72px);
+    }
+
+    // Where a notice would be, or under it.
+    if UiState.app-update.card: UpdateCard {
+        x: max(8px, parent.width - self.width
+            - (UiState.mode == AppModeKind.edit || UiState.mode == AppModeKind.settings ? 14px : 58px));
+        y: 46px + (UiState.mode == AppModeKind.edit ? 56px : 8px) + (UiState.notice.shown ? 62px : 0px);
+        width: min(520px, parent.width - 72px);
+    }
+
+    if UiState.crop-editor-open: CropEditor {
+        width: 100%;
+        height: 100%;
+    }
+    property <bool> crop-open: UiState.crop-editor-open;
+    changed crop-open => {
+        if (!self.crop-open) {
+            UiState.crop-editor-closed();
+            shortcuts.focus();
+        }
+    }
+
+    if UiState.username-prompt: UsernameDialog {
+        width: 100%;
+        height: 100%;
+        closed => {
+            UiState.username-prompt = false;
+            // The field is gone; give the keyboard back to the shortcuts.
+            shortcuts.focus();
+        }
+    }
+
+    if UiState.shortcuts-open: ShortcutsDialog {
+        width: 100%;
+        height: 100%;
+        closed => {
+            UiState.shortcuts-open = false;
+            shortcuts.focus();
+        }
+    }
+
+    if UiState.quit.open: QuitDialog {
+        width: 100%;
+        height: 100%;
+    }
+    property <bool> quit-open: UiState.quit.open;
+    changed quit-open => {
+        if (!self.quit-open) {
+            shortcuts.focus();
+        }
+    }
+    property <bool> subtitle-lines: UiState.auto-check == SubtitleCheck.written;
+    changed subtitle-lines => {
+        if (self.subtitle-lines) {
+            // The lines just written are at the end of Auto Cut's page.
+            show-subtitle-lines.running = UiState.mode == AppModeKind.auto;
+        } else {
+            // A subtitle line being corrected may be gone with the list.
+            shortcuts.focus();
+        }
+    }
+    // Once the page has laid them out.
+    show-subtitle-lines := Timer {
+        interval: 80ms;
+        running: false;
+        triggered => {
+            self.running = false;
+            if (UiState.mode == AppModeKind.auto) {
+                scroll.content-y = min(0px, scroll.visible-height - scroll.content-height);
+            }
+        }
+    }
+
+    // Shown only while the OS reports a file hovering over the window.
+    if UiState.drop-active: Rectangle {
+        background: Theme.accent.transparentize(0.9);
+        border-width: 2px;
+        border-color: Theme.accent;
+
+        Rectangle {
+            width: drop-text.preferred-width + 36px;
+            height: 40px;
+            border-radius: 20px;
+            background: Theme.accent;
+            drop-text := Text {
+                text: UiState.mode == AppModeKind.edit ? "Drop to add to Edit" : "Drop to open this video";
+                color: Theme.text-on-accent;
+                font-size: Theme.font;
+                font-weight: 700;
+            }
+        }
+    }
+}

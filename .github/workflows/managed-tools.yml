@@ -1,0 +1,78 @@
+name: Automatic media tools (Linux, Windows, macOS)
+on:
+  push:
+  pull_request:
+  workflow_dispatch:
+permissions:
+  contents: read
+jobs:
+  runtime:
+    strategy:
+      fail-fast: false
+      matrix:
+        os: [ubuntu-24.04, windows-2022, macos-14]
+    runs-on: ${{ matrix.os }}
+    timeout-minutes: 45
+    env:
+      CARGO_BUILD_JOBS: 2
+      CARGO_PROFILE_DEV_DEBUG: 0
+    steps:
+      - uses: actions/checkout@v4
+      - name: Private tools folder
+        shell: python
+        run: |
+          import os
+          from pathlib import Path
+          with open(os.environ['GITHUB_ENV'], 'a') as f:
+              f.write('CLIPTERA_TOOLS_DIR=' + str(Path(os.environ['RUNNER_TEMP'])/'cliptera-tools') + '\n')
+      - name: Linux GUI build dependencies
+        if: runner.os == 'Linux'
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y pkg-config libfontconfig-dev libfreetype-dev libxkbcommon-dev libxkbcommon-x11-0 libwayland-dev libx11-dev libxcb-shape0-dev libxcb-xfixes0-dev
+      - name: Rust
+        run: rustup toolchain install stable --profile minimal
+      - name: Build native app
+        run: cargo +stable build --locked
+      - name: Install tools into empty private folder
+        shell: bash
+        run: target/debug/cliptera --prepare-tools
+      - name: Export managed runtime paths for tests
+        shell: python
+        run: |
+          import os
+          from pathlib import Path
+          root = Path(os.environ['CLIPTERA_TOOLS_DIR'])
+          windows = os.name == 'nt'
+          bins = [root/'env/Library/bin', root/'env/Scripts', root/'env', root/'mpv'] if windows else [root/'env/bin']
+          lib = root/'mpv/libmpv-2.dll' if windows else root/('env/lib/libmpv.2.dylib' if os.environ['RUNNER_OS'] == 'macOS' else 'env/lib/libmpv.so.2')
+          with open(os.environ['GITHUB_PATH'], 'a') as f:
+              f.write('\n'.join(map(str, bins)) + '\n')
+          with open(os.environ['GITHUB_ENV'], 'a') as f:
+              f.write('CLIPTERA_MPV_LIBRARY=' + str(lib) + '\n')
+              for tool in ('FFMPEG', 'FFPROBE', 'YT_DLP', 'MPV'):
+                  f.write('CLIPTERA_REQUIRE_' + tool + '=1\n')
+      - name: Run real player and media tests with installed tools
+        shell: python
+        run: |
+          import os, subprocess
+          from pathlib import Path
+          env = os.environ.copy()
+          if os.name != 'nt':
+              key = 'DYLD_LIBRARY_PATH' if env['RUNNER_OS'] == 'macOS' else 'LD_LIBRARY_PATH'
+              env[key] = str(Path(env['CLIPTERA_TOOLS_DIR'])/'env/lib')
+          subprocess.run(['cargo', '+stable', 'test', '--locked'], env=env, check=True)
+      - name: Offline startup reuses current installation
+        shell: bash
+        env:
+          HTTPS_PROXY: http://127.0.0.1:9
+          HTTP_PROXY: http://127.0.0.1:9
+          ALL_PROXY: http://127.0.0.1:9
+        run: target/debug/cliptera --prepare-tools
+      - uses: actions/upload-artifact@v4
+        with:
+          name: cliptera-native-${{ runner.os }}-${{ runner.arch }}
+          path: |
+            target/debug/cliptera
+            target/debug/cliptera.exe
+          if-no-files-found: error

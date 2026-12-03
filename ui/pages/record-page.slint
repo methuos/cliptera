@@ -1,0 +1,72 @@
+import { Theme } from "../theme.slint";
+import { UiState, SourceStateKind } from "../state.slint";
+import { PageHeader } from "../components/page-header.slint";
+import { SourceSection } from "../components/source-section.slint";
+import { SourceCard } from "../components/source-card.slint";
+import { TransferOptions } from "../components/options.slint";
+import { Blink } from "../components/badges.slint";
+
+export component RecordPage inherits VerticalLayout {
+    padding-left: 20px;
+    padding-right: 20px;
+    padding-top: 12px;
+    padding-bottom: 12px;
+    spacing: 12px;
+    alignment: start;
+
+    PageHeader {
+        title: "Record Live Stream";
+        subtitle: "Records from now until you stop, reconnects by itself, and saves without re-encoding.";
+    }
+    SourceSection { show-local-file: false; }
+    SourceCard { }
+    TransferOptions { live: true; }
+
+    Rectangle {
+        height: 62px;
+        border-radius: Theme.radius;
+        border-width: 1px;
+        border-color: UiState.recording-busy ? Theme.mode-record.transparentize(0.5) : Theme.border;
+        background: UiState.recording-busy ? Theme.mode-record.transparentize(0.92) : Theme.card;
+        HorizontalLayout {
+            padding: 12px;
+            padding-left: 14px;
+            spacing: 12px;
+            VerticalLayout {
+                alignment: center;
+                Rectangle {
+                    width: 12px;
+                    height: 12px;
+                    border-radius: 6px;
+                    background: UiState.recording-busy ? Theme.mode-record
+                        : UiState.can-record ? Theme.success : Theme.text-faint;
+                    opacity: UiState.recording-busy && !Blink.on ? 0.4 : 1;
+                }
+            }
+            VerticalLayout {
+                alignment: center;
+                spacing: 3px;
+                horizontal-stretch: 1;
+                Text {
+                    text: UiState.recording-busy ? UiState.recording-status
+                        : UiState.can-record ? "Ready to record"
+                        : UiState.source.state == SourceStateKind.ready ? "This source isn't live"
+                        : "Validate a live stream to record it";
+                    color: Theme.text;
+                    font-size: Theme.font;
+                    font-weight: 600;
+                    overflow: elide;
+                }
+                Text {
+                    text: UiState.recording-busy
+                        ? "You can use every other page meanwhile. Closing Cliptera asks first."
+                        : UiState.can-record ? "Press Start Recording below."
+                        : "Finished videos are saved on the Download page.";
+                    color: Theme.text-muted;
+                    font-size: Theme.font-sm;
+                    overflow: elide;
+                }
+            }
+        }
+    }
+}

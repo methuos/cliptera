@@ -1,0 +1,298 @@
+// Cliptera's own compact controls. The std-widgets accent colour can't be
+// themed, so buttons, fields and checkboxes are drawn here to keep the
+// theme's accent and the green / red identity consistent in every theme.
+
+import { Theme } from "../theme.slint";
+import { Icon, Icons } from "icons.slint";
+import { Tip } from "tip.slint";
+
+export enum ButtonStyle { filled, soft, outline }
+
+export component ToneButton inherits Rectangle {
+    in property <string> text;
+    in property <image> icon;
+    in property <bool> has-icon: self.icon.width > 0;
+    in property <color> tone: Theme.accent;
+    in property <ButtonStyle> button-style: ButtonStyle.filled;
+    in property <bool> enabled: true;
+    in property <length> button-height: 34px;
+    callback clicked();
+
+    property <bool> hovered: touch.has-hover && enabled;
+    property <color> fill: Theme.fill(self.tone);
+    property <color> foreground: button-style == ButtonStyle.filled ? Theme.on-fill(self.tone)
+        : button-style == ButtonStyle.soft ? tone
+        : Theme.text;
+
+    height: button-height;
+    min-width: content.preferred-width;
+    border-radius: Theme.radius-sm + 1px;
+    background: button-style == ButtonStyle.filled ? (hovered ? fill.brighter(0.12) : fill)
+        : button-style == ButtonStyle.soft ? tone.transparentize(hovered ? 0.72 : 0.84)
+        : (hovered ? Theme.surface-raised : transparent);
+    border-width: button-style == ButtonStyle.outline ? 1px : 0px;
+    border-color: Theme.border-strong;
+    opacity: enabled ? 1.0 : 0.45;
+    accessible-role: button;
+    accessible-label: text;
+    accessible-enabled: enabled;
+
+    touch := TouchArea {
+        enabled: root.enabled;
+        mouse-cursor: root.enabled ? pointer : default;
+        clicked => {
+            root.clicked();
+        }
+    }
+
+    content := HorizontalLayout {
+        alignment: center;
+        spacing: 7px;
+        padding-left: 14px;
+        padding-right: 14px;
+
+        if root.has-icon: VerticalLayout {
+            alignment: center;
+            Icon {
+                source: root.icon;
+                tint: root.foreground;
+                size: 15px;
+            }
+        }
+
+        Text {
+            text: root.text;
+            color: root.foreground;
+            font-size: Theme.font;
+            font-weight: 600;
+            vertical-alignment: center;
+        }
+    }
+}
+
+// Square button with only an icon.
+export component IconButton inherits Rectangle {
+    in property <image> icon;
+    in property <string> label;
+    in property <bool> enabled: true;
+    in property <length> size: 32px;
+    callback clicked();
+
+    width: size;
+    height: size;
+    border-radius: Theme.radius-sm;
+    border-width: 1px;
+    border-color: Theme.border-strong;
+    background: touch.has-hover && enabled ? Theme.surface-raised : transparent;
+    opacity: enabled ? 1.0 : 0.45;
+    accessible-role: button;
+    accessible-label: label;
+    accessible-enabled: enabled;
+
+    touch := TouchArea {
+        enabled: root.enabled;
+        mouse-cursor: root.enabled ? pointer : default;
+        clicked => {
+            root.clicked();
+        }
+    }
+
+    Icon {
+        source: root.icon;
+        tint: Theme.text-muted;
+        size: 15px;
+    }
+    Tooltip { Tip { text: root.label; } }
+}
+
+// Single-line text field with an optional leading icon and a placeholder.
+export component InputField inherits Rectangle {
+    in-out property <string> text <=> input.text;
+    in property <string> placeholder;
+    in property <image> icon;
+    in property <bool> has-icon: false;
+    in property <bool> enabled: true;
+    in property <bool> read-only: false;
+    in property <bool> invalid: false;
+    in property <bool> mono: false;
+    in property <length> field-height: 34px;
+    out property <bool> has-focus: input.has-focus;
+    callback edited(string);
+    callback accepted(string);
+
+    // Replaces what is there with the clipboard's text.
+    public function paste-over() {
+        input.focus();
+        input.select-all();
+        input.paste();
+    }
+
+    height: field-height;
+    min-width: 60px;
+    border-radius: Theme.radius-sm + 1px;
+    background: enabled ? Theme.input-bg : Theme.surface-sunken;
+    border-width: input.has-focus ? 1.5px : 1px;
+    border-color: invalid ? Theme.danger
+        : input.has-focus ? Theme.accent
+        : Theme.border-strong;
+    opacity: enabled ? 1.0 : 0.7;
+    forward-focus: input;
+    accessible-value: self.text;
+
+    HorizontalLayout {
+        padding-left: 10px;
+        padding-right: 10px;
+        spacing: 8px;
+
+        if root.has-icon: VerticalLayout {
+            alignment: center;
+            Icon {
+                source: root.icon;
+                tint: input.has-focus ? Theme.accent : Theme.text-faint;
+                size: 15px;
+            }
+        }
+
+        viewport := Rectangle {
+            horizontal-stretch: 1;
+            clip: true;
+
+            Text {
+                width: 100%;
+                height: 100%;
+                vertical-alignment: center;
+                text: root.text == "" ? root.placeholder : "";
+                color: Theme.text-faint;
+                font-size: Theme.font;
+                font-family: root.mono ? Theme.mono-family : "";
+                overflow: elide;
+            }
+
+            // Scrolls horizontally to keep the cursor visible, like LineEdit.
+            input := TextInput {
+                property <length> computed-x;
+                x: min(0px, max(parent.width - self.width - self.text-cursor-width, self.computed-x));
+                width: max(parent.width - self.text-cursor-width, self.preferred-width);
+                height: 100%;
+                vertical-alignment: center;
+                single-line: true;
+                enabled: root.enabled;
+                read-only: root.read-only;
+                color: Theme.text;
+                font-size: Theme.font;
+                font-family: root.mono ? Theme.mono-family : "";
+                selection-background-color: Theme.accent.transparentize(0.6);
+                selection-foreground-color: Theme.text;
+
+                cursor-position-changed(position) => {
+                    if position.x + self.computed-x < 0px {
+                        self.computed-x = - position.x;
+                    } else if position.x + self.computed-x > parent.width - self.text-cursor-width {
+                        self.computed-x = parent.width - position.x - self.text-cursor-width;
+                    }
+                }
+                edited => {
+                    root.edited(self.text);
+                }
+                accepted => {
+                    root.accepted(self.text);
+                }
+            }
+        }
+    }
+}
+
+// A field that shows `value` whenever it changes. Binding `text` itself would
+// end with the first key typed into it.
+export component SyncedField inherits InputField {
+    in property <string> value;
+    // Keeps what is being typed until the field is left.
+    in property <bool> held;
+    init => { self.text = self.value; }
+    changed value => {
+        if (self.text != self.value && !(self.held && self.has-focus)) {
+            self.text = self.value;
+        }
+    }
+    changed has-focus => {
+        if (!self.has-focus && self.text != self.value) {
+            self.text = self.value;
+        }
+    }
+}
+
+// Checkbox with a label and an optional second line.
+export component CheckRow inherits Rectangle {
+    in property <string> label;
+    in property <string> sublabel;
+    in-out property <bool> checked: false;
+    in property <bool> enabled: true;
+    callback toggled(bool);
+
+    min-height: layout.preferred-height;
+    opacity: enabled ? 1.0 : 0.55;
+    accessible-role: checkbox;
+    accessible-label: label;
+    accessible-checked: checked;
+    accessible-enabled: enabled;
+
+    touch := TouchArea {
+        enabled: root.enabled;
+        clicked => {
+            root.checked = !root.checked;
+            root.toggled(root.checked);
+        }
+    }
+
+    layout := HorizontalLayout {
+        spacing: 8px;
+        alignment: start;
+
+        VerticalLayout {
+            padding-top: 1px;
+            alignment: start;
+            Rectangle {
+                width: 15px;
+                height: 15px;
+                border-radius: 4px;
+                border-width: 1px;
+                border-color: root.checked ? Theme.accent : Theme.border-strong;
+                background: root.checked ? Theme.accent : Theme.input-bg;
+                if root.checked: Icon {
+                    source: Icons.tick;
+                    tint: Theme.text-on-accent;
+                    size: 12px;
+                }
+            }
+        }
+
+        VerticalLayout {
+            spacing: 1px;
+            Text {
+                text: root.label;
+                color: Theme.text;
+                font-size: Theme.font-sm;
+            }
+            if root.sublabel != "": Text {
+                text: root.sublabel;
+                color: Theme.text-faint;
+                font-size: Theme.font-xs;
+            }
+        }
+    }
+}
+
+// Small caps heading for a group of controls.
+export component SectionLabel inherits Text {
+    color: Theme.text-faint;
+    font-size: 10px;
+    font-weight: 700;
+    letter-spacing: 0.8px;
+}
+
+// Label above a control.
+export component FieldLabel inherits Text {
+    color: Theme.text-muted;
+    font-size: Theme.font-xs;
+    font-weight: 600;
+}

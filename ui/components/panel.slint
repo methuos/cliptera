@@ -1,0 +1,94 @@
+import { Theme } from "../theme.slint";
+
+// The theme's backdrop behind a window's whole content: the first child of
+// a Window, so everything else is drawn above it.
+export component Backdrop inherits Rectangle {
+    x: 0;
+    y: 0;
+    width: 100%;
+    height: 100%;
+    background: Theme.backdrop;
+}
+
+// A bordered card that hosts one area of the workspace.
+export component Panel inherits Rectangle {
+    background: Theme.card;
+    border-color: Theme.border;
+    border-width: 1px;
+    border-radius: Theme.radius;
+    clip: true;
+}
+
+// Title row at the top of a Panel. Trailing children (buttons, badges) are
+// laid out on the right.
+export component PanelHeader inherits Rectangle {
+    in property <string> title;
+    in property <string> subtitle;
+    height: 40px;
+
+    HorizontalLayout {
+        padding-left: Theme.gap;
+        padding-right: Theme.gap-sm;
+        spacing: Theme.gap-sm;
+        alignment: stretch;
+
+        HorizontalLayout {
+            spacing: Theme.gap-sm;
+            horizontal-stretch: 1;
+
+            Text {
+                text: root.title;
+                color: Theme.text;
+                font-size: Theme.font;
+                font-weight: 600;
+                vertical-alignment: center;
+            }
+
+            if root.subtitle != "": Text {
+                text: root.subtitle;
+                color: Theme.text-faint;
+                font-size: Theme.font-sm;
+                vertical-alignment: center;
+                overflow: elide;
+                horizontal-stretch: 1;
+            }
+        }
+
+        HorizontalLayout {
+            spacing: Theme.gap-xs;
+            alignment: end;
+            padding-top: 6px;
+            padding-bottom: 6px;
+            @children
+        }
+    }
+
+    Rectangle {
+        y: parent.height - 1px;
+        height: 1px;
+        background: Theme.border;
+    }
+}
+
+// Small rounded count / status label.
+export component Pill inherits Rectangle {
+    in property <string> text;
+    in property <color> tone: Theme.text-muted;
+    height: 20px;
+    min-width: 20px;
+    border-radius: self.height / 2;
+    background: tone.transparentize(0.86);
+
+    HorizontalLayout {
+        padding-left: 8px;
+        padding-right: 8px;
+        Text {
+            text: root.text;
+            color: root.tone;
+            font-size: Theme.font-xs;
+            font-weight: 600;
+            vertical-alignment: center;
+            horizontal-alignment: center;
+        }
+    }
+}

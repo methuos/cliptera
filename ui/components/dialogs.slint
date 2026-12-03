@@ -1,0 +1,270 @@
+// Dialogs drawn over the window. Nothing behind them can be clicked or
+// reached with the keyboard.
+
+import { Theme } from "../theme.slint";
+import { UiState } from "../state.slint";
+import { Icon, Icons } from "icons.slint";
+import { ButtonStyle, IconButton, ToneButton } from "controls.slint";
+import { ProgressLine } from "dock.slint";
+
+component Backdrop inherits Rectangle {
+    in property <length> card-width: 440px;
+    callback dismissed();
+    callback confirmed();
+    background: #000000b0;
+
+    TouchArea {
+        scroll-event(event) => { accept }
+    }
+    FocusScope {
+        init => { self.focus(); }
+        key-pressed(event) => {
+            if (event.text == Key.Escape) {
+                root.dismissed();
+            } else if (event.text == Key.Return) {
+                root.confirmed();
+            }
+            accept
+        }
+        Rectangle {
+            width: min(root.card-width, root.width - 24px);
+            height: min(content.preferred-height, root.height - 24px);
+            border-radius: Theme.radius-lg;
+            background: Theme.surface;
+            border-width: 1px;
+            border-color: Theme.border-strong;
+            drop-shadow-blur: 30px;
+            drop-shadow-color: #00000080;
+            clip: true;
+
+            content := VerticalLayout {
+                padding: 20px;
+                spacing: 14px;
+                @children
+            }
+        }
+    }
+}
+
+// Closing now would interrupt something.
+export component QuitDialog inherits Backdrop {
+    dismissed => { UiState.quit-cancel(); }
+    confirmed => {
+        if (UiState.quit.saving) {
+        } else if (UiState.quit.recording) {
+            UiState.quit-save();
+        } else {
+            UiState.quit-cancel();
+        }
+    }
+    card-width: 500px;
+
+    HorizontalLayout {
+        spacing: 12px;
+        VerticalLayout {
+            alignment: center;
+            Icon {
+                source: UiState.quit.recording ? Icons.record : Icons.alert;
+                tint: UiState.quit.recording ? Theme.mode-record : Theme.warning;
+                size: 22px;
+            }
+        }
+        Text {
+            text: UiState.quit.saving ? "Saving the recording…"
+                : UiState.quit.recording ? "Cliptera is still recording"
+                : "Cliptera is still working";
+            color: Theme.text;
+            font-size: 18px;
+            font-weight: 800;
+            vertical-alignment: center;
+            horizontal-stretch: 1;
+            overflow: elide;
+        }
+    }
+    Text {
+        text: UiState.quit.saving
+            ? "Cliptera closes by itself as soon as the file is complete."
+            : UiState.quit.recording && UiState.quit.others != ""
+            ? "Stop and save the recording first? Closing also cancels " + UiState.quit.others + "."
+            : UiState.quit.recording ? "Stop and save the recording before closing?"
+            : "Closing now cancels " + UiState.quit.others + ".";
+        color: Theme.text-muted;
+        font-size: Theme.font;
+        wrap: word-wrap;
+    }
+    if UiState.quit.saving: Rectangle {
+        height: 4px;
+        border-radius: 2px;
+        clip: true;
+        ProgressLine {
+            width: 100%;
+            height: 4px;
+            progress: -1;
+            tone: Theme.mode-record;
+        }
+    }
+    HorizontalLayout {
+        spacing: 8px;
+        alignment: end;
+        ToneButton {
+            text: UiState.quit.saving ? "Close without waiting" : "Close anyway";
+            button-style: ButtonStyle.outline;
+            clicked => { UiState.quit-now(); }
+        }
+        ToneButton {
+            text: "Keep working";
+            button-style: UiState.quit.recording ? ButtonStyle.outline : ButtonStyle.filled;
+            clicked => { UiState.quit-cancel(); }
+        }
+        if UiState.quit.recording && !UiState.quit.saving: ToneButton {
+            text: "Save and close";
+            icon: Icons.stop;
+            tone: Theme.mode-record;
+            clicked => { UiState.quit-save(); }
+        }
+    }
+}
+
+component KeyCap inherits Rectangle {
+    in property <string> text;
+    width: max(24px, label.preferred-width + 14px);
+    height: 22px;
+    border-radius: 5px;
+    background: Theme.surface-sunken;
+    border-width: 1px;
+    border-color: Theme.border-strong;
+    label := Text {
+        text: root.text;
+        color: Theme.text;
+        font-size: Theme.font-xs;
+        font-weight: 600;
+    }
+}
+
+struct Shortcut {
+    keys: [string],
+    what: string,
+}
+
+component Shortcuts inherits VerticalLayout {
+    in property <string> title;
+    in property <[Shortcut]> items;
+    spacing: 6px;
+    alignment: start;
+    Text {
+        text: root.title;
+        color: Theme.accent-strong;
+        font-size: Theme.font-sm;
+        font-weight: 700;
+    }
+    for item in root.items: HorizontalLayout {
+        spacing: 4px;
+        height: 24px;
+        Text {
+            text: item.what;
+            color: Theme.text;
+            font-size: Theme.font-sm;
+            vertical-alignment: center;
+            horizontal-stretch: 1;
+            min-width: 0px;
+            overflow: elide;
+        }
+        for key in item.keys: VerticalLayout {
+            alignment: center;
+            KeyCap { text: key; }
+        }
+    }
+}
+
+export component ShortcutsDialog inherits Backdrop {
+    callback closed();
+    dismissed => { root.closed(); }
+    confirmed => { root.closed(); }
+    card-width: 660px;
+
+    HorizontalLayout {
+        Text {
+            text: "Keyboard shortcuts";
+            color: Theme.text;
+            font-size: 18px;
+            font-weight: 800;
+            vertical-alignment: center;
+            horizontal-stretch: 1;
+            overflow: elide;
+        }
+        Text {
+            text: "Cliptera " + UiState.version;
+            color: Theme.text-faint;
+            font-size: Theme.font-sm;
+            vertical-alignment: center;
+        }
+        Rectangle { width: 12px; }
+        IconButton {
+            icon: Icons.close;
+            label: "Close";
+            size: 28px;
+            clicked => { root.closed(); }
+        }
+    }
+    Flickable {
+        vertical-stretch: 1;
+        min-height: 60px;
+        preferred-height: columns.preferred-height;
+        content-height: columns.preferred-height;
+        columns := HorizontalLayout {
+            width: parent.width;
+            spacing: 26px;
+            VerticalLayout {
+                spacing: 16px;
+                alignment: start;
+                horizontal-stretch: 1;
+                preferred-width: 100px;
+                Shortcuts {
+                    title: "Everywhere";
+                    items: [
+                        { keys: ["Ctrl", "1 – 6"], what: "Switch page" },
+                        { keys: ["Ctrl", ","], what: "Settings" },
+                        { keys: ["Esc"], what: "Leave Settings" },
+                        { keys: ["Ctrl", "O"], what: "Open or add a video" },
+                        { keys: ["Ctrl", "B"], what: "Sidebar" },
+                        { keys: ["Ctrl", "J"], what: "Live Terminal" },
+                        { keys: ["F11"], what: "Full screen" },
+                        { keys: ["F1"], what: "This list" },
+                    ];
+                }
+                Shortcuts {
+                    title: "Player, Clip and 9:16";
+                    items: [
+                        { keys: ["Space"], what: "Play or pause" },
+                        { keys: ["I"], what: "Clip starts here" },
+                        { keys: ["O"], what: "Clip ends here" },
+                        { keys: ["P"], what: "Play the selected clip" },
+                        { keys: ["←", "→"], what: "Back or forward 5 s" },
+                        { keys: ["Shift", "←", "→"], what: "Back or forward 1 s" },
+                        { keys: ["M"], what: "Mute" },
+                    ];
+                }
+            }
+            VerticalLayout {
+                alignment: start;
+                horizontal-stretch: 1;
+                preferred-width: 100px;
+                Shortcuts {
+                    title: "Edit";
+                    items: [
+                        { keys: ["Space"], what: "Play or pause" },
+                        { keys: ["S"], what: "Split at the playhead" },
+                        { keys: ["I"], what: "Trim start to the playhead" },
+                        { keys: ["O"], what: "Trim end to the playhead" },
+                        { keys: ["Del"], what: "Delete the selection" },
+                        { keys: ["Ctrl", "D"], what: "Duplicate" },
+                        { keys: ["Ctrl", "Z"], what: "Undo" },
+                        { keys: ["Ctrl", "Shift", "Z"], what: "Redo" },
+                        { keys: ["←", "→"], what: "One frame back or forward" },
+                        { keys: ["Ctrl", "E"], what: "Export" },
+                    ];
+                }
+            }
+        }
+    }
+}

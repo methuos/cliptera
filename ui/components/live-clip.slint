@@ -1,0 +1,108 @@
+// A live stream's last stretch, saved at once: "1" and Enter saves the last
+// minute up to what is playing. Any length is taken; more than is kept
+// saves what is kept.
+
+import { Theme } from "../theme.slint";
+import { UiState } from "../state.slint";
+import { Icons } from "icons.slint";
+import { InputField, ToneButton } from "controls.slint";
+
+export component LiveClipBox inherits Rectangle {
+    background: Theme.card;
+    border-radius: Theme.radius;
+    border-width: 1px;
+    border-color: Theme.border;
+    height: layout.preferred-height;
+
+    layout := VerticalLayout {
+        padding-left: 14px;
+        padding-right: 14px;
+        padding-top: 10px;
+        padding-bottom: 10px;
+        spacing: 8px;
+
+        HorizontalLayout {
+            spacing: 10px;
+
+            VerticalLayout {
+                spacing: 1px;
+                horizontal-stretch: 1;
+
+                Text {
+                    text: "Clip the last minutes";
+                    color: Theme.text;
+                    font-size: Theme.font-lg;
+                    font-weight: 700;
+                }
+
+                Text {
+                    text: "Type how many minutes and press Enter: 1 saves the last minute up to what is playing.";
+                    color: Theme.text-muted;
+                    font-size: Theme.font-xs;
+                    overflow: elide;
+                }
+            }
+
+            VerticalLayout {
+                spacing: 1px;
+                alignment: center;
+
+                Text {
+                    text: "Kept so far";
+                    color: Theme.text-muted;
+                    font-size: Theme.font-xs;
+                    horizontal-alignment: right;
+                }
+
+                Text {
+                    text: UiState.timeline.available != "" ? UiState.timeline.available : "—";
+                    color: Theme.text;
+                    font-size: Theme.font-lg;
+                    font-weight: 700;
+                    font-family: Theme.mono-family;
+                    horizontal-alignment: right;
+                }
+            }
+        }
+
+        HorizontalLayout {
+            spacing: 8px;
+            alignment: start;
+
+            minutes := InputField {
+                width: 140px;
+                mono: true;
+                placeholder: "1";
+                accessible-role: text-input;
+                accessible-label: "Minutes to clip";
+                accepted(text) => {
+                    UiState.clip-last(text);
+                }
+            }
+
+            Text {
+                text: "minutes";
+                color: Theme.text-muted;
+                font-size: Theme.font-sm;
+                vertical-alignment: center;
+            }
+
+            ToneButton {
+                text: UiState.live-clip-saving ? "Saving clip…" : "Clip";
+                icon: Icons.download;
+                tone: Theme.start;
+                enabled: minutes.text != "" && !UiState.live-clip-saving;
+                clicked => {
+                    UiState.clip-last(minutes.text);
+                }
+            }
+        }
+
+        if UiState.selection-notice != "": Text {
+            text: UiState.selection-notice;
+            color: Theme.warning;
+            font-size: Theme.font-sm;
+            wrap: word-wrap;
+        }
+    }
+}

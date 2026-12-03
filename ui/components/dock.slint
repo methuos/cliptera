@@ -1,0 +1,249 @@
+// The bar at the bottom of every page but Edit: its buttons, how far its work
+// is and where the result went. It never scrolls away.
+
+import { Theme } from "../theme.slint";
+import { UiState, AppModeKind, SubtitleCheck } from "../state.slint";
+import { Icons } from "icons.slint";
+import { ButtonStyle, IconButton, ToneButton } from "controls.slint";
+
+// How far something is; a moving piece while that isn't known.
+export component ProgressLine inherits Rectangle {
+    in property <float> progress;
+    in property <color> tone: Theme.accent;
+    height: 3px;
+    background: Theme.track;
+    clip: true;
+    accessible-role: progress-indicator;
+    accessible-value-minimum: 0;
+    accessible-value-maximum: 100;
+    accessible-value: root.progress < 0 ? "" : round(root.progress * 100);
+
+    if root.progress >= 0: Rectangle {
+        x: 0;
+        width: parent.width * clamp(root.progress, 0, 1);
+        background: root.tone;
+        animate width { duration: 200ms; easing: ease-out; }
+    }
+    if root.progress < 0: piece := Rectangle {
+        property <float> phase;
+        // Often enough to look smooth; an animation would redraw the window
+        // all the time.
+        Timer {
+            interval: 50ms;
+            running: true;
+            triggered => { piece.phase = mod(piece.phase + 0.03125, 1); }
+        }
+        width: parent.width * 0.28;
+        x: (parent.width + self.width) * self.phase - self.width;
+        background: root.tone;
+    }
+}
+
+component ClipActions inherits HorizontalLayout {
+    spacing: 8px;
+    // A live stream is saved from the minutes box on the page.
+    if UiState.timeline.live && UiState.live-clip-saving: ToneButton {
+        text: UiState.live-cancelling ? "Cancelling…" : "Cancel export";
+        icon: Icons.close;
+        enabled: !UiState.live-cancelling;
+        button-style: ButtonStyle.outline;
+        clicked => { UiState.cancel-live-clip(); }
+    }
+    if !UiState.timeline.live: ToneButton {
+        text: "Start Clip";
+        icon: Icons.play;
+        tone: Theme.start;
+        enabled: UiState.render.can-start;
+        clicked => { UiState.start-clip(); }
+    }
+    if !UiState.timeline.live: ToneButton {
+        text: "Stop / Cancel";
+        icon: Icons.close;
+        tone: Theme.danger-strong;
+        button-style: ButtonStyle.soft;
+        enabled: UiState.render.can-cancel;
+        clicked => { UiState.cancel-clip(); }
+    }
+}
+
+component DownloadActions inherits HorizontalLayout {
+    spacing: 8px;
+    ToneButton {
+        text: UiState.online-busy ? "Downloading…" : "Download";
+        icon: Icons.download;
+        tone: Theme.mode-download;
+        enabled: UiState.can-download;
+        clicked => { UiState.start-download(); }
+    }
+    ToneButton {
+        text: "Cancel";
+        icon: Icons.close;
+        tone: Theme.danger-strong;
+        button-style: ButtonStyle.soft;
+        enabled: UiState.online-busy;
+        clicked => { UiState.cancel-online-operation(); }
+    }
+}
+
+component RecordActions inherits HorizontalLayout {
+    // Asked whether the footage can go.
+    property <bool> sure: false;
+    property <bool> busy: UiState.recording-busy;
+    changed busy => { self.sure = false; }
+    spacing: 8px;
+    if !UiState.recording-busy: ToneButton {
+        text: "Start Recording";
+        icon: Icons.record;
+        tone: Theme.mode-record;
+        enabled: UiState.can-record;
+        clicked => { UiState.start-recording(); }
+    }
+    if UiState.recording-busy && !root.sure: ToneButton {
+        text: UiState.recording-stopping ? "Finishing…" : "Stop & Save";
+        icon: Icons.stop;
+        tone: Theme.mode-record;
+        enabled: !UiState.recording-stopping;
+        clicked => { UiState.stop-recording(); }
+    }
+    if UiState.recording-busy && !root.sure: ToneButton {
+        text: "Cancel recording";
+        icon: Icons.trash;
+        button-style: ButtonStyle.outline;
+        clicked => { root.sure = true; }
+    }
+    if UiState.recording-busy && root.sure: ToneButton {
+        text: "Keep recording";
+        button-style: ButtonStyle.outline;
+        clicked => { root.sure = false; }
+    }
+    if UiState.recording-busy && root.sure: ToneButton {
+        text: "Delete the footage";
+        icon: Icons.trash;
+        tone: Theme.danger-strong;
+        button-style: ButtonStyle.soft;
+        clicked => {
+            root.sure = false;
+            UiState.cancel-recording();
+        }
+    }
+}
+
+component VerticalActions inherits HorizontalLayout {
+    // Of a VOD it is made like any clip of one.
+    property <bool> online: UiState.work.vertical && !UiState.live-clip-saving;
+    property <bool> saving: UiState.live-clip-saving || self.online;
+    spacing: 8px;
+    ToneButton {
+        text: root.saving ? "Building 9:16 clip…" : "Save 9:16 Clip";
+        icon: Icons.download;
+        tone: Theme.start;
+        enabled: UiState.can-save-studio-clip;
+        clicked => { UiState.save-studio-clip(); }
+    }
+    if root.saving: ToneButton {
+        text: UiState.live-cancelling ? "Cancelling…" : "Cancel export";
+        icon: Icons.close;
+        enabled: !UiState.live-cancelling;
+        button-style: ButtonStyle.outline;
+        clicked => {
+            if (root.online) {
+                UiState.cancel-clip();
+            } else {
+                UiState.cancel-live-clip();
+            }
+        }
+    }
+}
+
+component AutoActions inherits HorizontalLayout {
+    spacing: 8px;
+    ToneButton {
+        text: UiState.auto-options.cut == 2 ? "Save with subtitles"
+            : UiState.auto-options.cut == 1 ? "Cut video" : "Auto cut";
+        icon: Icons.sparkles;
+        tone: Theme.mode-auto;
+        enabled: UiState.auto-can-start;
+        clicked => { UiState.auto-start(); }
+    }
+    if UiState.auto-can-cancel: ToneButton {
+        text: "Cancel";
+        icon: Icons.close;
+        tone: Theme.danger-strong;
+        button-style: ButtonStyle.soft;
+        clicked => { UiState.auto-cancel(); }
+    }
+    // Subtitles to check before cutting.
+    if UiState.auto-check == SubtitleCheck.unwritten && !UiState.auto-busy: ToneButton {
+        text: "Write subtitles";
+        icon: Icons.text;
+        tone: Theme.mode-auto;
+        button-style: ButtonStyle.outline;
+        enabled: UiState.auto-can-write;
+        clicked => { UiState.auto-write(); }
+    }
+    if !UiState.auto-speech-ready && UiState.auto-options.subtitles: ToneButton {
+        text: "Set up subtitles (" + UiState.auto-setup-size + ")";
+        icon: Icons.download;
+        button-style: ButtonStyle.outline;
+        enabled: !UiState.auto-busy;
+        clicked => { UiState.auto-install(); }
+    }
+}
+
+export component ActionDock inherits Rectangle {
+    property <color> tone: UiState.mode == AppModeKind.download ? Theme.mode-download
+        : UiState.mode == AppModeKind.record ? Theme.mode-record
+        : UiState.mode == AppModeKind.studio ? Theme.mode-watch
+        : UiState.mode == AppModeKind.auto ? Theme.mode-auto
+        : Theme.accent;
+
+    height: 54px;
+    background: Theme.bar-bg;
+    clip: true;
+
+    Rectangle {
+        y: 0;
+        height: 1px;
+        background: Theme.border;
+    }
+    if UiState.dock.busy: ProgressLine {
+        y: 0;
+        width: 100%;
+        progress: UiState.dock.progress;
+        tone: root.tone;
+    }
+
+    HorizontalLayout {
+        padding-left: 20px;
+        padding-right: 20px;
+        padding-top: 10px;
+        padding-bottom: 10px;
+        spacing: 12px;
+
+        if UiState.mode == AppModeKind.clip: ClipActions { }
+        if UiState.mode == AppModeKind.download: DownloadActions { }
+        if UiState.mode == AppModeKind.record: RecordActions { }
+        if UiState.mode == AppModeKind.studio: VerticalActions { }
+        if UiState.mode == AppModeKind.auto: AutoActions { }
+
+        Text {
+            text: UiState.dock.status;
+            color: UiState.dock.error ? Theme.danger : Theme.text-muted;
+            font-size: Theme.font-sm;
+            vertical-alignment: center;
+            horizontal-alignment: right;
+            horizontal-stretch: 1;
+            min-width: 0px;
+            overflow: elide;
+            accessible-role: text;
+            accessible-label: UiState.dock.status;
+        }
+
+        if UiState.dock.output != "": IconButton {
+            icon: Icons.folder;
+            label: "Show in folder";
+            size: 34px;
+            clicked => { UiState.show-in-folder(UiState.dock.output); }
+        }
+    }
+}

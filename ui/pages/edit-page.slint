@@ -1,0 +1,305 @@
+// Edit: a small video editor. Media on the left, the preview in the middle,
+// what is selected on the right, the timeline below.
+
+import { Theme } from "../theme.slint";
+import { Panel } from "../components/panel.slint";
+import { Icon, Icons } from "../components/icons.slint";
+import { Tip } from "../components/tip.slint";
+import { ButtonStyle, IconButton, SyncedField, ToneButton } from "../components/controls.slint";
+import { Command, ToolButton } from "../components/edit-controls.slint";
+import { EditPreview } from "../components/edit-preview.slint";
+import { EditInspector } from "../components/edit-inspector.slint";
+import { EditTimeline } from "../components/edit-timeline.slint";
+import { EditUi, EditCommand, EditAssetView, EditKind } from "../edit-state.slint";
+import { UiState } from "../state.slint";
+
+component SmallButton inherits Rectangle {
+    in property <image> icon;
+    in property <string> label;
+    in property <bool> enabled: true;
+    out property <bool> hovered: touch.has-hover;
+    callback clicked();
+    width: 22px;
+    height: 22px;
+    border-radius: 4px;
+    background: touch.has-hover && enabled ? Theme.accent-soft : transparent;
+    opacity: enabled ? 1 : 0.35;
+    accessible-role: button;
+    accessible-label: label;
+    accessible-enabled: enabled;
+    touch := TouchArea {
+        enabled: root.enabled;
+        mouse-cursor: pointer;
+        clicked => { root.clicked(); }
+    }
+    Icon { source: root.icon; tint: Theme.text-muted; size: 14px; }
+    Tooltip { Tip { text: root.label; } }
+}
+
+component AssetCard inherits Rectangle {
+    in property <EditAssetView> asset;
+
+    height: 44px;
+    border-radius: Theme.radius-sm;
+    background: touch.has-hover || add.hovered || remove.hovered ? Theme.surface-raised : transparent;
+
+    touch := TouchArea {
+        double-clicked => { EditUi.place(root.asset.id); }
+    }
+    HorizontalLayout {
+        padding: 4px;
+        spacing: 5px;
+        Rectangle {
+            width: 64px;
+            height: 36px;
+            border-radius: 4px;
+            background: Theme.player-bg;
+            clip: true;
+            if root.asset.has-picture: Image {
+                width: 100%;
+                height: 100%;
+                source: root.asset.picture;
+                image-fit: cover;
+            }
+            if !root.asset.has-picture: Icon {
+                source: root.asset.audio ? Icons.music : Icons.file-video;
+                tint: #c9c9d4;
+                size: 16px;
+            }
+            if root.asset.used: Rectangle {
+                x: 3px;
+                y: 3px;
+                width: 7px;
+                height: 7px;
+                border-radius: 3.5px;
+                background: Theme.mode-edit;
+            }
+        }
+        // Right-to-left names that are too long grow to the left.
+        names := Rectangle {
+            horizontal-stretch: 1;
+            min-width: 0px;
+            clip: true;
+            Text {
+                x: 0;
+                y: 3px;
+                width: 100%;
+                text: root.asset.name;
+                color: root.asset.missing ? Theme.danger : Theme.text;
+                font-size: Theme.font-xs;
+                horizontal-alignment: left;
+                overflow: elide;
+            }
+            Text {
+                x: 0;
+                y: 19px;
+                width: 100%;
+                text: root.asset.missing ? "File is gone" : root.asset.detail;
+                color: Theme.text-faint;
+                font-size: 10px;
+                overflow: elide;
+            }
+        }
+        VerticalLayout {
+            alignment: center;
+            remove := SmallButton {
+                icon: Icons.trash;
+                label: "Remove " + root.asset.name;
+                clicked => { EditUi.remove-asset(root.asset.id); }
+            }
+        }
+        VerticalLayout {
+            alignment: center;
+            add := SmallButton {
+                icon: Icons.plus;
+                label: root.asset.audio ? "Use " + root.asset.name + " as music"
+                    : "Add " + root.asset.name + " to the timeline";
+                enabled: !root.asset.missing;
+                clicked => { EditUi.place(root.asset.id); }
+            }
+        }
+    }
+}
+
+component MediaPanel inherits Panel {
+    VerticalLayout {
+        padding: 8px;
+        spacing: 6px;
+        HorizontalLayout {
+            spacing: 6px;
+            ToneButton {
+                text: "Add video";
+                icon: Icons.plus;
+                tone: Theme.mode-edit;
+                button-height: 30px;
+                horizontal-stretch: 1;
+                clicked => { EditUi.add-files(); }
+            }
+            ToolButton {
+                icon: Icons.music;
+                label: "Add music";
+                height: 30px;
+                clicked => { EditUi.add-music(); }
+            }
+        }
+        if EditUi.assets.length == 0: Rectangle {
+            vertical-stretch: 1;
+            Text {
+                width: parent.width - 12px;
+                text: EditUi.importing > 0 ? "Reading video…"
+                    : "Every video you clip, download or record appears here by itself.";
+                color: Theme.text-faint;
+                font-size: Theme.font-xs;
+                horizontal-alignment: center;
+                wrap: word-wrap;
+            }
+        }
+        if EditUi.assets.length > 0: list := Flickable {
+            vertical-stretch: 1;
+            min-height: 44px;
+            content-width: self.width;
+            content-height: EditUi.assets.length * 46px;
+            // Newest first.
+            for asset[i] in EditUi.assets: AssetCard {
+                asset: asset;
+                y: i * 46px;
+                width: list.width;
+            }
+        }
+        if EditUi.assets.length > 0: HorizontalLayout {
+            Text {
+                text: EditUi.importing > 0 ? "Reading " + EditUi.importing + "…" : EditUi.assets.length + " in media";
+                color: Theme.text-faint;
+                font-size: 10px;
+                vertical-alignment: center;
+                horizontal-stretch: 1;
+                overflow: elide;
+            }
+            ToolButton {
+                icon: Icons.trash;
+                text: "Unused";
+                label: "Remove unused media";
+                height: 22px;
+                clicked => { EditUi.do(EditCommand.clear-unused); }
+            }
+        }
+    }
+}
+
+export component EditPage inherits VerticalLayout {
+    callback focus-keys();
+
+    padding-left: 16px;
+    padding-right: 16px;
+    padding-top: 10px;
+    padding-bottom: 10px;
+    spacing: 8px;
+
+    HorizontalLayout {
+        spacing: 6px;
+        Text {
+            text: "Edit";
+            color: Theme.text;
+            font-size: 19px;
+            font-weight: 800;
+            vertical-alignment: center;
+        }
+        Rectangle { width: 6px; }
+        VerticalLayout {
+            alignment: center;
+            HorizontalLayout {
+                Command { icon: Icons.undo; label: "Undo (Ctrl+Z)"; command: undo; enabled: EditUi.can-undo; }
+                Command { icon: Icons.redo; label: "Redo (Ctrl+Shift+Z)"; command: redo; enabled: EditUi.can-redo; }
+            }
+        }
+        Text {
+            text: EditUi.status;
+            color: EditUi.failed ? Theme.danger : Theme.text-muted;
+            font-size: Theme.font-sm;
+            vertical-alignment: center;
+            horizontal-alignment: right;
+            horizontal-stretch: 1;
+            min-width: 0px;
+            overflow: elide;
+        }
+        if EditUi.saved-path != "": IconButton {
+            icon: Icons.folder;
+            label: "Show in folder";
+            size: 34px;
+            clicked => { UiState.show-in-folder(EditUi.saved-path); }
+        }
+        if !EditUi.exporting: SyncedField {
+            width: 190px;
+            value: EditUi.output-name;
+            placeholder: EditUi.output-placeholder;
+            accessible-role: text-input;
+            accessible-label: "Export name";
+            edited(text) => { EditUi.name-edited(text); }
+            accepted => { root.focus-keys(); }
+        }
+        if !EditUi.exporting: ToneButton {
+            text: "Export";
+            icon: Icons.download;
+            tone: Theme.start;
+            enabled: EditUi.can-export;
+            clicked => { EditUi.do(EditCommand.export); }
+        }
+        if EditUi.exporting: ToneButton {
+            text: "Cancel export";
+            icon: Icons.close;
+            tone: Theme.danger-strong;
+            button-style: ButtonStyle.soft;
+            clicked => { EditUi.do(EditCommand.cancel-export); }
+        }
+    }
+
+    HorizontalLayout {
+        vertical-stretch: 1;
+        min-height: 200px;
+        spacing: 8px;
+        MediaPanel {
+            min-width: 206px;
+            preferred-width: 206px;
+            max-width: 290px;
+            horizontal-stretch: 1;
+        }
+        EditPreview {
+            preferred-width: 300px;
+            horizontal-stretch: 4;
+            focus-keys => { root.focus-keys(); }
+        }
+        EditInspector { width: 214px; }
+    }
+
+    HorizontalLayout {
+        height: 28px;
+        spacing: 2px;
+        Command { icon: Icons.clip; text: "Split"; label: "Split (S)"; command: split; enabled: EditUi.total > 0; }
+        Command { icon: Icons.trash; text: "Delete"; label: "Delete (Del)"; command: delete; enabled: EditUi.kind != EditKind.none; }
+        Command {
+            icon: Icons.copy; text: "Copy"; label: "Duplicate (Ctrl+D)"; command: duplicate;
+            enabled: EditUi.kind == EditKind.clip || EditUi.kind == EditKind.text;
+        }
+        Command { icon: Icons.left; label: "Move clip earlier"; command: nudge-left; enabled: EditUi.kind == EditKind.clip; }
+        Command { icon: Icons.right; label: "Move clip later"; command: nudge-right; enabled: EditUi.kind == EditKind.clip; }
+        Command { icon: Icons.text; text: "Text"; label: "Add text"; command: add-text; enabled: EditUi.total > 0; }
+        ToolButton { icon: Icons.music; text: "Music"; label: "Choose music"; clicked => { EditUi.add-music(); } }
+        Rectangle { horizontal-stretch: 1; }
+        ToolButton {
+            icon: Icons.zoom-out;
+            label: "Zoom timeline out";
+            enabled: EditUi.zoom > 1;
+            clicked => { EditUi.set-zoom(EditUi.zoom / 1.5); }
+        }
+        ToolButton {
+            icon: Icons.zoom-in;
+            label: "Zoom timeline in";
+            enabled: EditUi.total > 0 && EditUi.zoom < 24;
+            clicked => { EditUi.set-zoom(EditUi.zoom * 1.5); }
+        }
+    }
+
+    EditTimeline {
+        focus-keys => { root.focus-keys(); }
+    }
+}

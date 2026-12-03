@@ -1,0 +1,99 @@
+// Welcome screen: asks for the name drawn on Studio exports. Covers the
+// window, so nothing behind it can be clicked.
+
+import { Theme } from "../theme.slint";
+import { UiState } from "../state.slint";
+import { ButtonStyle, FieldLabel, InputField, ToneButton } from "controls.slint";
+import { LogoMark } from "sidebar.slint";
+
+export component UsernameDialog inherits Rectangle {
+    callback closed();
+    background: #000000b0;
+
+    function save() {
+        UiState.set-username(field.text);
+        root.closed();
+    }
+    function skip() {
+        UiState.skip-username();
+        root.closed();
+    }
+
+    TouchArea {
+        scroll-event(event) => { accept }
+    }
+
+    FocusScope {
+        // Keys the field doesn't use. Tab must not reach the page behind.
+        key-pressed(event) => {
+            if (event.text == Key.Escape) {
+                root.skip();
+            }
+            accept
+        }
+
+        Rectangle {
+            width: min(400px, root.width - 32px);
+            height: content.preferred-height;
+            border-radius: Theme.radius-lg;
+            background: Theme.surface;
+            border-width: 1px;
+            border-color: Theme.border;
+
+            content := VerticalLayout {
+                padding: 22px;
+                spacing: 12px;
+
+                HorizontalLayout {
+                    spacing: 10px;
+                    alignment: start;
+                    LogoMark { size: 28px; }
+                    Text {
+                        text: "Welcome to Cliptera";
+                        color: Theme.text;
+                        font-size: 19px;
+                        font-weight: 800;
+                        vertical-alignment: center;
+                    }
+                }
+
+                VerticalLayout {
+                    spacing: 6px;
+                    FieldLabel { text: "Your username"; }
+                    field := InputField {
+                        placeholder: "@username";
+                        accessible-role: text-input;
+                        accessible-label: "Your username";
+                        init => {
+                            self.text = UiState.username;
+                            self.focus();
+                        }
+                        accepted => { root.save(); }
+                    }
+                    Text {
+                        text: "This username will be pasted vertically on the left of the facecam in your 9:16 clips, with the Cliptera logo and name on the right. You can change it as often as you like in Settings.";
+                        color: Theme.text-muted;
+                        font-size: Theme.font-sm;
+                        wrap: word-wrap;
+                    }
+                }
+
+                HorizontalLayout {
+                    spacing: 8px;
+                    alignment: end;
+                    ToneButton {
+                        text: UiState.username == "" ? "Skip" : "Cancel";
+                        has-icon: false;
+                        button-style: ButtonStyle.outline;
+                        clicked => { root.skip(); }
+                    }
+                    ToneButton {
+                        text: "Save username";
+                        has-icon: false;
+                        clicked => { root.save(); }
+                    }
+                }
+            }
+        }
+    }
+}

@@ -1,0 +1,52 @@
+name: Beta feedback
+description: Tell us what works and what doesn't in the Cliptera beta.
+title: "[Beta] "
+labels: ["beta-feedback"]
+body:
+  - type: markdown
+    attributes:
+      value: |
+        Thank you for testing Cliptera! In the app, **Settings → About → Send feedback** opens this form with the version filled in.
+  - type: input
+    id: version
+    attributes:
+      label: Cliptera version
+      description: Settings → About shows it.
+      placeholder: 0.1.0 Beta 1 (0.1.0-beta.1)
+    validations:
+      required: true
+  - type: input
+    id: system
+    attributes:
+      label: System
+      placeholder: Windows 11 x86_64
+  - type: textarea
+    id: happened
+    attributes:
+      label: What happened
+      description: What did you do, and what did Cliptera do?
+    validations:
+      required: true
+  - type: textarea
+    id: expected
+    attributes:
+      label: What you expected
+  - type: textarea
+    id: steps
+    attributes:
+      label: Steps to make it happen again
+      placeholder: |
+        1. Open a YouTube link on Download
+        2. Press Download
+        3. …
+  - type: textarea
+    id: terminal
+    attributes:
+      label: Live Terminal text
+      description: On the Download, Record or Auto Cut page, Ctrl+J shows the Live Terminal; press Copy and paste it here.
+      render: text
+  - type: textarea
+    id: screenshots
+    attributes:
+      label: Screenshots
+      description: Drag images here.

@@ -1,0 +1,468 @@
+// The UI's view of application state, and the callbacks it raises.
+//
+// Rust (src/ui/bridge.rs) writes these properties from AppState and handles
+// the callbacks by dispatching Actions to the AppController. Components read
+// from here instead of receiving long property chains. Nothing here parses
+// URLs or decides anything: every value is computed in Rust.
+
+import { ThemeMode } from "theme.slint";
+
+export enum RenderModeChoice { stream-copy, accurate, auto }
+export enum VideoQualityChoice { best, p2160p, p1080p60, p1080p, p720p, p480p }
+
+export enum LogLevelKind { trace, debug, info, warn, error }
+
+export struct LogRow {
+    time: string,
+    level: LogLevelKind,
+    level-label: string,
+    source: string,
+    message: string,
+}
+
+// Cliptera's pages: the creator tools, then Settings.
+export enum AppModeKind { clip, download, record, studio, auto, edit, settings }
+
+// Mirrors SourcePlatform in Rust; picks the bundled icon.
+export enum PlatformKind { unknown, youtube, twitch, kick, tiktok, instagram, facebook }
+
+// State of the Source URL field's status line.
+export enum UrlStatusKind { empty, invalid, detected, validating, validated, failed }
+
+export enum SourceStateKind { none, loading, ready, failed }
+
+export enum StatusKind { ready, loading, inspecting, missing-dependency, error }
+
+// Local-file lifecycle (kept from Phase 2; the unified SourceView below is
+// what the UI renders).
+export enum MediaStatusKind { empty, opening, inspecting, ready, failed }
+
+// Display strings for loaded local media. An empty string means the value is
+// unavailable (ffprobe did not report it); it is never filled with a guess.
+export struct MediaView {
+    file-name: string,
+    path: string,
+    format: string,
+    duration: string,
+    resolution: string,
+    video-codec: string,
+    pixel-format: string,
+    frame-rate: string,
+    audio-codec: string,
+    audio-detail: string,
+    bit-rate: string,
+    file-size: string,
+    has-video: bool,
+    has-audio: bool,
+    has-duration: bool,
+}
+
+// The active source (local file or online video), ready to render.
+export struct SourceView {
+    state: SourceStateKind,
+    is-local: bool,
+    platform: PlatformKind,
+    title: string,
+    // e.g. "YouTube • 1920×1080 • 01:32:14.000"
+    meta: string,
+    // Path or URL.
+    detail: string,
+    // Audio/size for local files, channel for online sources.
+    extra: string,
+    live: bool,
+    loading-text: string,
+    error-title: string,
+    error-message: string,
+    error-detail: string,
+}
+
+// Something opened before, on a page that can use it.
+export struct RecentView {
+    platform: PlatformKind,
+    is-local: bool,
+    title: string,
+    // Where it is.
+    detail: string,
+    // A path or a link.
+    target: string,
+}
+
+// The embedded player, for a local file loaded into it.
+export struct PlaybackView {
+    loaded: bool,
+    playing: bool,
+    // Position as a fraction of the duration.
+    position: float,
+    // e.g. "00:00:01.500 / 00:00:20.000"
+    time-text: string,
+    volume: float,
+    muted: bool,
+}
+
+// The clip range timeline. Positions are fractions of the full duration.
+export struct TimelineView {
+    active: bool,
+    has-duration: bool,
+    selectable: bool,
+    has-selection: bool,
+    live: bool,
+    duration: string,
+    start: string,
+    end: string,
+    start-fraction: float,
+    end-fraction: float,
+    // Labels at 0, 25, 50, 75 and 100 % of the duration.
+    labels: [string],
+    note: string,
+    // How much of a live stream is kept, e.g. "12:34".
+    available: string,
+}
+
+export struct RenderView {
+    running: bool,
+    can-start: bool,
+    can-cancel: bool,
+}
+
+export struct StatusView {
+    kind: StatusKind,
+    headline: string,
+    detail: string,
+}
+
+// The bar at the bottom of a page: what its work is doing, or did.
+export struct DockView {
+    status: string,
+    error: bool,
+    busy: bool,
+    // 0..1, or below 0 while the end isn't known.
+    progress: float,
+    // The file that was saved, to show in its folder.
+    output: string,
+}
+
+// Something worth telling whatever page is open.
+export struct NoticeView {
+    shown: bool,
+    problem: bool,
+    title: string,
+    detail: string,
+    has-path: bool,
+    in-edit: bool,
+}
+
+// How far an update of Cliptera itself has got.
+export enum UpdateStage { none, available, downloading, ready, failed }
+
+// An update of Cliptera: the card in the window and the About section.
+export struct UpdateView {
+    // The card is shown.
+    card: bool,
+    stage: UpdateStage,
+    title: string,
+    detail: string,
+    // 0 to 1 while downloading; below 0 while the size isn't known.
+    progress: float,
+    // Update installs it here (Windows); elsewhere it opens the release page.
+    installs: bool,
+    // Settings > About.
+    status: string,
+    checking: bool,
+    automatic: bool,
+}
+
+// What closing Cliptera now would interrupt.
+export struct QuitView {
+    open: bool,
+    recording: bool,
+    // The recording is being saved before closing.
+    saving: bool,
+    // e.g. "a download and an export".
+    others: string,
+}
+
+// Work going on in each page, for its tab.
+export struct WorkView {
+    clip: bool,
+    download: bool,
+    record: bool,
+    vertical: bool,
+    auto: bool,
+    edit: bool,
+}
+
+// Indices into the option lists on the Auto Cut page.
+export struct AutoOptionsView {
+    cut: int,
+    layout: int,
+    subtitles: bool,
+    captions: int,
+    language: int,
+    normalize-audio: bool,
+}
+
+// What the subtitle check on the Auto Cut page shows.
+export enum SubtitleCheck {
+    // Subtitles are off, or there is no video to write them for.
+    hidden,
+    // They can be written, to be checked before cutting.
+    unwritten,
+    // The lines to check.
+    written,
+    // Nothing was heard.
+    silent,
+}
+
+// One line of the subtitle check.
+export struct SubtitleLineView {
+    // When it is said, e.g. "1:05".
+    time: string,
+    text: string,
+    // Typed by hand.
+    edited: bool,
+}
+
+// A webcam box in picture pixels, and what snapping found.
+export struct CropSnapView {
+    x: float,
+    y: float,
+    width: float,
+    height: float,
+    note: string,
+}
+
+export global UiState {
+    // Full-size webcam editor: a frozen picture of the stream.
+    in-out property <bool> crop-editor-open: false;
+    in property <image> crop-still;
+    in property <float> crop-still-width: 1920;
+    in property <float> crop-still-height: 1080;
+    in property <string> crop-error: "";
+    // Takes a new picture; opens the editor when it arrives.
+    callback capture-crop-still();
+    callback crop-editor-closed();
+    callback snap-crop(float, float, float, float) -> CropSnapView;
+
+    // Auto Cut
+    in property <AutoOptionsView> auto-options;
+    in property <string> auto-part-text;
+    in property <bool> auto-part-invalid;
+    in property <bool> auto-busy;
+    in property <bool> auto-can-start;
+    in property <bool> auto-can-cancel;
+    in property <bool> auto-speech-ready;
+    // What setting up subtitles downloads.
+    in property <string> auto-setup-size: "240 MB";
+    in property <string> auto-hint;
+    callback auto-set-cut(int);
+    callback auto-part-edited(string);
+    callback auto-set-layout(int);
+    // 0 without, 1 with.
+    callback auto-set-subtitles(int);
+    callback auto-set-captions(int);
+    callback auto-set-language(int);
+    callback auto-set-normalize(bool);
+    callback auto-start();
+    callback auto-cancel();
+    callback auto-install();
+    in property <SubtitleCheck> auto-check;
+    in property <[SubtitleLineView]> auto-lines;
+    in property <bool> auto-can-write;
+    // Transcribes without cutting.
+    callback auto-write();
+    // Text typed into a line of the subtitle check.
+    callback auto-correct(int, string);
+    // The words really said, pasted or typed: the subtitles show exactly
+    // them, timed by the voice.
+    in-out property <string> auto-real-text;
+    // How they were timed.
+    in property <string> auto-paste-note;
+    callback auto-real-text-edited(string);
+
+    in property <DockView> dock;
+    in property <WorkView> work;
+    callback show-in-folder(string);
+
+    in property <NoticeView> notice;
+    // Changes with every notice, so each is shown for its full time.
+    in property <int> notice-count;
+    callback dismiss-notice();
+    callback show-notice-in-folder();
+
+    in property <QuitView> quit;
+    callback quit-save();
+    callback quit-now();
+    callback quit-cancel();
+
+    in-out property <bool> shortcuts-open: false;
+
+    // Footage is being copied out of the player, which can't change now.
+    in property <bool> player-busy;
+    in property <bool> quality-enabled: true;
+    in property <bool> audio-enabled;
+    in property <bool> vertical-enabled;
+    in property <bool> recording-stopping;
+    in property <bool> live-cancelling;
+    in property <float> video-aspect: 16.0 / 9.0;
+    callback stop-recording();
+    callback cancel-recording();
+    callback cancel-live-clip();
+    // Clip range text fields accept digits plus fixed ':' and '.' only.
+    pure callback sanitize-time(string) -> string;
+    in property <AppModeKind> mode: AppModeKind.clip;
+
+    // Settings
+    in property <ThemeMode> theme-mode: ThemeMode.dark;
+    in property <RenderModeChoice> render-mode: RenderModeChoice.stream-copy;
+    in property <VideoQualityChoice> video-quality: VideoQualityChoice.best;
+    in property <int> video-quality-index: 0;
+    in property <bool> audio-only: false;
+    in property <bool> vertical-output: false;
+    in property <string> output-directory: "";
+    in property <string> settings-location: "";
+    // Drawn on Studio exports. The prompt opens by itself on first launch.
+    in property <string> username: "";
+    in-out property <bool> username-prompt: false;
+    callback set-username(string);
+    callback skip-username();
+
+    // Environment
+    in property <string> version: "";
+    // For testers without a GitHub account.
+    in property <string> feedback-address: "";
+    in property <UpdateView> app-update;
+    in property <StatusView> status;
+
+    // Source URL. `url-text` seeds the field when the Clip page is created;
+    // while typing, the field owns the text and reports it via url-edited.
+    in property <string> url-text: "";
+    in property <UrlStatusKind> url-status: UrlStatusKind.empty;
+    in property <PlatformKind> url-platform: PlatformKind.unknown;
+    in property <string> url-status-text: "Platform: Waiting for URL...";
+    in property <bool> can-validate: false;
+    in property <bool> validating: false;
+
+    // Active source, local media details, and the clip range.
+    in property <SourceView> source;
+    in property <MediaView> media;
+    in property <TimelineView> timeline;
+
+    in property <[RecentView]> recents;
+    callback open-recent(string);
+    callback forget-recent();
+
+    // Embedded playback. `video-frame` is the latest frame from the player;
+    // `preview-text` is shown in the preview tile while there is none.
+    in property <PlaybackView> playback;
+    in property <RenderView> render;
+    in property <image> video-frame;
+    in property <bool> has-frame: false;
+    in property <string> preview-text: "Preview not available yet";
+    // Why an online preview doesn't play.
+    in property <string> preview-error: "";
+    callback retry-preview();
+
+    // Live clipping from the player's real demuxer cache.
+    in property <bool> live-clip-saving: false;
+
+    // Download (online-*) and Record (recording-*) are separate operations:
+    // a recording keeps running while the user downloads or clips.
+    in property <bool> online-busy: false;
+    in property <bool> can-download: false;
+    in property <bool> can-record: false;
+    in property <bool> recording-busy: false;
+    in property <string> recording-status: "";
+    // Why Download refuses the current source (an active live stream).
+    in property <string> download-notice: "";
+    // Why the last clip-range edit or recent-range choice was rejected or
+    // shortened.
+    in property <string> selection-notice: "";
+    // Changes when the exact-time fields must show the selection again.
+    in property <int> selection-settled;
+    in property <bool> start-invalid;
+    in property <bool> end-invalid;
+    // Text, and whether it is the start.
+    callback selection-typed(string, bool);
+    callback selection-field-left(bool);
+
+    // Streamer Studio crops the face-cam already present inside the watched
+    // stream, then composes it above a centered gameplay crop in 9:16.
+    in property <float> studio-crop-x: 0.02;
+    in property <float> studio-crop-y: 0.02;
+    in property <float> studio-crop-width: 0.24;
+    in property <float> studio-crop-height: 0.30;
+    in property <bool> can-save-studio-clip: false;
+    in property <string> studio-range-text: "15s";
+    in property <string> studio-range-note: "";
+    in property <bool> studio-range-first: true;
+    in property <bool> studio-range-last: false;
+    // True for the next longer range.
+    callback step-studio-range(bool);
+
+    // Output file name (optional).
+    in property <string> output-name: "";
+    in property <string> output-name-placeholder: "my_clip.mp4";
+    in property <string> output-name-error: "";
+
+    // Drag and drop. `drop-supported` is only true when the windowing
+    // backend actually delivers dropped files.
+    in property <bool> drop-supported: false;
+    in property <bool> drop-active: false;
+
+    // Log
+    in property <[LogRow]> log;
+    in property <int> log-count: 0;
+    // All of it, as printed.
+    callback log-text() -> string;
+
+    callback set-theme(ThemeMode);
+    callback set-render-mode(RenderModeChoice);
+    callback set-video-quality(VideoQualityChoice);
+    callback set-audio-only(bool);
+    callback set-vertical-output(bool);
+    callback refresh-tools();
+    callback clear-log();
+    callback open-media();
+    callback set-mode(AppModeKind);
+    callback url-edited(string);
+    callback validate-url();
+    callback clear-source();
+    callback record-link();
+    callback refresh-live();
+    callback start-download();
+    callback start-recording();
+    callback cancel-online-operation();
+    callback set-studio-crop(float, float, float, float);
+    callback save-studio-clip();
+    callback output-name-edited(string);
+    callback choose-output-directory();
+    callback reset-output-directory();
+    callback send-feedback();
+    callback check-for-updates();
+    callback install-update();
+    callback dismiss-update();
+    callback restart-to-update();
+    callback show-release-notes();
+    callback set-automatic-updates(bool);
+    callback toggle-play();
+    // Position / volume as a fraction in 0..1.
+    callback seek(float);
+    // Seconds, forward or back.
+    callback seek-by(float);
+    callback set-volume(float);
+    callback toggle-mute();
+
+    // Clip range. Positions are fractions of the active source's duration.
+    callback seek-timeline(float);
+    callback set-selection-start(float);
+    callback set-selection-end(float);
+    callback selection-start-edited(string);
+    callback selection-end-edited(string);
+    callback mark-selection-start();
+    callback mark-selection-end();
+    // A live stream's last stretch, as typed: "1" is the last minute.
+    callback clip-last(string);
+    callback play-selection();
+    callback start-clip();
+    callback cancel-clip();
+}

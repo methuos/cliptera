@@ -1,0 +1,1291 @@
+//! Edit: a small editor over its own preview player, so the source open on
+//! the other pages (and a live stream's recent footage) stays untouched.
+
+use std::collections::BTreeSet;
+use std::sync::Arc;
+
+use super::*;
+use crate::app::editor::{EditAction, EditParam, EditorState, Place, Selected, MAX_UNDO, ZOOM};
+use crate::domain::editor::{
+    clean_text, EditClip, EditProject, Id, Music, TextItem, MAX_FADE, MAX_VOLUME, MIN_LENGTH,
+    MUSIC_FADE, SPEED, TEXT_COLORS, TEXT_SIZE,
+};
+use crate::domain::media::has_audio_extension;
+use crate::services::editor::{
+    export_name, EditorEvent, EditorService, ExportRequest, ImportRequest, ProjectStore,
+    ThumbsRequest, MAX_THUMBS,
+};
+use crate::services::playback::SequenceCut;
+
+/// Saved at once by one operation; more would bury everything else.
+const MAX_SAVED: usize = 50;
+/// Positions reported shortly after a seek may still be the old ones.
+const SEEK_TOLERANCE: f64 = 0.4;
+const SEEK_TIMEOUT: Duration = Duration::from_millis(1500);
+
+/// The preview of the pictures and the music under them.
+pub struct EditPlayers {
+    pub preview: Box<dyn PlaybackBackend>,
+    pub music: Option<Box<dyn PlaybackBackend>>,
+}
+
+pub type EditPlayersFactory = Box<dyn FnMut() -> Result<EditPlayers, PlaybackError>>;
+
+/// What the preview player was last told.
+#[derive(Debug, Clone, PartialEq)]
+struct Applied {
+    speed: f64,
+    gain: f64,
+    filter: String,
+    music_gain: f64,
+}
+
+impl Default for Applied {
+    /// Nothing yet: no real value equals these.
+    fn default() -> Self {
+        Self {
+            speed: -1.0,
+            gain: -1.0,
+            filter: String::new(),
+            music_gain: -1.0,
+        }
+    }
+}
+
+/// Edits of one value in a row are one undo step.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+enum Tag {
+    Text(Id),
+}
+
+pub struct EditorParts {
+    service: EditorService,
+    pub(super) store: Box<dyn ProjectStore>,
+    factory: EditPlayersFactory,
+    /// Created when Edit is first opened.
+    players: Option<EditPlayers>,
+    sink: Option<FrameSink>,
+    sequence: Vec<SequenceCut>,
+    applied: Applied,
+    /// Sequence time the preview was last sent to, until it gets there.
+    expected: Option<(f64, Instant)>,
+    music: Option<PathBuf>,
+    last_error: Option<String>,
+    tag: Option<Tag>,
+}
+
+impl EditorParts {
+    pub fn new(
+        service: EditorService,
+        store: Box<dyn ProjectStore>,
+        factory: EditPlayersFactory,
+    ) -> Self {
+        Self {
+            service,
+            store,
+            factory,
+            players: None,
+            sink: None,
+            sequence: Vec::new(),
+            applied: Applied::default(),
+            expected: None,
+            music: None,
+            last_error: None,
+            tag: None,
+        }
+    }
+
+    pub(super) fn load_project(&self) -> EditProject {
+        match self.store.load() {
+            Ok(project) => {
+                let mut project = project.unwrap_or_default();
+                project.sanitize();
+                project
+            }
+            Err(error) => {
+                tracing::warn!("The saved edit could not be opened: {error}");
+                EditProject::default()
+            }
+        }
+    }
+
+    pub(super) fn shutdown(&mut self) {
+        self.service.shutdown();
+        self.players = None;
+    }
+}
+
+impl AppController {
+    /// Where Edit's preview sends its frames.
+    pub fn set_edit_frame_sink(&mut self, sink: FrameSink) {
+        match &mut self.editor.players {
+            Some(players) => players.preview.set_frame_sink(sink),
+            None => self.editor.sink = Some(sink),
+        }
+    }
+
+    pub(super) fn on_edit_action(&mut self, action: EditAction) -> Update {
+        use EditAction as A;
+        match action {
+            A::AddFiles(paths) => self.add_files(paths),
+            A::AddMusic(path) => {
+                self.import(path, Place::Music);
+                self.edit_changed()
+            }
+            A::Place(id) => self.place(id, Place::Append),
+            A::RemoveAsset(id) => self.forget_assets(|asset| asset == id),
+            A::ClearUnused => {
+                let used: Vec<Id> = {
+                    let edit = &self.state.edit;
+                    let assets = edit.project.assets.iter().map(|a| a.id);
+                    assets.filter(|id| edit.is_used(*id)).collect()
+                };
+                self.forget_assets(|asset| !used.contains(&asset))
+            }
+            A::Select(selected) => {
+                self.state.edit.selected = selected;
+                self.state.edit.text_revision += 1;
+                self.editor.tag = None;
+                self.edit_changed()
+            }
+            A::TogglePlay => self.edit_toggle_play(),
+            A::Seek(t) => self.edit_seek(t),
+            A::Step(frames) => {
+                self.edit_pause();
+                let fps = self.state.edit.project.frame_rate().as_f64();
+                self.edit_seek(self.state.edit.position + f64::from(frames) / fps)
+            }
+            A::Split => {
+                let at = self.state.edit.position;
+                let mut new = None;
+                let update = self.edit(None, |p| {
+                    new = p.split(at);
+                    new.is_some()
+                });
+                match new {
+                    Some(id) => {
+                        self.state.edit.selected = Selected::Clip(id);
+                        update
+                    }
+                    None => self.edit_error("Move the playhead inside a clip to split it"),
+                }
+            }
+            A::Delete => {
+                let selected = self.state.edit.selected;
+                let update = self.edit(None, |p| match selected {
+                    Selected::Nothing => false,
+                    Selected::Clip(id) => {
+                        let before = p.timeline.clips.len();
+                        p.timeline.clips.retain(|c| c.id != id);
+                        p.timeline.clips.len() != before
+                    }
+                    Selected::Text(id) => {
+                        let before = p.timeline.texts.len();
+                        p.timeline.texts.retain(|t| t.id != id);
+                        p.timeline.texts.len() != before
+                    }
+                    Selected::Music => p.timeline.music.take().is_some(),
+                });
+                if update != Update::Nothing {
+                    self.state.edit.selected = Selected::Nothing;
+                }
+                update
+            }
+            A::Duplicate => {
+                let (Selected::Clip(id) | Selected::Text(id)) = self.state.edit.selected else {
+                    return Update::Nothing;
+                };
+                let mut new = None;
+                let update = self.edit(None, |p| {
+                    new = p.duplicate(id);
+                    new.is_some()
+                });
+                if let Some(new) = new {
+                    self.state.edit.selected = match self.state.edit.selected {
+                        Selected::Text(_) => Selected::Text(new),
+                        _ => Selected::Clip(new),
+                    };
+                }
+                update
+            }
+            A::Nudge(right) => match self.state.edit.selected {
+                Selected::Clip(id) => self.edit(None, |p| p.timeline.nudge(id, right)),
+                _ => Update::Nothing,
+            },
+            A::MoveClip(id, t) => self.edit(None, |p| p.timeline.move_clip(id, t)),
+            A::Trim(id, start, end) => {
+                if !start.is_finite() || !end.is_finite() {
+                    return Update::Nothing;
+                }
+                self.edit(None, |p| p.trim(id, start, end))
+            }
+            A::TrimToPlayhead(start) => self.trim_to_playhead(start),
+            A::Set(param, value) => self.set_param(param, value),
+            A::SetFilter(filter) => self.edit_clip(|c| c.filter = filter),
+            A::Rotate => self.edit_clip(|c| c.rotation = (c.rotation + 1) % 4),
+            A::Flip => self.edit_clip(|c| c.flip = !c.flip),
+            A::ResetClip => self.edit_clip(EditClip::reset),
+            A::AddText => {
+                if self.state.edit.project.timeline.clips.is_empty() {
+                    return self.edit_error("Put a video on the timeline first");
+                }
+                let edit = &self.state.edit;
+                // At the very end nothing would show it.
+                let last = edit.project.timeline.length() - 1.0;
+                let at = edit.position.min(last.max(0.0));
+                let mut new = None;
+                let update = self.edit(None, |p| {
+                    new = Some(p.add_text(at));
+                    true
+                });
+                if let Some(new) = new {
+                    self.state.edit.selected = Selected::Text(new);
+                    self.state.edit.text_revision += 1;
+                }
+                update
+            }
+            A::SetText(text) => {
+                let Selected::Text(id) = self.state.edit.selected else {
+                    return Update::Nothing;
+                };
+                let text = clean_text(&text);
+                self.edit(Some(Tag::Text(id)), |p| {
+                    change(&mut p.timeline.texts, id, |t| t.text = text)
+                })
+            }
+            A::SetTextColor(color) => {
+                self.edit_text(|t| t.color = color.min(TEXT_COLORS.len() - 1))
+            }
+            A::SetTextStyle(style) => self.edit_text(|t| t.style = style),
+            A::MoveText(id, x, y) => {
+                if !x.is_finite() || !y.is_finite() {
+                    return Update::Nothing;
+                }
+                self.edit(None, |p| {
+                    change(&mut p.timeline.texts, id, |t| {
+                        t.x = x.clamp(0.0, 1.0);
+                        t.y = y.clamp(0.0, 1.0);
+                    })
+                })
+            }
+            A::TimeText(id, start, end) => {
+                if !start.is_finite() || !end.is_finite() {
+                    return Update::Nothing;
+                }
+                self.edit(None, |p| {
+                    change(&mut p.timeline.texts, id, |t| {
+                        t.start = start.max(0.0);
+                        t.end = end.max(t.start + MIN_LENGTH);
+                    })
+                })
+            }
+            A::SetMusicFade(on) => self.edit(None, |p| match &mut p.timeline.music {
+                Some(music) => {
+                    music.fade_out = on;
+                    true
+                }
+                None => false,
+            }),
+            A::SetAspect(aspect) => self.edit(None, |p| {
+                p.timeline.aspect = aspect;
+                true
+            }),
+            A::SetFit(fit) => self.edit(None, |p| {
+                p.timeline.fit = fit;
+                true
+            }),
+            A::SetQuality(quality) => self.edit(None, |p| {
+                p.timeline.quality = quality;
+                true
+            }),
+            A::OutputNameEdited(name) => {
+                self.state.edit.output_name = name;
+                self.edit_changed()
+            }
+            A::SetVolume(volume) => {
+                self.state.edit.volume = volume.clamp(0.0, 1.0);
+                self.state.edit.muted = false;
+                self.apply_preview();
+                self.edit_changed()
+            }
+            A::ToggleMute => {
+                self.state.edit.muted = !self.state.edit.muted;
+                self.apply_preview();
+                self.edit_changed()
+            }
+            A::Zoom(zoom) => {
+                self.state.edit.zoom = zoom.clamp(ZOOM.0, ZOOM.1);
+                self.edit_changed()
+            }
+            A::Undo => self.undo(false),
+            A::Redo => self.undo(true),
+            A::ClearTimeline => {
+                let update = self.edit(None, |p| {
+                    p.timeline.clips.clear();
+                    p.timeline.texts.clear();
+                    p.timeline.music = None;
+                    true
+                });
+                self.state.edit.selected = Selected::Nothing;
+                update
+            }
+            A::Export => self.export_edit(),
+            A::CancelExport => {
+                if self.state.edit.export.take().is_none() {
+                    return Update::Nothing;
+                }
+                self.editor.service.cancel_export();
+                self.state.edit.status = "Export cancelled".into();
+                tracing::warn!("Edit: export cancelled");
+                self.edit_changed()
+            }
+        }
+    }
+
+    fn edit_changed(&mut self) -> Update {
+        self.state.edit.revision += 1;
+        Update::Edit
+    }
+
+    fn edit_error(&mut self, message: impl Into<String>) -> Update {
+        let message = message.into();
+        tracing::warn!("Edit: {message}");
+        self.state.edit.status = message;
+        self.state.edit.failed = true;
+        self.edit_changed()
+    }
+
+    /// Changes the timeline, with undo.
+    fn edit(&mut self, tag: Option<Tag>, change: impl FnOnce(&mut EditProject) -> bool) -> Update {
+        let edit = &mut self.state.edit;
+        let before = edit.project.timeline.clone();
+        if !change(&mut edit.project) || edit.project.timeline == before {
+            return Update::Nothing;
+        }
+        if tag.is_none() || tag != self.editor.tag {
+            edit.undo.push(before);
+            if edit.undo.len() > MAX_UNDO {
+                edit.undo.remove(0);
+            }
+        }
+        self.editor.tag = tag;
+        edit.redo.clear();
+        self.timeline_changed()
+    }
+
+    fn timeline_changed(&mut self) -> Update {
+        let edit = &mut self.state.edit;
+        edit.position = edit.position.min(edit.project.timeline.length());
+        if edit.export.is_none() {
+            edit.status.clear();
+            edit.failed = false;
+        }
+        self.keep_files();
+        self.check_files();
+        self.save_project();
+        self.request_thumbs();
+        self.load_preview();
+        self.edit_changed()
+    }
+
+    fn save_project(&self) {
+        if let Err(error) = self.editor.store.save(&self.state.edit.project) {
+            tracing::error!("The edit could not be saved: {error}");
+        }
+    }
+
+    fn edit_clip(&mut self, set: impl FnOnce(&mut EditClip)) -> Update {
+        match self.state.edit.selected {
+            Selected::Clip(id) => self.edit(None, |p| change(&mut p.timeline.clips, id, set)),
+            _ => Update::Nothing,
+        }
+    }
+
+    fn edit_text(&mut self, set: impl FnOnce(&mut TextItem)) -> Update {
+        match self.state.edit.selected {
+            Selected::Text(id) => self.edit(None, |p| change(&mut p.timeline.texts, id, set)),
+            _ => Update::Nothing,
+        }
+    }
+
+    fn set_param(&mut self, param: EditParam, value: f64) -> Update {
+        if !value.is_finite() {
+            return Update::Nothing;
+        }
+        let unit = value.clamp(-1.0, 1.0);
+        match param {
+            EditParam::Speed => {
+                // The playhead stays on the same picture.
+                let at = self
+                    .state
+                    .edit
+                    .project
+                    .timeline
+                    .to_sequence(self.state.edit.position);
+                let update = self.edit_clip(|c| c.speed = value.clamp(SPEED.0, SPEED.1));
+                let position = self.state.edit.project.timeline.from_sequence(at);
+                self.state.edit.position = position;
+                update
+            }
+            EditParam::Volume => self.edit_clip(|c| c.volume = value.clamp(0.0, MAX_VOLUME)),
+            EditParam::Brightness => self.edit_clip(|c| c.brightness = unit),
+            EditParam::Contrast => self.edit_clip(|c| c.contrast = unit),
+            EditParam::Saturation => self.edit_clip(|c| c.saturation = unit),
+            EditParam::FadeIn => self.edit_clip(|c| c.fade_in = value.clamp(0.0, MAX_FADE)),
+            EditParam::FadeOut => self.edit_clip(|c| c.fade_out = value.clamp(0.0, MAX_FADE)),
+            EditParam::TextSize => {
+                self.edit_text(|t| t.size = value.clamp(TEXT_SIZE.0, TEXT_SIZE.1))
+            }
+            EditParam::MusicVolume => self.edit(None, |p| match &mut p.timeline.music {
+                Some(music) => {
+                    music.volume = value.clamp(0.0, MAX_VOLUME);
+                    true
+                }
+                None => false,
+            }),
+        }
+    }
+
+    fn trim_to_playhead(&mut self, start: bool) -> Update {
+        let edit = &self.state.edit;
+        let at = edit.position;
+        if let Selected::Text(id) = edit.selected {
+            return self.edit(None, |p| {
+                change(&mut p.timeline.texts, id, |t| {
+                    if start && at < t.end - MIN_LENGTH {
+                        t.start = at;
+                    } else if !start && at > t.start + MIN_LENGTH {
+                        t.end = at;
+                    }
+                })
+            });
+        }
+        let Some((index, into)) = edit.project.timeline.locate(at) else {
+            return Update::Nothing;
+        };
+        let clip = &edit.project.timeline.clips[index];
+        let (id, left) = (clip.id, clip.length() - into);
+        if into < MIN_LENGTH && !start || left < MIN_LENGTH && start {
+            return Update::Nothing;
+        }
+        let begin = at - into;
+        if start {
+            // The playhead stays on the picture that is now first.
+            self.state.edit.position = begin;
+            self.edit(None, |p| p.trim(id, into, 0.0))
+        } else {
+            self.edit(None, |p| p.trim(id, 0.0, -left))
+        }
+    }
+
+    fn undo(&mut self, redo: bool) -> Update {
+        let edit = &mut self.state.edit;
+        let (from, to) = match redo {
+            false => (&mut edit.undo, &mut edit.redo),
+            true => (&mut edit.redo, &mut edit.undo),
+        };
+        let Some(timeline) = from.pop() else {
+            return Update::Nothing;
+        };
+        to.push(std::mem::replace(&mut edit.project.timeline, timeline));
+        // Media removed in the meantime can't come back.
+        edit.project.drop_orphans();
+        edit.text_revision += 1;
+        self.drop_lost_selection();
+        self.editor.tag = None;
+        self.timeline_changed()
+    }
+
+    fn drop_lost_selection(&mut self) {
+        let edit = &mut self.state.edit;
+        let gone = match edit.selected {
+            Selected::Nothing => false,
+            Selected::Clip(id) => edit.project.clip(id).is_none(),
+            Selected::Text(id) => edit.project.text(id).is_none(),
+            Selected::Music => edit.project.timeline.music.is_none(),
+        };
+        if gone {
+            edit.selected = Selected::Nothing;
+        }
+    }
+
+    // ---- media ----
+
+    fn add_files(&mut self, paths: Vec<PathBuf>) -> Update {
+        let place = if self.state.edit.project.timeline.clips.is_empty()
+            && !self
+                .state
+                .edit
+                .importing
+                .iter()
+                .any(|i| i.1 == Place::Append)
+        {
+            Place::Append
+        } else {
+            Place::Media
+        };
+        self.state.edit.failed = false;
+        self.state.edit.status.clear();
+        for path in paths {
+            // Sound goes on the timeline only as music, when asked for.
+            let place = match has_audio_extension(&path) {
+                true => Place::Media,
+                false => place,
+            };
+            self.import(path, place);
+        }
+        self.edit_changed()
+    }
+
+    pub(super) fn drop_into_edit(&mut self, paths: Vec<PathBuf>) -> Update {
+        let (media, other): (Vec<_>, Vec<_>) = paths
+            .into_iter()
+            .partition(|p| has_video_extension(p) || has_audio_extension(p));
+        for path in &other {
+            tracing::warn!(
+                "Ignoring dropped file {}: not a video or sound file",
+                file_name_lossy(path)
+            );
+        }
+        if media.is_empty() {
+            return Update::Nothing;
+        }
+        self.add_files(media)
+    }
+
+    /// Every video saved anywhere in the app comes here.
+    pub(super) fn saved_to_edit(&mut self, outputs: &[PathBuf]) {
+        let place = match outputs {
+            [_] => Place::IfEmpty,
+            _ => Place::Media,
+        };
+        if outputs.len() > MAX_SAVED {
+            tracing::info!(
+                "Edit: added the first {MAX_SAVED} of {} files; add the others from their folder",
+                outputs.len()
+            );
+        }
+        let mut added = 0;
+        for path in outputs.iter().take(MAX_SAVED) {
+            // Saving never replaces a file, so media known under this name was
+            // read from one that is gone.
+            if let Some(id) = self.known_asset(path) {
+                if !self.state.edit.is_used(id) {
+                    self.forget_assets(|asset| asset == id);
+                }
+            }
+            added += usize::from(self.import(path.clone(), place));
+        }
+        let elsewhere = self.state.mode != AppMode::Edit;
+        if elsewhere {
+            self.state.edit.unseen += added;
+        }
+        self.edit_changed();
+        let Some(first) = outputs.first() else {
+            return;
+        };
+        let folder = first.parent().map(file_name_lossy).unwrap_or_default();
+        self.notify(Notice {
+            kind: NoticeKind::Saved,
+            title: match outputs.len() {
+                1 => "Saved".to_owned(),
+                n => format!("{n} videos saved"),
+            },
+            detail: match outputs.len() {
+                1 => file_name_lossy(first),
+                _ => format!("in {folder}"),
+            },
+            path: Some(first.clone()),
+            in_edit: elsewhere && added > 0,
+        });
+    }
+
+    /// Starts reading `path`. Returns whether it is (or will be) in Edit.
+    fn import(&mut self, path: PathBuf, place: Place) -> bool {
+        if let Some(id) = self.known_asset(&path) {
+            if path.is_file() {
+                self.state.edit.missing.remove(&id);
+            }
+            if place != Place::Media {
+                self.place(id, place);
+            }
+            return true;
+        }
+        let tools = (
+            self.tool_path(ToolKind::Ffmpeg),
+            self.tool_path(ToolKind::Ffprobe),
+        );
+        let (Ok(ffmpeg), Ok(ffprobe)) = tools else {
+            self.edit_error("FFmpeg and ffprobe are required to add media");
+            return false;
+        };
+        let id = self.state.edit.project.new_id();
+        self.state.edit.importing.push((id, place));
+        self.editor.service.import(ImportRequest {
+            id,
+            path,
+            ffmpeg,
+            ffprobe,
+        });
+        true
+    }
+
+    /// The media read from `path`, unless another file has taken its place
+    /// since.
+    fn known_asset(&self, path: &Path) -> Option<Id> {
+        let same = |kept: &Path| {
+            let facts = |p: &Path| {
+                std::fs::metadata(p)
+                    .ok()
+                    .map(|m| (m.len(), m.modified().ok()))
+            };
+            facts(kept) == facts(path)
+        };
+        let assets = self.state.edit.project.assets.iter();
+        assets
+            .filter(|a| a.path == path)
+            .find(|a| a.kept.as_deref().is_none_or(same))
+            .map(|a| a.id)
+    }
+
+    /// Holds on to the files on the timeline; undo may bring back more. A
+    /// link that is the only one left stays until the media is removed.
+    fn keep_files(&mut self) {
+        let edit = &mut self.state.edit;
+        let needed: BTreeSet<Id> = std::iter::once(&edit.project.timeline)
+            .chain(&edit.undo)
+            .chain(&edit.redo)
+            .flat_map(|t| {
+                let clips = t.clips.iter().map(|c| c.asset);
+                clips.chain(t.music.iter().map(|m| m.asset))
+            })
+            .collect();
+        for asset in &mut edit.project.assets {
+            let needed = needed.contains(&asset.id);
+            match &asset.kept {
+                None if needed => asset.kept = self.editor.store.keep(&asset.path),
+                Some(kept) if !needed && asset.path.is_file() => {
+                    self.editor.store.release(kept);
+                    asset.kept = None;
+                }
+                // The link itself is gone: back to the original.
+                Some(kept) if !kept.is_file() => asset.kept = None,
+                _ => {}
+            }
+        }
+    }
+
+    /// Which media can't be read any more. Returns whether that changed.
+    fn check_files(&mut self) -> bool {
+        let edit = &mut self.state.edit;
+        let assets = edit.project.assets.iter();
+        let missing: BTreeSet<Id> = assets
+            .filter(|a| !a.file().is_file())
+            .map(|a| a.id)
+            .collect();
+        let changed = missing != edit.missing;
+        edit.missing = missing;
+        if changed {
+            edit.revision += 1;
+        }
+        changed
+    }
+
+    /// A file on the timeline that can't be read.
+    fn missing_file(&self) -> Option<String> {
+        let edit = &self.state.edit;
+        let timeline = &edit.project.timeline;
+        let used = timeline.clips.iter().map(|c| c.asset);
+        used.chain(timeline.music.iter().map(|m| m.asset))
+            .find(|id| edit.missing.contains(id))
+            .and_then(|id| edit.project.asset(id))
+            .map(|a| {
+                format!(
+                    "{} was deleted; delete its clip or put the file back",
+                    a.name
+                )
+            })
+    }
+
+    fn place(&mut self, id: Id, place: Place) -> Update {
+        let Some(asset) = self.state.edit.project.asset(id) else {
+            return Update::Nothing;
+        };
+        let (video, audio) = (asset.has_video(), asset.has_audio);
+        let empty = self.state.edit.project.timeline.clips.is_empty();
+        match place {
+            Place::Media => Update::Nothing,
+            Place::IfEmpty if !empty || !video => Update::Nothing,
+            Place::IfEmpty | Place::Append if video => {
+                let mut new = None;
+                let update = self.edit(None, |p| {
+                    new = p.append(id);
+                    new.is_some()
+                });
+                if let Some(new) = new {
+                    self.state.edit.selected = Selected::Clip(new);
+                }
+                update
+            }
+            _ if audio => {
+                let update = self.edit(None, |p| {
+                    let volume = p.timeline.music.as_ref().map_or(0.5, |m| m.volume);
+                    p.timeline.music = Some(Music {
+                        asset: id,
+                        volume,
+                        fade_out: true,
+                    });
+                    true
+                });
+                self.state.edit.selected = Selected::Music;
+                update
+            }
+            _ => self.edit_error("It has no sound to use as music"),
+        }
+    }
+
+    fn forget_assets(&mut self, gone: impl Fn(Id) -> bool) -> Update {
+        let edit = &mut self.state.edit;
+        for asset in edit.project.assets.iter().filter(|a| gone(a.id)) {
+            if let Some(kept) = &asset.kept {
+                self.editor.store.release(kept);
+            }
+        }
+        let before = edit.project.timeline.clone();
+        edit.project.remove_assets(&gone);
+        edit.thumbs.retain(|id, _| !gone(*id));
+        edit.missing.retain(|id| !gone(*id));
+        if edit.project.timeline == before {
+            self.save_project();
+            return self.edit_changed();
+        }
+        // Its clips and music went with it, so the rest has to follow.
+        self.drop_lost_selection();
+        self.editor.tag = None;
+        self.timeline_changed()
+    }
+
+    /// Reads what is needed to show the media and the timeline.
+    fn request_thumbs(&mut self) {
+        let Ok(ffmpeg) = self.tool_path(ToolKind::Ffmpeg) else {
+            return;
+        };
+        let edit = &mut self.state.edit;
+        let mut wanted = Vec::new();
+        for asset in &edit.project.assets {
+            if !asset.has_video() || edit.missing.contains(&asset.id) {
+                continue;
+            }
+            let on_timeline = edit
+                .project
+                .timeline
+                .clips
+                .iter()
+                .any(|c| c.asset == asset.id);
+            // One for the list of media, several along the timeline.
+            let count = match on_timeline {
+                true => ((asset.duration / 2.0).ceil() as usize).clamp(2, MAX_THUMBS),
+                false => 1,
+            };
+            if edit.thumbs.get(&asset.id).map_or(0, Vec::len) >= count {
+                continue;
+            }
+            wanted.push((asset.id, asset.file().to_owned(), asset.duration, count));
+        }
+        for (id, path, duration, count) in wanted {
+            // The list picture stays up until the first new one arrives.
+            let slots = edit.thumbs.entry(id).or_default();
+            let first = slots.first().cloned().flatten();
+            *slots = vec![None; count];
+            slots[0] = first;
+            self.editor.service.thumbs(ThumbsRequest {
+                id,
+                path,
+                ffmpeg: ffmpeg.clone(),
+                duration,
+                count,
+            });
+        }
+    }
+
+    pub(super) fn on_editor_event(&mut self, event: EditorEvent) -> Update {
+        match event {
+            EditorEvent::Imported { id, path, result } => {
+                let importing = &mut self.state.edit.importing;
+                let Some(index) = importing.iter().position(|i| i.0 == id) else {
+                    return Update::Nothing;
+                };
+                let (_, place) = importing.remove(index);
+                match result {
+                    Ok(asset) => {
+                        tracing::info!("Edit: added {}", asset.name);
+                        // The same file may have been added twice meanwhile.
+                        let same = self.known_asset(&asset.path);
+                        let id = same.unwrap_or(asset.id);
+                        if same.is_none() {
+                            self.state.edit.project.assets.push(asset);
+                        }
+                        if self.place(id, place) == Update::Nothing {
+                            self.save_project();
+                        }
+                        self.request_thumbs();
+                        self.edit_changed()
+                    }
+                    Err(reason) => self.edit_error(format!(
+                        "{} could not be added: {reason}",
+                        file_name_lossy(&path)
+                    )),
+                }
+            }
+            EditorEvent::Thumb {
+                id,
+                index,
+                count,
+                frame,
+            } => {
+                let Some(slots) = self.state.edit.thumbs.get_mut(&id) else {
+                    return Update::Nothing;
+                };
+                // Superseded by a request for more.
+                if slots.len() != count {
+                    return Update::Nothing;
+                }
+                if let Some(slot) = slots.get_mut(index) {
+                    *slot = Some(Arc::new(frame));
+                }
+                self.edit_changed()
+            }
+            EditorEvent::Progress {
+                task,
+                text,
+                fraction,
+            } => {
+                if !self.editor.service.is_current(task) {
+                    return Update::Nothing;
+                }
+                self.state.edit.export = Some(fraction);
+                self.state.edit.status = text;
+                Update::EditPosition
+            }
+            EditorEvent::Exported { task, result } => {
+                if !self.editor.service.is_current(task) {
+                    return Update::Nothing;
+                }
+                self.editor.service.finish_export();
+                self.state.edit.export = None;
+                match result {
+                    Ok(output) => {
+                        self.state.edit.saved(&output);
+                        tracing::info!("Edit saved: {}", output.display());
+                        self.notify(Notice {
+                            kind: NoticeKind::Saved,
+                            title: "Saved".into(),
+                            detail: file_name_lossy(&output),
+                            path: Some(output),
+                            in_edit: false,
+                        });
+                        self.edit_changed()
+                    }
+                    Err(reason) => {
+                        tracing::error!("Edit: {reason}");
+                        self.problem_elsewhere(&[AppMode::Edit], "The export failed", &reason);
+                        self.state.edit.status = format!("Export failed: {reason}");
+                        self.state.edit.failed = true;
+                        self.edit_changed()
+                    }
+                }
+            }
+        }
+    }
+
+    /// The name shown when none is typed, and where exports go.
+    pub fn edit_output(state: &AppState) -> Option<PathBuf> {
+        let project = &state.edit.project;
+        let first = project.asset(project.timeline.clips.first()?.asset)?;
+        let directory = state
+            .settings
+            .output
+            .directory
+            .clone()
+            .or_else(|| first.path.parent().map(Path::to_path_buf))
+            .unwrap_or_default();
+        Some(directory.join(export_name(&first.path)))
+    }
+
+    fn export_edit(&mut self) -> Update {
+        if self.state.edit.export.is_some() {
+            return Update::Nothing;
+        }
+        let Some(mut output) = Self::edit_output(&self.state) else {
+            return self.edit_error("Put a video on the timeline first");
+        };
+        let typed = self.state.edit.output_name.trim().to_owned();
+        if !typed.is_empty() {
+            if let Err(error) = validate_output_name(&typed) {
+                return self.edit_error(error.to_string());
+            }
+            let typed = match typed.to_ascii_lowercase().strip_suffix(".mp4") {
+                Some(stem) if !stem.is_empty() => typed,
+                _ => format!("{typed}.mp4"),
+            };
+            output.set_file_name(typed);
+        }
+        let (ffmpeg, ffprobe) = match (
+            self.tool_path(ToolKind::Ffmpeg),
+            self.tool_path(ToolKind::Ffprobe),
+        ) {
+            (Ok(ffmpeg), Ok(ffprobe)) => (ffmpeg, ffprobe),
+            (Err(reason), _) | (_, Err(reason)) => return self.edit_error(reason),
+        };
+        self.check_files();
+        self.load_preview();
+        if let Some(error) = self.missing_file() {
+            return self.edit_error(error);
+        }
+        self.edit_pause();
+        tracing::info!("Edit: exporting {}", output.display());
+        self.editor.service.export(ExportRequest {
+            ffmpeg,
+            ffprobe,
+            project: self.state.edit.project.clone(),
+            output,
+        });
+        let edit = &mut self.state.edit;
+        edit.export = Some(0.0);
+        edit.status = "Starting".into();
+        edit.failed = false;
+        self.edit_changed()
+    }
+
+    // ---- preview ----
+
+    pub(super) fn enter_edit(&mut self) {
+        let edit = &mut self.state.edit;
+        edit.unseen = 0;
+        edit.revision += 1;
+        self.keep_files();
+        self.check_files();
+        self.save_project();
+        if self.editor.players.is_none() {
+            match (self.editor.factory)() {
+                Ok(mut players) => {
+                    if let Some(sink) = self.editor.sink.take() {
+                        players.preview.set_frame_sink(sink);
+                    }
+                    self.editor.players = Some(players);
+                    self.state.edit.preview_error = None;
+                }
+                Err(error) => {
+                    tracing::warn!("Edit has no preview: {error}");
+                    self.state.edit.preview_error = Some(error.to_string());
+                }
+            }
+        }
+        self.request_thumbs();
+        self.load_preview();
+    }
+
+    pub(super) fn leave_edit(&mut self) {
+        self.edit_pause();
+    }
+
+    /// Loads the timeline's cuts if they changed.
+    fn load_preview(&mut self) {
+        if self.state.mode != AppMode::Edit || self.editor.players.is_none() {
+            return;
+        }
+        let edit = &self.state.edit;
+        let timeline = &edit.project.timeline;
+        // Without its music the pictures can still be shown.
+        let missing = timeline
+            .clips
+            .iter()
+            .any(|c| edit.missing.contains(&c.asset));
+        let error = self.missing_file().filter(|_| missing);
+        let cuts: Vec<SequenceCut> = match &error {
+            Some(_) => Vec::new(),
+            None => timeline
+                .clips
+                .iter()
+                .filter_map(|c| {
+                    Some(SequenceCut {
+                        path: edit.project.asset(c.asset)?.file().to_owned(),
+                        start: c.start,
+                        length: c.end - c.start,
+                    })
+                })
+                .collect(),
+        };
+        self.state.edit.preview_error = error;
+        let changed = cuts != self.editor.sequence;
+        if changed {
+            let at = self.sequence_position();
+            self.editor.sequence = cuts.clone();
+            self.editor.last_error = None;
+            if cuts.is_empty() {
+                self.state.edit.playing = false;
+                self.preview("stop", |p| p.stop());
+            } else {
+                // The right look from the first frame on.
+                self.apply_preview();
+                self.preview("load", |p| p.load_sequence(&cuts, at));
+                self.editor.expected = Some((at, Instant::now()));
+                if self.state.edit.playing {
+                    self.preview("play", |p| p.play());
+                }
+            }
+        }
+        self.apply_preview();
+        self.load_music();
+        if changed && self.state.edit.playing {
+            self.sync_music();
+        }
+        if !self.state.edit.playing {
+            self.preview_music("pause", |p| p.pause());
+        }
+    }
+
+    /// Just before the end, where there still is a picture.
+    fn sequence_position(&self) -> f64 {
+        let timeline = &self.state.edit.project.timeline;
+        let total: f64 = timeline.clips.iter().map(|c| c.end - c.start).sum();
+        timeline
+            .to_sequence(self.state.edit.position)
+            .min(total - 0.05)
+            .max(0.0)
+    }
+
+    fn load_music(&mut self) {
+        let edit = &self.state.edit;
+        let path = edit.project.timeline.music.as_ref().and_then(|music| {
+            let asset = edit.project.asset(music.asset)?;
+            (!edit.missing.contains(&asset.id)).then(|| asset.file().to_owned())
+        });
+        if path == self.editor.music {
+            return;
+        }
+        self.editor.music = path.clone();
+        match path {
+            Some(path) => {
+                let at = self.music_position();
+                self.preview_music("load music", |p| p.load_loop(&path, at));
+                if self.state.edit.playing {
+                    self.preview_music("play music", |p| p.play());
+                }
+            }
+            None => self.preview_music("stop music", |p| p.stop()),
+        }
+    }
+
+    fn music_position(&self) -> f64 {
+        let edit = &self.state.edit;
+        let music = edit.project.timeline.music.as_ref();
+        let duration = music
+            .and_then(|m| edit.project.asset(m.asset))
+            .map_or(0.0, |a| a.duration);
+        if duration > 0.0 {
+            edit.position % duration
+        } else {
+            0.0
+        }
+    }
+
+    fn sync_music(&mut self) {
+        if self.editor.music.is_none() {
+            return;
+        }
+        if let Ok(at) = Timecode::from_secs_f64(self.music_position()) {
+            self.preview_music("seek music", |p| p.seek(at));
+        }
+        self.preview_music("play music", |p| p.play());
+    }
+
+    /// Speed, loudness and look at the playhead.
+    fn apply_preview(&mut self) {
+        if self.editor.players.is_none() {
+            return;
+        }
+        let edit = &self.state.edit;
+        let timeline = &edit.project.timeline;
+        let gain = edit.gain();
+        let mut next = match timeline.locate(edit.position) {
+            Some((index, at)) => {
+                let clip = &timeline.clips[index];
+                Applied {
+                    speed: clip.speed,
+                    gain: gain * clip.volume * clip.fade_level(at),
+                    filter: clip.picture(edit.project.preview_canvas(), timeline.fit, ""),
+                    music_gain: self.editor.applied.music_gain,
+                }
+            }
+            None => self.editor.applied.clone(),
+        };
+        if let Some(music) = &timeline.music {
+            let left = timeline.length() - edit.position;
+            let fade = match music.fade_out {
+                true => (left / MUSIC_FADE).clamp(0.0, 1.0),
+                false => 1.0,
+            };
+            next.music_gain = gain * music.volume * fade;
+        }
+        let before = std::mem::replace(&mut self.editor.applied, next.clone());
+        if before.filter != next.filter {
+            self.preview("change the look", |p| p.set_video_filter(&next.filter));
+        }
+        if before.speed != next.speed {
+            self.preview("change the speed", |p| p.set_speed(next.speed));
+        }
+        if before.gain != next.gain {
+            self.preview("change the volume", |p| p.set_gain(next.gain));
+        }
+        if before.music_gain != next.music_gain {
+            self.preview_music("change the volume", |p| p.set_gain(next.music_gain));
+        }
+    }
+
+    fn preview(
+        &mut self,
+        what: &str,
+        command: impl FnOnce(&mut dyn PlaybackBackend) -> Result<(), PlaybackError>,
+    ) {
+        if let Some(players) = &mut self.editor.players {
+            if let Err(error) = command(players.preview.as_mut()) {
+                tracing::error!("Edit could not {what}: {error}");
+            }
+        }
+    }
+
+    fn preview_music(
+        &mut self,
+        what: &str,
+        command: impl FnOnce(&mut dyn PlaybackBackend) -> Result<(), PlaybackError>,
+    ) {
+        let music = self.editor.players.as_mut().and_then(|p| p.music.as_mut());
+        if let Some(player) = music {
+            if let Err(error) = command(player.as_mut()) {
+                tracing::error!("Edit could not {what}: {error}");
+            }
+        }
+    }
+
+    fn edit_toggle_play(&mut self) -> Update {
+        if self.state.edit.playing {
+            self.edit_pause();
+            return self.edit_changed();
+        }
+        if self.editor.sequence.is_empty() {
+            return Update::Nothing;
+        }
+        if self.state.edit.position >= self.state.edit.project.timeline.length() - 0.06 {
+            self.edit_seek(0.0);
+        }
+        self.state.edit.playing = true;
+        self.preview("play", |p| p.play());
+        self.sync_music();
+        self.edit_changed()
+    }
+
+    fn edit_pause(&mut self) {
+        if std::mem::take(&mut self.state.edit.playing) {
+            self.preview("pause", |p| p.pause());
+            self.preview_music("pause", |p| p.pause());
+            self.state.edit.revision += 1;
+        }
+    }
+
+    fn edit_seek(&mut self, t: f64) -> Update {
+        if !t.is_finite() {
+            return Update::Nothing;
+        }
+        let edit = &mut self.state.edit;
+        edit.position = t.clamp(0.0, edit.project.timeline.length());
+        self.editor.tag = None;
+        if self.editor.sequence.is_empty() {
+            return Update::EditPosition;
+        }
+        self.apply_preview();
+        let at = self.sequence_position();
+        if let Ok(time) = Timecode::from_secs_f64(at) {
+            self.preview("seek", |p| p.seek(time));
+            self.editor.expected = Some((at, Instant::now()));
+        }
+        if self.state.edit.playing {
+            self.sync_music();
+        }
+        Update::EditPosition
+    }
+
+    pub(super) fn on_edit_playback(&mut self, event: PlaybackEvent) -> Update {
+        match event {
+            PlaybackEvent::Position(at) => {
+                let at = at.as_secs_f64();
+                if let Some((target, since)) = self.editor.expected {
+                    if (at - target).abs() > SEEK_TOLERANCE && since.elapsed() < SEEK_TIMEOUT {
+                        return Update::Nothing;
+                    }
+                    self.editor.expected = None;
+                }
+                // While paused the playhead is exactly where it was put.
+                if !self.state.edit.playing || self.editor.sequence.is_empty() {
+                    return Update::Nothing;
+                }
+                let position = self.state.edit.project.timeline.from_sequence(at);
+                if position == self.state.edit.position {
+                    return Update::Nothing;
+                }
+                self.state.edit.position = position;
+                self.apply_preview();
+                Update::EditPosition
+            }
+            PlaybackEvent::EndReached(true)
+                if self.state.edit.playing && self.editor.expected.is_none() =>
+            {
+                self.edit_pause();
+                self.state.edit.position = self.state.edit.project.timeline.length();
+                self.edit_changed()
+            }
+            PlaybackEvent::Error(message) => {
+                // Once: every further seek would fail the same way.
+                if self.editor.last_error.as_ref() != Some(&message) {
+                    tracing::error!("Edit preview: {message}");
+                    self.editor.last_error = Some(message);
+                }
+                if self.check_files() {
+                    self.load_preview();
+                    return self.edit_changed();
+                }
+                Update::Nothing
+            }
+            _ => Update::Nothing,
+        }
+    }
+}
+
+/// Changes the item with `id`; whether there is one.
+fn change<T: HasId>(items: &mut [T], id: Id, set: impl FnOnce(&mut T)) -> bool {
+    match items.iter_mut().find(|item| item.id() == id) {
+        Some(item) => {
+            set(item);
+            true
+        }
+        None => false,
+    }
+}
+
+trait HasId {
+    fn id(&self) -> Id;
+}
+impl HasId for EditClip {
+    fn id(&self) -> Id {
+        self.id
+    }
+}
+impl HasId for TextItem {
+    fn id(&self) -> Id {
+        self.id
+    }
+}
+
+pub(super) fn editor_state(parts: &EditorParts) -> EditorState {
+    EditorState::new(parts.load_project())
+}

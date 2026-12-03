@@ -1,0 +1,566 @@
+//! Edit, through the controller.
+
+use super::*;
+use crate::app::editor::{EditAction as E, EditParam, Selected};
+use crate::domain::editor::{Aspect, Filter, TextStyle};
+use crate::services::operation::Operation;
+
+impl Harness {
+    fn edit(&mut self, action: E) -> Update {
+        self.controller.dispatch(Action::Edit(action))
+    }
+
+    /// Feeds background events until `done`.
+    pub(super) fn pump_until(&mut self, done: impl Fn(&AppState) -> bool) {
+        while !done(&self.controller.state) {
+            let event = self
+                .events
+                .recv_timeout(Duration::from_secs(5))
+                .expect("background event");
+            self.controller.dispatch(Action::Service(event));
+        }
+    }
+
+    fn imported(&mut self) {
+        self.pump_until(|s| s.edit.importing.is_empty());
+    }
+
+    fn player(&self) -> Vec<String> {
+        std::mem::take(&mut *self.edit_player.0.borrow_mut())
+    }
+
+    fn at(&mut self, event: PlaybackEvent) -> Update {
+        self.controller
+            .dispatch(Action::Service(ServiceEvent::EditPlayback(event)))
+    }
+
+    fn position(&mut self, millis: u64) -> Update {
+        self.at(PlaybackEvent::Position(Timecode::from_millis(millis)))
+    }
+}
+
+/// In Edit with one 10 s video on the timeline.
+fn editing(dir: &tempfile::TempDir) -> Harness {
+    let mut h = Harness::new(vec!["ffprobe", "ffmpeg"], Ok(bare_media("x.mp4", 1_000)));
+    h.settle_tools(2);
+    h.controller.dispatch(Action::SetMode(AppMode::Edit));
+    let file = video_file(dir, "a.mp4");
+    h.edit(E::AddFiles(vec![file]));
+    h.imported();
+    assert_eq!(h.controller.state.edit.project.timeline.clips.len(), 1);
+    h.player();
+    h
+}
+
+#[test]
+fn every_saved_video_moves_to_edit() {
+    let dir = tempfile::tempdir().unwrap();
+    let mut h = online_harness(FakeBackend::returning(Ok(sample_info())));
+    let names = |h: &Harness| -> Vec<String> {
+        let assets = &h.controller.state.edit.project.assets;
+        assets.iter().map(|a| a.name.clone()).collect()
+    };
+
+    // A local clip.
+    h.controller.state.render_state = RenderState::Running {
+        job: JobId::new(1),
+        output: PathBuf::from("clip.mp4"),
+        progress: crate::domain::Progress::new(0.0),
+    };
+    h.controller.dispatch(Action::Service(ServiceEvent::Render(
+        RenderEvent::Finished {
+            job: JobId::new(1),
+            output: dir.path().join("clip.mp4"),
+        },
+    )));
+    h.imported();
+    let notice = h.controller.state.notice.clone().unwrap();
+    assert_eq!(
+        (notice.title.as_str(), notice.detail.as_str()),
+        ("Saved", "clip.mp4")
+    );
+    assert_eq!(notice.path, Some(dir.path().join("clip.mp4")));
+    assert!(notice.in_edit);
+    let edit = &h.controller.state.edit;
+    assert_eq!(edit.unseen, 1);
+    // The timeline was empty, so editing can start at once.
+    assert_eq!(edit.project.timeline.clips.len(), 1);
+
+    // An online clip.
+    h.controller.remote_clip_job = Some(JobId::new(2));
+    h.controller.dispatch(Action::Service(ServiceEvent::Source(
+        SourceEvent::ClipFinished {
+            job: JobId::new(2),
+            result: Ok(dir.path().join("vod.mp4")),
+        },
+    )));
+    // A recording and a download.
+    h.controller.state.remote =
+        RemoteStatus::Ready(Box::new(live_source("https://www.twitch.tv/a")));
+    h.controller.dispatch(Action::StartRecording);
+    h.controller.dispatch(Action::StopRecording);
+    h.pump_until(|s| matches!(s.recording, RecordingState::Finished { .. }));
+    h.controller.state.remote = RemoteStatus::Ready(Box::new(RemoteMediaSource::new(
+        crate::domain::source::SourceUrl::parse("https://youtu.be/abc").unwrap(),
+        sample_info(),
+    )));
+    h.controller.dispatch(Action::StartDownload);
+    h.pump_until(|s| matches!(s.online_operation, OnlineOperationState::Finished { .. }));
+    h.imported();
+    assert_eq!(h.controller.state.edit.unseen, 4);
+    let have = names(&h);
+    assert_eq!(have.len(), 4, "{have:?}");
+    assert!(have.contains(&"vod.mp4".into()) && have.contains(&"recording.mp4".into()));
+    // Only the first was put on the timeline; nothing disturbs an edit.
+    assert_eq!(h.controller.state.edit.project.timeline.clips.len(), 1);
+
+    // A failed save adds nothing.
+    h.controller.remote_clip_job = Some(JobId::new(3));
+    h.controller.dispatch(Action::Service(ServiceEvent::Source(
+        SourceEvent::ClipFinished {
+            job: JobId::new(3),
+            result: Err(SourceError::ToolUnavailable("no".into())),
+        },
+    )));
+    assert_eq!(names(&h).len(), 4);
+
+    // Opening Edit settles the count.
+    h.controller.dispatch(Action::SetMode(AppMode::Edit));
+    assert_eq!(h.controller.state.edit.unseen, 0);
+}
+
+#[test]
+fn live_clips_and_auto_cuts_move_to_edit() {
+    let dir = tempfile::tempdir().unwrap();
+    let mut h = online_harness(FakeBackend::returning(Ok(sample_info())));
+    let request = LiveClipRequest {
+        ffmpeg: "ffmpeg".into(),
+        ffprobe: "ffprobe".into(),
+        input: dir.path().join("cache.mkv"),
+        output: dir.path().join("live.mp4"),
+        studio: None,
+        vertical: true,
+        expected: Timecode::from_millis(1_000),
+        cut: None,
+    };
+    h.controller.sources.process_live_clip(request);
+    let mut operation = None;
+    while operation.is_none() {
+        match next_source_event(&mut h) {
+            SourceEvent::LiveClipProcessed { operation: op, .. } => operation = Some(op),
+            _ => continue,
+        }
+    }
+    let operation = operation.unwrap();
+    assert!(matches!(operation, Operation::Live(_)));
+    h.controller.dispatch(Action::Service(ServiceEvent::Source(
+        SourceEvent::LiveClipProcessed {
+            operation,
+            result: Ok(dir.path().join("live.mp4")),
+        },
+    )));
+    h.imported();
+    assert_eq!(h.controller.state.edit.project.assets[0].name, "live.mp4");
+
+    let mut h = auto_harness(&dir);
+    h.controller.dispatch(Action::StartAutoEdit);
+    h.pump_until(|s| s.auto.task.is_none());
+    h.imported();
+    assert_eq!(
+        h.controller.state.edit.project.assets[0].name,
+        "stream_edited.mp4"
+    );
+}
+
+#[test]
+fn splitting_trimming_and_reordering_reload_the_preview_with_undo() {
+    let dir = tempfile::tempdir().unwrap();
+    let mut h = editing(&dir);
+    let cuts = |h: &Harness| -> Vec<(f64, f64)> {
+        let clips = &h.controller.state.edit.project.timeline.clips;
+        clips.iter().map(|c| (c.start, c.end)).collect()
+    };
+    h.edit(E::Seek(4.0));
+    assert_eq!(h.player(), ["seek 4000"]);
+    h.edit(E::Split);
+    assert_eq!(cuts(&h), [(0.0, 4.0), (4.0, 10.0)]);
+    let sent = h.player();
+    let file = dir.path().join("a.mp4").display().to_string();
+    assert_eq!(
+        sent[0],
+        format!("sequence {file}@0.00+4.00 {file}@4.00+6.00 from 4.00")
+    );
+    // The second half is selected: drop it, then bring it back.
+    h.edit(E::Delete);
+    assert_eq!(cuts(&h), [(0.0, 4.0)]);
+    assert_eq!(h.controller.state.edit.selected, Selected::Nothing);
+    h.edit(E::Undo);
+    h.edit(E::Undo);
+    assert_eq!(cuts(&h), [(0.0, 10.0)]);
+    h.edit(E::Redo);
+    assert_eq!(cuts(&h), [(0.0, 4.0), (4.0, 10.0)]);
+
+    // Cut away what is before and after the playhead.
+    h.edit(E::Seek(1.0));
+    h.edit(E::TrimToPlayhead(true));
+    assert_eq!(cuts(&h)[0], (1.0, 4.0));
+    assert_eq!(h.controller.state.edit.position, 0.0);
+    h.edit(E::Seek(5.0));
+    h.edit(E::TrimToPlayhead(false));
+    assert_eq!(cuts(&h), [(1.0, 4.0), (4.0, 6.0)]);
+    let last = h.controller.state.edit.project.timeline.clips[1].id;
+    h.edit(E::MoveClip(last, 0.0));
+    assert_eq!(cuts(&h), [(4.0, 6.0), (1.0, 4.0)]);
+    h.edit(E::Select(Selected::Clip(last)));
+    h.edit(E::Nudge(true));
+    h.edit(E::Duplicate);
+    assert_eq!(cuts(&h), [(1.0, 4.0), (4.0, 6.0), (4.0, 6.0)]);
+
+    // Nothing at the playhead to split: says so, changes nothing.
+    h.edit(E::Seek(0.0));
+    h.edit(E::Split);
+    assert!(h.controller.state.edit.failed);
+    assert_eq!(cuts(&h).len(), 3);
+    // A change clears the message.
+    h.edit(E::Delete);
+    assert!(!h.controller.state.edit.failed);
+    h.edit(E::ClearTimeline);
+    assert!(cuts(&h).is_empty());
+    h.edit(E::Undo);
+    assert_eq!(cuts(&h).len(), 2);
+}
+
+#[test]
+fn playing_follows_the_cuts_and_their_looks() {
+    let dir = tempfile::tempdir().unwrap();
+    let mut h = editing(&dir);
+    h.edit(E::Seek(4.0));
+    h.edit(E::Split);
+    h.edit(E::Set(EditParam::Speed, 2.0));
+    h.edit(E::SetFilter(Filter::BlackWhite));
+    h.edit(E::Set(EditParam::Volume, 0.5));
+    assert_eq!(h.controller.state.edit.project.timeline.length(), 7.0);
+    h.edit(E::Seek(0.0));
+    h.position(0);
+    h.player();
+    h.edit(E::TogglePlay);
+    assert_eq!(h.player(), ["play"]);
+    assert!(h.controller.state.edit.playing);
+    h.position(2_000);
+    assert_eq!(h.controller.state.edit.position, 2.0);
+    assert!(h.player().is_empty(), "nothing to change inside a clip");
+    // Second 5 of the sequence is half a second into the faster clip.
+    h.position(5_000);
+    assert_eq!(h.controller.state.edit.position, 4.5);
+    let sent = h.player();
+    assert!(sent.iter().any(|c| c.contains("hue=s=0")), "{sent:?}");
+    assert!(sent.contains(&"speed 2".to_owned()) && sent.contains(&"gain 0.50".to_owned()));
+    // The end stops it; playing again starts over.
+    h.at(PlaybackEvent::EndReached(true));
+    assert!(!h.controller.state.edit.playing);
+    assert_eq!(h.controller.state.edit.position, 7.0);
+    h.player();
+    h.edit(E::TogglePlay);
+    let sent = h.player();
+    assert!(
+        sent.contains(&"seek 0".to_owned()) && sent.last().unwrap() == "play",
+        "{sent:?}"
+    );
+    // Reports from before the jump don't move the playhead back.
+    h.position(9_900);
+    assert_eq!(h.controller.state.edit.position, 0.0);
+    h.position(100);
+    assert_eq!(h.controller.state.edit.position, 0.1);
+    // Leaving the page pauses.
+    h.controller.dispatch(Action::SetMode(AppMode::Clip));
+    assert!(!h.controller.state.edit.playing);
+    assert_eq!(h.player().last().unwrap(), "pause");
+}
+
+#[test]
+fn editing_leaves_the_open_source_and_a_live_stream_alone() {
+    use crate::domain::source::{LiveStatus, SourceUrl};
+    let dir = tempfile::tempdir().unwrap();
+    let player = FakePlayer::default();
+    let commands = player.0.clone();
+    let mut h = Harness::with_player(Ok(bare_media("x.mp4", 20_000)), player);
+    let mut info = sample_info();
+    info.live_status = LiveStatus::IsLive;
+    let source = RemoteMediaSource::new(
+        SourceUrl::parse("https://www.twitch.tv/danucd").unwrap(),
+        info,
+    );
+    h.controller.state.remote = RemoteStatus::Ready(Box::new(source));
+    h.controller.state.playback.status = PlaybackStatus::Playing;
+    // Its recent footage keeps coming in, silently.
+    h.controller.dispatch(Action::SetMode(AppMode::Edit));
+    assert_eq!(commands.borrow_mut().split_off(0), ["mute true"]);
+    h.controller.dispatch(Action::SetMode(AppMode::Clip));
+    assert_eq!(commands.borrow_mut().split_off(0), ["mute false"]);
+    // Muted by the user: stays muted.
+    h.controller.state.playback.muted = true;
+    h.controller.dispatch(Action::SetMode(AppMode::Edit));
+    h.controller.dispatch(Action::SetMode(AppMode::Clip));
+    assert!(commands.borrow().is_empty());
+    assert!(matches!(h.controller.state.remote, RemoteStatus::Ready(_)));
+
+    // A dropped file goes into the edit and doesn't replace the source, even
+    // while something else is busy.
+    h.controller.dispatch(Action::SetMode(AppMode::Edit));
+    h.controller.state.online_operation =
+        OnlineOperationState::Running(OnlineOperationKind::Download);
+    let file = video_file(&dir, "dropped.mp4");
+    h.controller.dispatch(Action::OpenDroppedFiles(vec![
+        file,
+        dir.path().join("notes.txt"),
+    ]));
+    assert!(matches!(h.controller.state.remote, RemoteStatus::Ready(_)));
+}
+
+#[test]
+fn texts_are_typed_placed_and_styled_as_single_undo_steps() {
+    let dir = tempfile::tempdir().unwrap();
+    let mut h = editing(&dir);
+    let steps = h.controller.state.edit.undo.len();
+    h.edit(E::AddText);
+    let Selected::Text(id) = h.controller.state.edit.selected else {
+        panic!("the new text is selected");
+    };
+    for text in ["H", "Hi", "Hi\n there"] {
+        h.edit(E::SetText(text.into()));
+    }
+    let text = |h: &Harness| h.controller.state.edit.project.text(id).cloned();
+    assert_eq!(text(&h).unwrap().text, "Hi there");
+    assert_eq!(h.controller.state.edit.undo.len(), steps + 2);
+    h.edit(E::MoveText(id, 2.0, f64::NAN));
+    h.edit(E::MoveText(id, 2.0, 0.25));
+    h.edit(E::TimeText(id, 2.0, 1.0));
+    h.edit(E::SetTextColor(99));
+    h.edit(E::SetTextStyle(TextStyle::Box));
+    h.edit(E::Set(EditParam::TextSize, 9.0));
+    let shown = text(&h).unwrap();
+    assert_eq!((shown.x, shown.y, shown.size), (1.0, 0.25, 0.25));
+    assert!(shown.end > shown.start && shown.start == 2.0);
+    assert!(shown.color < 6);
+    // The text keys trim the selected text to the playhead.
+    h.edit(E::TimeText(id, 2.0, 8.0));
+    h.edit(E::Seek(3.0));
+    h.edit(E::TrimToPlayhead(true));
+    h.edit(E::Seek(6.0));
+    h.edit(E::TrimToPlayhead(false));
+    let shown = text(&h).unwrap();
+    assert_eq!((shown.start, shown.end), (3.0, 6.0));
+    // Typing is undone at once, and the field is told to show it.
+    let revision = h.controller.state.edit.text_revision;
+    while text(&h).is_some_and(|t| t.text != "Your text") {
+        h.edit(E::Undo);
+    }
+    assert!(h.controller.state.edit.text_revision > revision);
+    h.edit(E::Undo);
+    assert_eq!(text(&h), None);
+    assert_eq!(h.controller.state.edit.selected, Selected::Nothing);
+}
+
+#[test]
+fn media_is_listed_once_and_any_of_it_can_be_removed() {
+    let dir = tempfile::tempdir().unwrap();
+    let mut h = editing(&dir);
+    let a = h.controller.state.edit.project.assets[0].id;
+    // With something on the timeline, new files only join the list.
+    h.edit(E::AddFiles(vec![
+        video_file(&dir, "b.mp4"),
+        video_file(&dir, "a.mp4"),
+        video_file(&dir, "song.mp3"),
+        video_file(&dir, "bad.mp4"),
+    ]));
+    h.imported();
+    let edit = &h.controller.state.edit;
+    assert_eq!(edit.project.assets.len(), 3);
+    assert_eq!(edit.project.timeline.clips.len(), 1);
+    assert!(
+        edit.failed && edit.status.contains("bad.mp4"),
+        "{}",
+        edit.status
+    );
+
+    let song = edit
+        .project
+        .assets
+        .iter()
+        .find(|a| !a.has_video())
+        .unwrap()
+        .id;
+    h.edit(E::Place(song));
+    let edit = &h.controller.state.edit;
+    assert_eq!(edit.selected, Selected::Music);
+    assert_eq!(edit.project.timeline.music.as_ref().unwrap().asset, song);
+    h.edit(E::Set(EditParam::MusicVolume, 5.0));
+    let music = h.controller.state.edit.project.timeline.music.clone();
+    assert_eq!(music.unwrap().volume, 2.0);
+
+    h.edit(E::ClearUnused);
+    assert_eq!(h.controller.state.edit.project.assets.len(), 2);
+    // Removed media can't come back through undo.
+    h.edit(E::AddText);
+    let clip = h.controller.state.edit.project.timeline.clips[0].id;
+    h.edit(E::Select(Selected::Clip(clip)));
+    h.edit(E::TogglePlay);
+    // On the timeline, playing, and the only video: its clips go with it.
+    h.edit(E::RemoveAsset(a));
+    let edit = &h.controller.state.edit;
+    assert!(!edit.failed && !edit.playing, "{}", edit.status);
+    assert!(edit.project.timeline.clips.is_empty());
+    assert_eq!(edit.selected, Selected::Nothing);
+    assert_eq!(edit.position, 0.0);
+    assert!(edit.project.timeline.music.is_some());
+    assert_eq!(h.player().last().unwrap(), "stop");
+    h.edit(E::Undo);
+    assert!(h.controller.state.edit.project.timeline.clips.is_empty());
+    h.edit(E::RemoveAsset(song));
+    let edit = &h.controller.state.edit;
+    assert!(edit.project.assets.is_empty() && edit.project.timeline.music.is_none());
+}
+
+#[test]
+fn exports_are_named_reported_and_can_be_cancelled() {
+    let dir = tempfile::tempdir().unwrap();
+    let mut h = editing(&dir);
+    h.edit(E::SetAspect(Aspect::Tall));
+    h.edit(E::OutputNameEdited("a/b".into()));
+    h.edit(E::Export);
+    assert!(h.controller.state.edit.failed, "not a file name");
+    h.edit(E::OutputNameEdited("v1.2 final".into()));
+    h.edit(E::Export);
+    assert!(h.controller.state.edit.export.is_some());
+    assert_eq!(h.edit(E::Export), Update::Nothing);
+    // Its tools can't be swapped meanwhile.
+    assert_eq!(h.controller.dispatch(Action::RefreshTools), Update::Notice);
+    h.pump_until(|s| s.edit.export.is_none());
+    let edit = &h.controller.state.edit;
+    assert!(
+        edit.status.ends_with("v1.2 final.mp4") && edit.status.starts_with("Saved "),
+        "{}",
+        edit.status
+    );
+    // The result is a file, not another video to edit.
+    assert!(h.controller.state.edit.importing.is_empty());
+    assert_eq!(h.controller.state.edit.project.assets.len(), 1);
+
+    h.edit(E::OutputNameEdited(String::new()));
+    h.edit(E::Export);
+    h.edit(E::CancelExport);
+    assert_eq!(h.controller.state.edit.status, "Export cancelled");
+    // What it still reports is ignored.
+    while let Some(event) = h.events.recv_timeout(Duration::from_millis(200)) {
+        h.controller.dispatch(Action::Service(event));
+    }
+    assert_eq!(h.controller.state.edit.status, "Export cancelled");
+    h.edit(E::ClearTimeline);
+    h.edit(E::Export);
+    assert!(h.controller.state.edit.failed);
+}
+
+#[test]
+fn a_missing_file_is_named_instead_of_played() {
+    let dir = tempfile::tempdir().unwrap();
+    let mut h = editing(&dir);
+    h.controller.dispatch(Action::SetMode(AppMode::Clip));
+    std::fs::remove_file(dir.path().join("a.mp4")).unwrap();
+    h.controller.dispatch(Action::SetMode(AppMode::Edit));
+    let edit = &h.controller.state.edit;
+    let error = edit.preview_error.clone().unwrap();
+    assert!(error.contains("a.mp4"), "{error}");
+    assert_eq!(h.edit(E::TogglePlay), Update::Nothing);
+    // Back again: it plays.
+    video_file(&dir, "a.mp4");
+    h.controller.dispatch(Action::SetMode(AppMode::Clip));
+    h.controller.dispatch(Action::SetMode(AppMode::Edit));
+    assert_eq!(h.controller.state.edit.preview_error, None);
+    h.edit(E::TogglePlay);
+    assert!(h.controller.state.edit.playing);
+}
+
+/// Keeps links in a folder, as the real store does.
+struct LinkingStore(PathBuf);
+impl crate::services::editor::ProjectStore for LinkingStore {
+    fn load(&self) -> Result<Option<crate::domain::editor::EditProject>, String> {
+        Ok(None)
+    }
+    fn save(&self, _: &crate::domain::editor::EditProject) -> Result<(), String> {
+        Ok(())
+    }
+    fn keep(&self, file: &Path) -> Option<PathBuf> {
+        let n = std::fs::read_dir(&self.0).unwrap().count();
+        let kept = self.0.join(format!("{n}.mp4"));
+        std::fs::hard_link(file, &kept).ok().map(|()| kept)
+    }
+    fn release(&self, kept: &Path) {
+        std::fs::remove_file(kept).unwrap();
+    }
+}
+
+#[test]
+fn deleting_the_original_neither_breaks_the_edit_nor_the_next_export() {
+    let dir = tempfile::tempdir().unwrap();
+    let links = tempfile::tempdir().unwrap();
+    let mut h = editing(&dir);
+    h.edit(E::ClearTimeline);
+    h.edit(E::ClearUnused);
+    h.controller.state.edit.undo.clear();
+    h.controller.editor.store = Box::new(LinkingStore(links.path().to_owned()));
+    h.edit(E::AddFiles(vec![video_file(&dir, "a.mp4")]));
+    h.imported();
+    let file = dir.path().join("a.mp4");
+    let kept = |h: &Harness| h.controller.state.edit.project.assets[0].kept.clone();
+    let link = kept(&h).expect("held while on the timeline");
+    h.edit(E::Export);
+    h.pump_until(|s| s.edit.export.is_none());
+
+    std::fs::remove_file(&file).unwrap();
+    h.controller.dispatch(Action::SetMode(AppMode::Clip));
+    h.controller.dispatch(Action::SetMode(AppMode::Edit));
+    assert_eq!(h.controller.state.edit.preview_error, None);
+    h.edit(E::Export);
+    assert!(h.controller.state.edit.export.is_some());
+    h.pump_until(|s| s.edit.export.is_none());
+    assert!(h.controller.state.edit.status.starts_with("Saved "));
+
+    // Another video saved under the freed name is a new one.
+    std::fs::write(&file, b"something else, and longer than before").unwrap();
+    h.controller.saved_to_edit(std::slice::from_ref(&file));
+    h.imported();
+    assert_eq!(h.controller.state.edit.project.assets.len(), 2);
+
+    // Off the timeline the last copy stays until it is removed.
+    std::fs::remove_file(&file).unwrap();
+    h.edit(E::ClearTimeline);
+    h.controller.state.edit.undo.clear();
+    h.controller.dispatch(Action::SetMode(AppMode::Clip));
+    h.controller.dispatch(Action::SetMode(AppMode::Edit));
+    assert!(link.exists());
+    h.edit(E::ClearUnused);
+    assert!(!link.exists());
+}
+
+#[test]
+fn a_file_deleted_while_editing_stops_the_preview_and_says_so() {
+    let dir = tempfile::tempdir().unwrap();
+    let mut h = editing(&dir);
+    h.edit(E::TogglePlay);
+    std::fs::remove_file(dir.path().join("a.mp4")).unwrap();
+    let error = || PlaybackEvent::Error("no audio or video data played".into());
+    assert_eq!(h.at(error()), Update::Edit);
+    let edit = &h.controller.state.edit;
+    assert!(!edit.playing && edit.preview_error.is_some());
+    assert_eq!(h.at(error()), Update::Nothing);
+    h.player();
+    h.edit(E::Seek(3.0));
+    assert!(h.player().is_empty(), "nothing is loaded to seek in");
+    h.edit(E::Export);
+    let edit = &h.controller.state.edit;
+    assert!(
+        edit.export.is_none() && edit.status.contains("a.mp4 was deleted"),
+        "{}",
+        edit.status
+    );
+}

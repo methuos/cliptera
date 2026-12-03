@@ -1,0 +1,378 @@
+// Design tokens and Cliptera's themes.
+//
+// Theme selection flows: Settings > Theme -> Rust controller (persists the
+// choice) -> Theme.apply(mode). Every token below is read from the active
+// theme's Scheme, so components never ask which theme is on. The
+// std-widgets Palette follows whether that theme is light or dark, so
+// built-in widgets and Cliptera's own components always agree.
+
+import { Palette } from "std-widgets.slint";
+
+// In the order of the Settings gallery. Light and Dark are solid; the other
+// four paint the window with a gradient and are dark underneath.
+export enum ThemeMode { light, dark, crimson, neon, obsidian, emerald }
+
+// Everything that differs between themes.
+export struct Scheme {
+    dark: bool,
+    // The window, painted from its top left to its bottom right corner.
+    backdrop-from: color,
+    backdrop-to: color,
+    // The theme's own gradient: the logo and its Settings swatch.
+    brand-from: color,
+    brand-to: color,
+    // Chrome over the backdrop: the sidebar, and the tab and action bars.
+    sidebar: color,
+    bar: color,
+    // Cards on a page. Gradient themes let the backdrop glow through them.
+    card: color,
+    // Opaque: dialogs, popups and selected segments.
+    surface: color,
+    raised: color,
+    sunken: color,
+    input: color,
+    log: color,
+    player: color,
+    border: color,
+    border-strong: color,
+    track: color,
+    text: color,
+    muted: color,
+    faint: color,
+    accent: color,
+    accent-strong: color,
+    accent-soft: color,
+    // Behind text, and the text on it.
+    accent-fill: color,
+    on-accent: color,
+    // Clip range: start handle, middle of the selection, end handle.
+    range-start: color,
+    range-mid: color,
+    range-end: color,
+}
+
+// Size class of the window, updated by AppWindow when it is resized.
+export global Metrics {
+    in-out property <bool> tall: false;
+    // Panels, toggled with Ctrl+B / Ctrl+J or the tab bar's panel button.
+    in-out property <bool> sidebar-open: true;
+    in-out property <bool> terminal-open: true;
+    // Height the user dragged the Live Terminal to; 0 fits it by itself.
+    in-out property <length> terminal-size: 0px;
+    // Room for a line explaining each page.
+    in-out property <bool> roomy: true;
+    // Room beside the sidebar for two columns, or for a button's text.
+    in-out property <bool> wide: true;
+    // Narrow windows show the mode tabs as icons only.
+    in-out property <bool> tab-labels: true;
+}
+
+export global Theme {
+    out property <ThemeMode> mode: ThemeMode.dark;
+
+    public function apply(next: ThemeMode) {
+        mode = next;
+        Palette.color-scheme = scheme(next).dark ? ColorScheme.dark : ColorScheme.light;
+    }
+
+    // Soft grey-white.
+    property <Scheme> light-scheme: {
+        dark: false,
+        backdrop-from: #f1f1f5,
+        backdrop-to: #f1f1f5,
+        brand-from: #7c3aed,
+        brand-to: #2563eb,
+        sidebar: #fafafc,
+        bar: #ffffff,
+        card: #ffffff,
+        surface: #ffffff,
+        raised: #f5f5f8,
+        sunken: #ececf2,
+        input: #ffffff,
+        log: #f7f7fa,
+        player: #16161c,
+        border: #e1e1e9,
+        border-strong: #cbcbd7,
+        track: #e4e4ec,
+        text: #16161d,
+        muted: #545468,
+        faint: #8b8b9d,
+        accent: #7c3aed,
+        accent-strong: #6d28d9,
+        accent-soft: #7c3aed1c,
+        accent-fill: #7c3aed,
+        on-accent: #ffffff,
+        range-start: #7c3aed,
+        range-mid: #2563eb,
+        range-end: #16a34a,
+    };
+
+    // Near-black charcoal. Purple is Cliptera's identity.
+    property <Scheme> dark-scheme: {
+        dark: true,
+        backdrop-from: #0b0b0f,
+        backdrop-to: #0b0b0f,
+        brand-from: #8b5cf6,
+        brand-to: #3b82f6,
+        sidebar: #101015,
+        bar: #15151b,
+        card: #15151b,
+        surface: #15151b,
+        raised: #1c1c24,
+        sunken: #0e0e13,
+        input: #0f0f14,
+        log: #0a0a0e,
+        player: #060608,
+        border: #25252f,
+        border-strong: #34343f,
+        track: #202029,
+        text: #ececf1,
+        muted: #a3a3b3,
+        faint: #6e6e7e,
+        accent: #8b5cf6,
+        accent-strong: #a78bfa,
+        accent-soft: #8b5cf62b,
+        accent-fill: #7c3aed,
+        on-accent: #ffffff,
+        range-start: #8b5cf6,
+        range-mid: #3b82f6,
+        range-end: #22c55e,
+    };
+
+    // The gradient themes keep their gradient's exact colours wherever text
+    // stays readable on them. Where a stop is too bright for white text it
+    // is deepened for the window, and kept exact for the logo and swatch.
+    // Chrome and cards are smoked glass tinted with the gradient's hue.
+
+    // Deep red fading into warm black.
+    property <Scheme> crimson-scheme: {
+        dark: true,
+        backdrop-from: #8e0e00,
+        backdrop-to: #1f1c18,
+        brand-from: #8e0e00,
+        brand-to: #1f1c18,
+        sidebar: #0e0606b3,
+        bar: #0e0606a6,
+        card: #150b0ad9,
+        surface: #1c1110,
+        raised: #2a1a18,
+        sunken: #120a09,
+        input: #130b0a,
+        log: #0c0606d9,
+        player: #070303,
+        border: #ffffff1a,
+        border-strong: #ffffff2e,
+        track: #ffffff1f,
+        text: #f8eeec,
+        muted: #d0b8b4,
+        faint: #a8928e,
+        accent: #e5383b,
+        accent-strong: #ff8f87,
+        accent-soft: #e5383b2e,
+        accent-fill: #c81e2a,
+        on-accent: #ffffff,
+        range-start: #e5383b,
+        range-mid: #f97316,
+        range-end: #fbbf24,
+    };
+
+    // Ocean blue into neon pink, over midnight navy.
+    property <Scheme> neon-scheme: {
+        dark: true,
+        backdrop-from: #1b4776,
+        backdrop-to: #6e365c,
+        brand-from: #3494e6,
+        brand-to: #ec6ead,
+        sidebar: #080a1ab3,
+        bar: #080a1aa6,
+        card: #0f1226d9,
+        surface: #161a30,
+        raised: #21263f,
+        sunken: #0e1124,
+        input: #0f1228,
+        log: #0a0c1cd9,
+        player: #04050c,
+        border: #ffffff1c,
+        border-strong: #ffffff30,
+        track: #ffffff21,
+        text: #f2f0fb,
+        muted: #cfcbe3,
+        faint: #9c98b4,
+        accent: #ec6ead,
+        accent-strong: #f9a8d4,
+        accent-soft: #ec6ead2e,
+        accent-fill: #ec6ead,
+        on-accent: #1d0a17,
+        range-start: #3494e6,
+        range-mid: #9081ca,
+        range-end: #ec6ead,
+    };
+
+    // Pure black into graphite, with a silver accent.
+    property <Scheme> obsidian-scheme: {
+        dark: true,
+        backdrop-from: #000000,
+        backdrop-to: #434343,
+        brand-from: #000000,
+        brand-to: #434343,
+        sidebar: #0a0a0bb3,
+        bar: #0a0a0ba6,
+        card: #111113d9,
+        surface: #18181b,
+        raised: #232327,
+        sunken: #0f0f11,
+        input: #111113,
+        log: #0a0a0bd9,
+        player: #050505,
+        border: #ffffff1a,
+        border-strong: #ffffff2e,
+        track: #ffffff1f,
+        text: #f4f4f5,
+        muted: #c0c0c8,
+        faint: #92929b,
+        accent: #e4e4e7,
+        accent-strong: #ffffff,
+        accent-soft: #e4e4e724,
+        accent-fill: #e4e4e7,
+        on-accent: #18181b,
+        range-start: #fafafa,
+        range-mid: #b4b4bc,
+        range-end: #8a8a94,
+    };
+
+    // Emerald green into a near-black forest.
+    property <Scheme> emerald-scheme: {
+        dark: true,
+        backdrop-from: #015d46,
+        backdrop-to: #001510,
+        brand-from: #00bf8f,
+        brand-to: #001510,
+        sidebar: #020c09b3,
+        bar: #020c09a6,
+        card: #091713d9,
+        surface: #0f201b,
+        raised: #182c26,
+        sunken: #0a1814,
+        input: #0b1915,
+        log: #06100dd9,
+        player: #020604,
+        border: #ffffff1a,
+        border-strong: #ffffff2e,
+        track: #ffffff1f,
+        text: #ecf7f3,
+        muted: #b5d1c7,
+        faint: #8eaca1,
+        accent: #00bf8f,
+        accent-strong: #4fe0b6,
+        accent-soft: #00bf8f2b,
+        accent-fill: #00bf8f,
+        on-accent: #001510,
+        range-start: #00bf8f,
+        range-mid: #1cbec4,
+        range-end: #38bdf8,
+    };
+
+    // Any theme, whichever is on: Settings previews them all.
+    public pure function scheme(theme: ThemeMode) -> Scheme {
+        return theme == ThemeMode.light ? light-scheme
+            : theme == ThemeMode.crimson ? crimson-scheme
+            : theme == ThemeMode.neon ? neon-scheme
+            : theme == ThemeMode.obsidian ? obsidian-scheme
+            : theme == ThemeMode.emerald ? emerald-scheme
+            : dark-scheme;
+    }
+
+    property <Scheme> current: scheme(mode);
+    out property <bool> dark: current.dark;
+    out property <bool> gradient: current.backdrop-from != current.backdrop-to;
+
+    // Surfaces. The backdrop is painted by a rectangle under each window's
+    // content (see Backdrop), not as the window's own background: renderers
+    // without OpenGL clear a window to one colour, which is `window-bg`.
+    out property <brush> backdrop: gradient
+        ? @linear-gradient(135deg, current.backdrop-from 0%, current.backdrop-to 100%)
+        : current.backdrop-to;
+    out property <color> window-bg: current.backdrop-to;
+    out property <color> sidebar-bg: current.sidebar;
+    out property <color> bar-bg: current.bar;
+    out property <color> card: current.card;
+    out property <color> surface: current.surface;
+    out property <color> surface-raised: current.raised;
+    out property <color> surface-sunken: current.sunken;
+    out property <color> input-bg: current.input;
+    out property <color> log-bg: current.log;
+    out property <color> player-bg: current.player;
+    out property <color> border: current.border;
+    out property <color> border-strong: current.border-strong;
+
+    // Text
+    out property <color> text: current.text;
+    out property <color> text-muted: current.muted;
+    out property <color> text-faint: current.faint;
+    out property <color> text-on-player: #c9c9d4;
+
+    // Accent and status. The accent is the theme's; green starts things,
+    // red stops them, in every theme.
+    out property <color> accent: current.accent;
+    out property <color> accent-strong: current.accent-strong;
+    out property <color> accent-soft: current.accent-soft;
+    out property <color> text-on-accent: current.on-accent;
+    out property <color> brand-from: current.brand-from;
+    out property <color> brand-to: current.brand-to;
+    out property <color> start: dark ? #10b981 : #059669;
+    out property <color> success: dark ? #34d399 : #059669;
+    out property <color> warning: dark ? #fbbf24 : #b45309;
+    out property <color> danger: dark ? #f87171 : #dc2626;
+    out property <color> danger-strong: dark ? #ef4444 : #dc2626;
+    out property <color> info: dark ? #60a5fa : #2563eb;
+
+    // Mode accents (sidebar navigation and main tabs). Each page keeps its
+    // colour in every theme.
+    out property <color> mode-clip: dark ? #a78bfa : #7c3aed;
+    out property <color> mode-download: dark ? #34d399 : #059669;
+    out property <color> mode-record: dark ? #f87171 : #dc2626;
+    out property <color> mode-watch: dark ? #818cf8 : #4f46e5;
+
+    out property <color> mode-auto: dark ? #f472b6 : #be185d;
+    out property <color> mode-edit: dark ? #f59e0b : #b45309;
+    out property <color> mode-settings: dark ? #94a3b8 : #475569;
+
+    // Behind text.
+    public pure function fill(tone: color) -> color {
+        return tone == accent ? current.accent-fill
+            : !dark ? tone
+            : tone == start || tone == mode-download || tone == success ? #059669
+            : tone == mode-record || tone == danger || tone == danger-strong ? #dc2626
+            : tone == mode-watch ? #4f46e5
+            : tone == mode-auto ? #be185d
+            : tone == mode-edit ? #c2620a
+            : tone;
+    }
+    // The text on `fill(tone)`.
+    public pure function on-fill(tone: color) -> color {
+        return tone == accent ? current.on-accent : #ffffff;
+    }
+
+    // Clip range: start handle, middle of the selection, end handle.
+    out property <color> range-start: current.range-start;
+    out property <color> range-mid: current.range-mid;
+    out property <color> range-end: current.range-end;
+    out property <color> track: current.track;
+
+    // Metrics
+    out property <length> radius-sm: 5px;
+    out property <length> radius: 8px;
+    out property <length> radius-lg: 10px;
+    out property <length> gap-xs: 4px;
+    out property <length> gap-sm: 8px;
+    out property <length> gap: 12px;
+    out property <length> gap-lg: 16px;
+
+    // Typography
+    out property <length> font-xs: 11px;
+    out property <length> font-sm: 12px;
+    out property <length> font: 13px;
+    out property <length> font-lg: 15px;
+    out property <length> font-xl: 18px;
+    out property <string> mono-family: "monospace";
+}

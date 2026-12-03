@@ -1,0 +1,418 @@
+// Edit's timeline: a ruler, the clips as thumbnail strips, the texts over
+// them and the music under them. Drags are drawn here and reported once, on
+// release.
+
+import { ScrollView } from "std-widgets.slint";
+import { Theme } from "../theme.slint";
+import { Icon, Icons } from "icons.slint";
+import { EditUi, EditKind, EditClipView, EditTextView } from "../edit-state.slint";
+
+component Edge inherits TouchArea {
+    in property <string> label;
+    // Distance from where the drag started.
+    // Set while dragging; a binding would depend on the position it moves.
+    out property <length> moved-by: 0px;
+    property <length> from;
+    callback dropped(length);
+
+    width: 10px;
+    mouse-cursor: ew-resize;
+    accessible-role: slider;
+    accessible-label: label;
+    moved => {
+        if (self.pressed) {
+            self.moved-by = self.absolute-position.x + self.mouse-x - self.from;
+        }
+    }
+    pointer-event(event) => {
+        if (event.kind == PointerEventKind.down && event.button == PointerEventButton.left) {
+            self.from = self.absolute-position.x + self.mouse-x;
+        } else if (event.kind == PointerEventKind.up && event.button == PointerEventButton.left) {
+            if (abs(self.moved-by) >= 1px) {
+                self.dropped(self.moved-by);
+            }
+            self.moved-by = 0px;
+        } else if (event.kind == PointerEventKind.cancel) {
+            self.moved-by = 0px;
+        }
+    }
+    Rectangle {
+        x: (parent.width - self.width) / 2;
+        width: 3px;
+        height: min(18px, parent.height - 6px);
+        border-radius: 1.5px;
+        background: #ffffff;
+        opacity: 0.9;
+    }
+}
+
+component ClipBlock inherits Rectangle {
+    in property <EditClipView> item;
+    in property <float> pps; // px per second
+    out property <bool> dragging: body.pressed && body.drag;
+    out property <length> drop-x: self.x + body.mouse-x;
+    callback focus-keys();
+
+    // Seconds each edge is pulled while dragging.
+    property <float> pull-start: left.moved-by != 0px
+        ? clamp(left.moved-by / 1px / self.pps, -self.item.room-before, self.item.length - 0.1) : 0;
+    property <float> pull-end: right.moved-by != 0px
+        ? clamp(right.moved-by / 1px / self.pps, 0.1 - self.item.length, self.item.room-after) : 0;
+    property <int> tiles: max(1, ceil(self.width / 88px));
+
+    x: (self.item.start + self.pull-start) * self.pps * 1px;
+    width: max(4px, (self.item.length - self.pull-start + self.pull-end) * self.pps * 1px - 2px);
+    border-radius: 5px;
+    background: Theme.player-bg;
+    clip: true;
+    opacity: self.dragging ? 0.55 : 1;
+    accessible-role: button;
+    accessible-label: self.item.name;
+
+    // Only a window's worth of pictures, however long the clip.
+    for i in min(root.tiles, 160): Image {
+        property <int> count: root.item.thumbs.length;
+        x: i * parent.width / root.tiles;
+        width: parent.width / root.tiles + 0.5px;
+        height: 100%;
+        image-fit: cover;
+        source: root.item.thumbs[clamp(floor((i + 0.5) / root.tiles * self.count), 0, max(0, self.count - 1))];
+    }
+    // Fades, drawn as darkened corners.
+    if root.item.fade-in > 0: Path {
+        x: 0; y: 0;
+        width: root.item.fade-in * root.pps * 1px;
+        height: 100%;
+        viewbox-width: 10; viewbox-height: 10;
+        fill: #000000a0;
+        commands: "M 0 0 L 10 0 L 0 10 Z";
+    }
+    if root.item.fade-out > 0: Path {
+        x: parent.width - self.width; y: 0;
+        width: root.item.fade-out * root.pps * 1px;
+        height: 100%;
+        viewbox-width: 10; viewbox-height: 10;
+        fill: #000000a0;
+        commands: "M 0 0 L 10 0 L 10 10 Z";
+    }
+    Rectangle {
+        y: parent.height - self.height;
+        height: 16px;
+        background: @linear-gradient(180deg, #00000000, #000000b0);
+        Text {
+            x: 7px;
+            width: parent.width - 14px;
+            height: 100%;
+            text: (root.item.missing ? "Missing: " : "") + root.item.name
+                + (root.item.note == "" ? "" : "  ·  " + root.item.note);
+            color: root.item.missing ? #ff8080 : #ffffff;
+            font-size: 10px;
+            font-weight: 600;
+            vertical-alignment: center;
+            overflow: elide;
+        }
+    }
+    Rectangle {
+        border-radius: parent.border-radius;
+        border-width: root.item.selected ? 2px : 1px;
+        border-color: root.item.selected ? Theme.mode-edit : #ffffff30;
+    }
+
+    body := TouchArea {
+        property <bool> drag: false;
+        mouse-cursor: self.drag && self.pressed ? grabbing : pointer;
+        moved => {
+            if (abs(self.mouse-x - self.pressed-x) > 6px) {
+                self.drag = true;
+            }
+        }
+        pointer-event(event) => {
+            if (event.kind == PointerEventKind.down) {
+                self.drag = false;
+                root.focus-keys();
+            } else if (event.kind == PointerEventKind.up && event.button == PointerEventButton.left) {
+                if (self.drag) {
+                    self.drag = false;
+                    EditUi.move-clip(root.item.id, (root.x + self.mouse-x) / 1px / root.pps);
+                } else {
+                    EditUi.select(EditKind.clip, root.item.id);
+                    EditUi.seek((root.x + self.mouse-x) / 1px / root.pps);
+                }
+            }
+        }
+    }
+    left := Edge {
+        x: 0;
+        height: 100%;
+        visible: root.item.selected && root.width > 24px;
+        label: "Trim start";
+        dropped(by) => { EditUi.trim-clip(root.item.id, by / 1px / root.pps, 0); }
+    }
+    right := Edge {
+        x: parent.width - self.width;
+        height: 100%;
+        visible: root.item.selected && root.width > 24px;
+        label: "Trim end";
+        dropped(by) => { EditUi.trim-clip(root.item.id, 0, by / 1px / root.pps); }
+    }
+}
+
+component TextBlock inherits Rectangle {
+    in property <EditTextView> item;
+    in property <float> pps;
+    in property <float> total;
+    callback focus-keys();
+
+    property <float> from;
+    property <float> slide: 0;
+    property <float> start: max(0, self.item.start + self.slide
+        + (left.moved-by != 0px ? min(left.moved-by / 1px / self.pps, self.item.end - self.item.start - 0.1) : 0));
+    property <float> end: self.item.end + (self.slide != 0 ? self.start - self.item.start : 0)
+        + (right.moved-by != 0px ? max(right.moved-by / 1px / self.pps, self.item.start - self.item.end + 0.1) : 0);
+
+    x: self.start * self.pps * 1px;
+    width: max(6px, (self.end - self.start) * self.pps * 1px);
+    border-radius: 4px;
+    background: Theme.info.transparentize(root.item.selected ? 0.25 : 0.5);
+    border-width: root.item.selected ? 2px : 0px;
+    border-color: Theme.info;
+    clip: true;
+    accessible-role: button;
+    accessible-label: self.item.text;
+
+    Icon { x: 6px; y: (parent.height - self.height) / 2; source: Icons.text; tint: Theme.text; size: 11px; }
+    Text {
+        x: 21px;
+        width: max(0px, parent.width - 26px);
+        height: 100%;
+        text: root.item.text;
+        color: Theme.text;
+        font-size: 10px;
+        vertical-alignment: center;
+        overflow: elide;
+    }
+    body := TouchArea {
+        mouse-cursor: pointer;
+        moved => {
+            if (self.pressed) {
+                root.slide = (self.absolute-position.x + self.mouse-x) / 1px / root.pps - root.from;
+            }
+        }
+        pointer-event(event) => {
+            if (event.kind == PointerEventKind.cancel) {
+                root.slide = 0;
+            } else if (event.kind == PointerEventKind.down && event.button == PointerEventButton.left) {
+                root.from = (self.absolute-position.x + self.mouse-x) / 1px / root.pps;
+                root.focus-keys();
+            } else if (event.kind == PointerEventKind.up && event.button == PointerEventButton.left) {
+                EditUi.select(EditKind.text, root.item.id);
+                if (abs(root.slide) * root.pps > 4) {
+                    EditUi.time-text-item(root.item.id, root.start, root.end);
+                } else if (EditUi.position < root.item.start || EditUi.position >= root.item.end) {
+                    EditUi.seek(root.item.start + 0.01);
+                }
+                root.slide = 0;
+            }
+        }
+    }
+    left := Edge {
+        x: 0;
+        height: 100%;
+        visible: root.item.selected && root.width > 24px;
+        label: "Text start";
+        dropped(by) => {
+            EditUi.time-text-item(root.item.id,
+                clamp(root.item.start + by / 1px / root.pps, 0, root.item.end - 0.1), root.item.end);
+        }
+    }
+    right := Edge {
+        x: parent.width - self.width;
+        height: 100%;
+        visible: root.item.selected && root.width > 24px;
+        label: "Text end";
+        dropped(by) => {
+            EditUi.time-text-item(root.item.id, root.item.start,
+                max(root.item.start + 0.1, root.item.end + by / 1px / root.pps));
+        }
+    }
+}
+
+export component EditTimeline inherits Rectangle {
+    callback focus-keys();
+
+    property <length> ruler: 18px;
+    property <length> clip-height: 56px;
+    property <length> text-height: EditUi.text-rows * 22px;
+    property <length> music-height: EditUi.music.active ? 24px : 0px;
+    property <length> pad: 12px;
+    property <float> pps: EditUi.total > 0
+        ? max(0.01, (scroll.visible-width - 2 * self.pad) / 1px / EditUi.total) * EditUi.zoom : 10;
+    property <length> playhead: self.pad + EditUi.position * self.pps * 1px;
+    property <length> drop-at: -100px;
+    // Labels at least this far apart.
+    property <float> wanted: 74 / self.pps;
+    property <float> step: self.wanted <= 0.5 ? 0.5 : self.wanted <= 1 ? 1 : self.wanted <= 2 ? 2
+        : self.wanted <= 5 ? 5 : self.wanted <= 10 ? 10 : self.wanted <= 30 ? 30 : self.wanted <= 60 ? 60
+        : self.wanted <= 300 ? 300 : self.wanted <= 600 ? 600 : self.wanted <= 1800 ? 1800
+        : self.wanted <= 3600 ? 3600 : 14400;
+
+    // The playhead stays in view while playing and when jumped to.
+    changed playhead => {
+        if (self.playhead < -scroll.content-x || self.playhead > scroll.visible-width - scroll.content-x) {
+            scroll.content-x = clamp(60px - self.playhead,
+                min(0px, scroll.visible-width - scroll.content-width), 0px);
+        }
+    }
+
+    height: self.ruler + self.clip-height + self.text-height + self.music-height + 24px;
+    border-radius: Theme.radius;
+    border-width: 1px;
+    border-color: Theme.border;
+    background: Theme.surface-sunken;
+    clip: true;
+
+    if EditUi.clips.length == 0: VerticalLayout {
+        alignment: center;
+        Text {
+            text: EditUi.importing > 0 ? "Reading video…" : "Add a video, or press + on one above, to start editing";
+            color: Theme.text-faint;
+            font-size: Theme.font-sm;
+            horizontal-alignment: center;
+        }
+    }
+
+    scroll := ScrollView {
+        width: 100%;
+        height: 100%;
+        mouse-drag-pan-enabled: false;
+        vertical-scrollbar-policy: always-off;
+        content-width: max(self.visible-width, EditUi.total * root.pps * 1px + 2 * root.pad);
+        content-height: self.visible-height;
+
+        Rectangle {
+            width: scroll.content-width;
+            height: scroll.content-height;
+
+            // Clicking or dragging anywhere empty moves the playhead.
+            TouchArea {
+                function go() {
+                    EditUi.seek(clamp((self.mouse-x - root.pad) / 1px / root.pps, 0, EditUi.total));
+                }
+                pointer-event(event) => {
+                    if (event.kind == PointerEventKind.down && event.button == PointerEventButton.left) {
+                        root.focus-keys();
+                        self.go();
+                        if (self.mouse-y > root.ruler) {
+                            EditUi.select(EditKind.none, 0);
+                        }
+                    }
+                }
+                moved => { if (self.pressed) { self.go(); } }
+            }
+
+            if EditUi.total > 0: Rectangle {
+                y: 0;
+                height: root.ruler;
+                for i in min(400, floor(EditUi.total / root.step) + 1): Rectangle {
+                    x: root.pad + i * root.step * root.pps * 1px;
+                    width: 1px;
+                    height: 100%;
+                    Rectangle { y: parent.height - 5px; height: 5px; background: Theme.text-faint; }
+                    Text {
+                        x: 4px;
+                        y: 2px;
+                        // The last one may not fit beside its mark.
+                        visible: parent.x + self.x + self.width <= scroll.content-width;
+                        text: EditUi.clock(i * root.step);
+                        color: Theme.text-faint;
+                        font-size: 9px;
+                        font-family: Theme.mono-family;
+                    }
+                }
+            }
+
+            clips := Rectangle {
+                x: root.pad;
+                y: root.ruler;
+                width: parent.width - 2 * root.pad;
+                height: root.clip-height;
+                for clip in EditUi.clips: block := ClipBlock {
+                    item: clip;
+                    pps: root.pps;
+                    height: 100%;
+                    focus-keys => { root.focus-keys(); }
+                    changed dragging => { if (!self.dragging) { root.drop-at = -100px; } }
+                    changed drop-x => { if (self.dragging) { root.drop-at = self.drop-x; } }
+                }
+                // Where the dragged clip will be put.
+                if root.drop-at > -50px: Rectangle {
+                    x: root.drop-at - 1px;
+                    width: 3px;
+                    background: Theme.mode-edit;
+                }
+            }
+
+            Rectangle {
+                x: root.pad;
+                y: root.ruler + root.clip-height + 4px;
+                width: parent.width - 2 * root.pad;
+                height: root.text-height;
+                for item in EditUi.texts: TextBlock {
+                    item: item;
+                    pps: root.pps;
+                    total: EditUi.total;
+                    y: item.row * 22px;
+                    height: 19px;
+                    focus-keys => { root.focus-keys(); }
+                }
+            }
+
+            if EditUi.music.active: Rectangle {
+                x: root.pad;
+                y: root.ruler + root.clip-height + root.text-height + 6px;
+                width: max(6px, EditUi.total * root.pps * 1px);
+                height: 20px;
+                border-radius: 4px;
+                background: Theme.start.transparentize(EditUi.music.selected ? 0.35 : 0.6);
+                border-width: EditUi.music.selected ? 2px : 0px;
+                border-color: Theme.start;
+                accessible-role: button;
+                accessible-label: "Music";
+                TouchArea {
+                    mouse-cursor: pointer;
+                    clicked => {
+                        root.focus-keys();
+                        EditUi.select(EditKind.music, 0);
+                    }
+                }
+                Icon { x: 6px; y: (parent.height - self.height) / 2; source: Icons.music; tint: Theme.text; size: 11px; }
+                Text {
+                    x: 22px;
+                    width: max(0px, parent.width - 28px);
+                    height: 100%;
+                    text: EditUi.music.name;
+                    color: Theme.text;
+                    font-size: 10px;
+                    vertical-alignment: center;
+                    overflow: elide;
+                }
+            }
+
+            if EditUi.total > 0: Rectangle {
+                x: root.playhead - 1px;
+                y: 0;
+                width: 2px;
+                height: root.height - 12px;
+                background: Theme.danger-strong;
+                Rectangle {
+                    x: -4px;
+                    y: 0;
+                    width: 10px;
+                    height: 10px;
+                    border-radius: 5px;
+                    background: Theme.danger-strong;
+                }
+            }
+        }
+    }
+}

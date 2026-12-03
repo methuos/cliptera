@@ -1,0 +1,296 @@
+// Auto Cut: cut the quiet parts out of a local video, or cut it by time, and
+// add subtitles. Its buttons are in the dock.
+
+import { ListView, TextEdit } from "std-widgets.slint";
+import { Theme, Metrics } from "../theme.slint";
+import { UiState, SubtitleCheck } from "../state.slint";
+import { PageHeader } from "../components/page-header.slint";
+import { SourceCard } from "../components/source-card.slint";
+import { Segmented } from "../components/segmented.slint";
+import { Panel } from "../components/panel.slint";
+import { ToneButton, ButtonStyle, CheckRow, FieldLabel, SyncedField } from "../components/controls.slint";
+import { Icon, Icons } from "../components/icons.slint";
+
+component Choice inherits VerticalLayout {
+    in property <string> label;
+    in property <[string]> options;
+    in property <int> selected;
+    in property <length> segment-width: 66px;
+    in property <bool> enabled: true;
+    callback activated(int);
+    spacing: 4px;
+    alignment: start;
+    FieldLabel { text: root.label; }
+    HorizontalLayout {
+        alignment: start;
+        Segmented {
+            width: root.options.length * (root.segment-width + 2px) + 2px;
+            accessible-label: root.label;
+            options: root.options;
+            selected: root.selected;
+            segment-width: root.segment-width;
+            enabled: root.enabled && !UiState.auto-busy;
+            activated(index) => { root.activated(index); }
+        }
+    }
+}
+
+component Group inherits Panel {
+    in property <string> title;
+    in property <image> icon;
+    in property <string> text;
+    min-height: content.preferred-height;
+    content := VerticalLayout {
+        padding: 14px;
+        spacing: 12px;
+        alignment: start;
+        HorizontalLayout {
+            spacing: 8px;
+            VerticalLayout {
+                alignment: center;
+                Icon { source: root.icon; tint: Theme.mode-auto; size: 16px; }
+            }
+            Text {
+                text: root.title;
+                color: Theme.text;
+                font-size: Theme.font-lg;
+                font-weight: 700;
+                horizontal-stretch: 1;
+                overflow: elide;
+            }
+        }
+        Text {
+            text: root.text;
+            color: Theme.text-muted;
+            font-size: Theme.font-sm;
+            wrap: word-wrap;
+        }
+        @children
+    }
+}
+
+component Cuts inherits Group {
+    title: "Cuts";
+    icon: Icons.clip;
+    text: UiState.auto-options.cut == 2
+        ? "Keeps the whole video, nothing removed, and adds its subtitles."
+        : UiState.auto-options.cut == 1
+        ? "Splits the video into parts of the same length, each its own file."
+        : "Removes the parts where nothing is heard, so only the action is left.";
+    Choice {
+        label: "Cut";
+        options: ["Quiet pauses", "By time", "Subtitles only"];
+        segment-width: 92px;
+        selected: UiState.auto-options.cut;
+        activated(i) => { UiState.auto-set-cut(i); }
+    }
+    if UiState.auto-options.cut == 1: VerticalLayout {
+        spacing: 4px;
+        alignment: start;
+        FieldLabel { text: "Length of each cut"; }
+        HorizontalLayout {
+            alignment: start;
+            SyncedField {
+                width: 130px;
+                field-height: 28px;
+                value: UiState.auto-part-text;
+                // Rewriting "90" as "1:30" while it is being typed would
+                // fight the user.
+                held: true;
+                placeholder: "1:30";
+                invalid: UiState.auto-part-invalid;
+                enabled: !UiState.auto-busy;
+                accessible-role: text-input;
+                accessible-label: "Length of each cut";
+                edited(text) => { UiState.auto-part-edited(text); }
+            }
+        }
+    }
+    Choice {
+        label: "Layout";
+        options: ["Original", "9:16 Blur", "9:16 Fill"];
+        segment-width: 72px;
+        selected: UiState.auto-options.layout;
+        activated(i) => { UiState.auto-set-layout(i); }
+    }
+    CheckRow {
+        label: "Level audio";
+        sublabel: "Quiet and loud voices end up equally loud";
+        checked: UiState.auto-options.normalize-audio;
+        enabled: !UiState.auto-busy;
+        toggled(on) => { UiState.auto-set-normalize(on); }
+    }
+}
+
+component Subtitles inherits Group {
+    title: "Subtitles";
+    icon: Icons.text;
+    text: "Written from what is said, on this computer. Nothing is uploaded.";
+    Choice {
+        label: "Subtitles";
+        options: ["Without", "With subtitles"];
+        segment-width: 104px;
+        selected: UiState.auto-options.subtitles ? 1 : 0;
+        // Subtitles only always has them.
+        enabled: UiState.auto-options.cut != 2;
+        activated(i) => { UiState.auto-set-subtitles(i); }
+    }
+    Choice {
+        label: "Subtitle style";
+        options: ["Clean", "Bold", "Karaoke"];
+        segment-width: 72px;
+        enabled: UiState.auto-options.subtitles;
+        selected: UiState.auto-options.captions;
+        activated(i) => { UiState.auto-set-captions(i); }
+    }
+    Choice {
+        label: "Subtitle language";
+        options: ["Auto", "Arabic", "English"];
+        segment-width: 72px;
+        enabled: UiState.auto-options.subtitles;
+        selected: UiState.auto-options.language;
+        activated(i) => { UiState.auto-set-language(i); }
+    }
+}
+
+// The subtitle lines, each to correct where it was misheard. Ten show at
+// once; the rest scroll.
+component Lines inherits Rectangle {
+    property <length> row-height: 40px;
+    height: min(UiState.auto-lines.length, 10) * self.row-height + 2px;
+    border-radius: Theme.radius-sm + 1px;
+    border-width: 1px;
+    border-color: Theme.border;
+    background: Theme.surface-sunken;
+    clip: true;
+
+    ListView {
+        x: 1px;
+        y: 1px;
+        width: parent.width - 2px;
+        height: parent.height - 2px;
+        for line[index] in UiState.auto-lines: Rectangle {
+            height: root.row-height;
+            HorizontalLayout {
+                padding-left: 10px;
+                padding-right: 10px;
+                padding-top: 5px;
+                padding-bottom: 5px;
+                spacing: 10px;
+                Text {
+                    width: 52px;
+                    text: line.time;
+                    vertical-alignment: center;
+                    horizontal-alignment: right;
+                    font-family: Theme.mono-family;
+                    font-size: Theme.font-xs;
+                    font-weight: line.edited ? 700 : 400;
+                    color: line.edited ? Theme.mode-auto : Theme.text-faint;
+                }
+                SyncedField {
+                    field-height: 30px;
+                    value: line.text;
+                    // What is being typed is kept until the field is left.
+                    held: true;
+                    placeholder: "Nothing is shown here";
+                    enabled: !UiState.auto-busy;
+                    accessible-role: text-input;
+                    accessible-label: "Subtitle at " + line.time;
+                    edited(text) => { UiState.auto-correct(index, text); }
+                }
+            }
+        }
+    }
+}
+
+// The words really said — lyrics or a script — that the subtitles show in
+// place of what was heard: every one, each at the time it is said.
+component RealWords inherits Group {
+    title: "Real words";
+    icon: Icons.paste;
+    text: "Subtitles not right? Paste or type the real words here, like the lyrics or the script. The video shows exactly these words, each line at the time it is said.";
+    TextEdit {
+        height: 110px;
+        text <=> UiState.auto-real-text;
+        wrap: word-wrap;
+        font-size: Theme.font-sm;
+        placeholder-text: "Paste the real words here (optional)";
+        accessible-label: "Real words";
+        enabled: !UiState.auto-busy;
+        edited(text) => { UiState.auto-real-text-edited(text); }
+    }
+    if UiState.auto-check != SubtitleCheck.written && UiState.auto-real-text != "": Text {
+        text: "They are timed when the video is cut. To see each line with its time first, press Write subtitles.";
+        color: Theme.text-muted;
+        font-size: Theme.font-sm;
+        wrap: word-wrap;
+    }
+    if UiState.auto-paste-note != "": Text {
+        text: UiState.auto-paste-note;
+        color: Theme.text-muted;
+        font-size: Theme.font-sm;
+        wrap: word-wrap;
+    }
+}
+
+// The subtitles' words, written before the video is cut so they can be read
+// and corrected.
+component Check inherits Group {
+    title: "Check the words";
+    icon: Icons.edit;
+    text: UiState.auto-check == SubtitleCheck.written
+        ? (UiState.auto-real-text != ""
+            ? "These are your words, each line at the time it is said: the cut shows them just like this."
+            : "Correct any word that was misheard. Each line keeps its time, and the next cut uses your words.")
+        : UiState.auto-check == SubtitleCheck.silent
+        ? "No words were heard in this video."
+        : "Press Write subtitles to read every line and correct any word before the video is cut.";
+    if UiState.auto-check == SubtitleCheck.written: Lines { }
+}
+
+export component AutoPage inherits VerticalLayout {
+    padding-left: 20px;
+    padding-right: 20px;
+    padding-top: 12px;
+    padding-bottom: 12px;
+    spacing: 12px;
+    alignment: start;
+
+    PageHeader {
+        title: "Auto Cut";
+        subtitle: "Cut the quiet parts out of a video on this computer, cut it by time, or only add subtitles.";
+    }
+
+    HorizontalLayout {
+        alignment: start;
+        ToneButton {
+            text: UiState.source.is-local ? "Open another video" : "Open video";
+            icon: Icons.folder;
+            button-style: UiState.source.is-local ? ButtonStyle.outline : ButtonStyle.filled;
+            tone: Theme.mode-auto;
+            button-height: 36px;
+            enabled: !UiState.player-busy;
+            clicked => { UiState.open-media(); }
+        }
+    }
+    SourceCard { }
+
+    if Metrics.wide: HorizontalLayout {
+        spacing: 12px;
+        Cuts { horizontal-stretch: 1; preferred-width: 300px; min-width: 0px; }
+        Subtitles { horizontal-stretch: 1; preferred-width: 300px; min-width: 0px; }
+    }
+    if !Metrics.wide: VerticalLayout {
+        spacing: 12px;
+        Cuts { }
+        Subtitles { }
+    }
+    if UiState.auto-options.subtitles: RealWords { }
+    if UiState.auto-check != SubtitleCheck.hidden: Check { }
+    if UiState.auto-hint != "": Text {
+        text: UiState.auto-hint;
+        color: Theme.text-muted;
+        font-size: Theme.font-sm;
+        wrap: word-wrap;
+    }
+}

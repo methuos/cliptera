@@ -1,0 +1,189 @@
+// The edited video at the playhead, with its texts, and the transport.
+
+import { Theme } from "../theme.slint";
+import { Icons } from "icons.slint";
+import { IconButton } from "controls.slint";
+import { Command } from "edit-controls.slint";
+import { EditUi, EditKind, EditCommand, EditOverlayView } from "../edit-state.slint";
+
+component Overlay inherits Rectangle {
+    in property <EditOverlayView> item;
+    in property <length> canvas-width;
+    in property <length> canvas-height;
+    callback focus-keys();
+
+    property <length> from-x;
+    property <length> from-y;
+    // Set while dragging; bindings would depend on the position they move.
+    property <length> dx: 0px;
+    property <length> dy: 0px;
+    property <length> cx: clamp(self.item.x * self.canvas-width + self.dx, 0px, self.canvas-width);
+    property <length> cy: clamp(self.item.y * self.canvas-height + self.dy, 0px, self.canvas-height);
+    // A font's line is taller than its size; libass counts the line.
+    property <length> type: self.item.size * min(self.canvas-width, self.canvas-height) * 0.78;
+    property <length> border: self.item.style == 1 ? self.type * 0.2 : 0px;
+
+    width: shown.width + 2 * self.border;
+    height: shown.height + 2 * self.border;
+    x: self.cx - self.width / 2;
+    y: self.cy - self.height / 2;
+    background: self.item.style == 1 ? self.item.back : transparent;
+    accessible-role: button;
+    accessible-label: "Text: " + self.item.text;
+
+    shown := Text {
+        x: root.border;
+        y: root.border;
+        width: min(self.preferred-width, root.canvas-width * 0.94);
+        text: root.item.text;
+        color: root.item.color;
+        font-size: max(4px, root.type);
+        font-weight: 700;
+        horizontal-alignment: center;
+        wrap: word-wrap;
+        stroke: root.item.style == 0 ? root.item.back : transparent;
+        stroke-width: root.item.style == 0 ? root.type * 0.14 : 0px;
+        stroke-style: outside;
+    }
+    if root.item.selected: Rectangle {
+        x: -3px;
+        y: -3px;
+        width: parent.width + 6px;
+        height: parent.height + 6px;
+        border-width: 1px;
+        border-radius: 3px;
+        border-color: Theme.mode-edit;
+    }
+    drag := TouchArea {
+        mouse-cursor: move;
+        moved => {
+            if (self.pressed) {
+                root.dx = self.absolute-position.x + self.mouse-x - root.from-x;
+                root.dy = self.absolute-position.y + self.mouse-y - root.from-y;
+            }
+        }
+        pointer-event(event) => {
+            if (event.kind == PointerEventKind.cancel) {
+                root.dx = 0px;
+                root.dy = 0px;
+            } else if (event.kind == PointerEventKind.down && event.button == PointerEventButton.left) {
+                root.from-x = self.absolute-position.x + self.mouse-x;
+                root.from-y = self.absolute-position.y + self.mouse-y;
+                root.focus-keys();
+            } else if (event.kind == PointerEventKind.up && event.button == PointerEventButton.left) {
+                EditUi.select(EditKind.text, root.item.id);
+                if (abs(root.dx) > 2px || abs(root.dy) > 2px) {
+                    EditUi.move-text(root.item.id, root.cx / root.canvas-width, root.cy / root.canvas-height);
+                }
+                root.dx = 0px;
+                root.dy = 0px;
+            }
+        }
+    }
+}
+
+component VolumeBar inherits Rectangle {
+    property <float> shown: area.pressed ? clamp(area.mouse-x / self.width, 0, 1)
+        : EditUi.muted ? 0 : EditUi.volume;
+    width: 60px;
+    accessible-role: slider;
+    accessible-label: "Preview volume";
+    accessible-value: round(self.shown * 100) + "%";
+    Rectangle {
+        y: (parent.height - self.height) / 2;
+        height: 4px;
+        border-radius: 2px;
+        background: Theme.track;
+        Rectangle { x: 0; width: parent.width * root.shown; border-radius: 2px; background: Theme.mode-edit; }
+    }
+    area := TouchArea {
+        mouse-cursor: pointer;
+        moved => { EditUi.set-volume(clamp(self.mouse-x / self.width, 0, 1)); }
+        clicked => { EditUi.set-volume(clamp(self.mouse-x / self.width, 0, 1)); }
+    }
+}
+
+export component EditPreview inherits VerticalLayout {
+    callback focus-keys();
+    spacing: 6px;
+
+    stage := Rectangle {
+        vertical-stretch: 1;
+        min-height: 130px;
+        min-width: 200px;
+        background: Theme.player-bg;
+        border-radius: Theme.radius;
+        border-width: 1px;
+        border-color: Theme.border;
+        clip: true;
+
+        canvas := Rectangle {
+            width: min(stage.width, stage.height * EditUi.canvas-aspect);
+            height: self.width / EditUi.canvas-aspect;
+            background: #000000;
+            clip: true;
+
+            if EditUi.has-frame: Image {
+                width: 100%;
+                height: 100%;
+                source: EditUi.frame;
+                image-fit: contain;
+            }
+            if EditUi.has-frame && EditUi.shade > 0: Rectangle {
+                background: #000000;
+                opacity: EditUi.shade;
+            }
+            TouchArea {
+                mouse-cursor: pointer;
+                clicked => {
+                    root.focus-keys();
+                    EditUi.do(EditCommand.play);
+                }
+            }
+            for item in EditUi.overlays: Overlay {
+                item: item;
+                canvas-width: canvas.width;
+                canvas-height: canvas.height;
+                focus-keys => { root.focus-keys(); }
+            }
+        }
+        if EditUi.preview-text != "": Text {
+            width: parent.width - 24px;
+            text: EditUi.preview-text;
+            color: #ffffff88;
+            font-size: Theme.font-sm;
+            horizontal-alignment: center;
+            wrap: word-wrap;
+        }
+    }
+
+    HorizontalLayout {
+        height: 28px;
+        spacing: 4px;
+        Command { icon: Icons.left; label: "Previous frame"; command: step-back; enabled: EditUi.total > 0; }
+        IconButton {
+            size: 28px;
+            icon: EditUi.playing ? Icons.pause : Icons.play;
+            label: EditUi.playing ? "Pause (Space)" : "Play (Space)";
+            enabled: EditUi.total > 0;
+            clicked => { root.focus-keys(); EditUi.do(EditCommand.play); }
+        }
+        Command { icon: Icons.right; label: "Next frame"; command: step-forward; enabled: EditUi.total > 0; }
+        Text {
+            text: EditUi.time-text;
+            color: Theme.text-muted;
+            font-size: Theme.font-xs;
+            font-family: Theme.mono-family;
+            vertical-alignment: center;
+            horizontal-stretch: 1;
+            min-width: 0px;
+            overflow: elide;
+        }
+        Command {
+            icon: EditUi.muted ? Icons.muted : Icons.volume;
+            label: EditUi.muted ? "Unmute" : "Mute";
+            command: mute;
+        }
+        VolumeBar { }
+    }
+}

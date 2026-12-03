@@ -1,0 +1,207 @@
+// What can be changed about the selected clip, text or music, or about the
+// whole video when nothing is selected.
+
+import { Theme } from "../theme.slint";
+import { Icons } from "icons.slint";
+import { Panel } from "panel.slint";
+import { ButtonStyle, CheckRow, FieldLabel, InputField, ToneButton } from "controls.slint";
+import { Chips, EditSlider } from "edit-controls.slint";
+import { EditUi, EditKind, EditCommand, EditChoice } from "../edit-state.slint";
+
+component Heading inherits Text {
+    color: Theme.text;
+    font-size: Theme.font;
+    font-weight: 700;
+    overflow: elide;
+}
+
+component Pair inherits HorizontalLayout {
+    in property <string> first;
+    in property <image> first-icon;
+    in property <EditCommand> first-command;
+    in property <string> second;
+    in property <image> second-icon;
+    in property <EditCommand> second-command;
+    spacing: 6px;
+    ToneButton {
+        text: root.first;
+        icon: root.first-icon;
+        button-style: ButtonStyle.outline;
+        button-height: 28px;
+        width: (root.width - root.spacing) / 2;
+        clicked => { EditUi.do(root.first-command); }
+    }
+    ToneButton {
+        text: root.second;
+        icon: root.second-icon;
+        button-style: ButtonStyle.outline;
+        button-height: 28px;
+        width: (root.width - root.spacing) / 2;
+        clicked => { EditUi.do(root.second-command); }
+    }
+}
+
+component ClipPanel inherits VerticalLayout {
+    spacing: 9px;
+    alignment: start;
+    Heading { text: EditUi.clip.name; }
+    EditSlider { label: "Speed"; number: speed; low: 0.25; high: 4; neutral: 1; scale: 1; unit: "×"; value: EditUi.clip.speed; }
+    EditSlider { label: "Volume"; number: volume; high: 2; neutral: 1; value: EditUi.clip.volume; }
+    Chips {
+        label: "Filter";
+        choice: filter;
+        options: ["None", "Vivid", "Warm", "Cool", "B&W", "Vintage"];
+        selected: EditUi.clip.filter;
+    }
+    EditSlider { label: "Brightness"; number: brightness; low: -1; value: EditUi.clip.brightness; }
+    EditSlider { label: "Contrast"; number: contrast; low: -1; value: EditUi.clip.contrast; }
+    EditSlider { label: "Saturation"; number: saturation; low: -1; value: EditUi.clip.saturation; }
+    EditSlider { label: "Fade in"; number: fade-in; high: 3; scale: 1; unit: " s"; value: EditUi.clip.fade-in; }
+    EditSlider { label: "Fade out"; number: fade-out; high: 3; scale: 1; unit: " s"; value: EditUi.clip.fade-out; }
+    Pair {
+        first: "Rotate"; first-icon: Icons.rotate; first-command: rotate;
+        second: "Flip"; second-icon: Icons.flip; second-command: flip;
+    }
+    Pair {
+        first: "Reset"; first-icon: Icons.reset; first-command: reset-clip;
+        second: "Delete"; second-icon: Icons.trash; second-command: delete;
+    }
+}
+
+component TextPanel inherits VerticalLayout {
+    property <int> revision: EditUi.text-revision;
+    changed revision => { field.text = EditUi.text.text; }
+
+    spacing: 9px;
+    alignment: start;
+    Heading { text: "Text"; }
+    field := InputField {
+        // Not bound: the field owns what is being typed.
+        init => { self.text = EditUi.text.text; }
+        placeholder: "Type here";
+        accessible-role: text-input;
+        accessible-label: "Text";
+        edited(text) => { EditUi.text-edited(text); }
+    }
+    EditSlider { label: "Size"; number: text-size; low: 0.03; high: 0.25; neutral: 0.09; value: EditUi.text.size; }
+    Chips {
+        label: "Style";
+        choice: text-style;
+        options: ["Outline", "Box", "Plain"];
+        selected: EditUi.text.style;
+    }
+    FieldLabel { text: "Colour"; }
+    HorizontalLayout {
+        spacing: 6px;
+        alignment: start;
+        for tone[i] in EditUi.text-colors: Rectangle {
+            width: 24px;
+            height: 24px;
+            border-radius: 12px;
+            background: tone;
+            border-width: EditUi.text.color == i ? 3px : 1px;
+            border-color: EditUi.text.color == i ? Theme.mode-edit : Theme.border-strong;
+            accessible-role: radio-button;
+            accessible-label: "Colour " + (i + 1);
+            accessible-checked: EditUi.text.color == i;
+            TouchArea {
+                mouse-cursor: pointer;
+                clicked => { EditUi.set-choice(EditChoice.text-color, i); }
+            }
+        }
+    }
+    Text {
+        text: "Drag the text on the video to place it, and on the timeline to time it.";
+        color: Theme.text-faint;
+        font-size: Theme.font-xs;
+        wrap: word-wrap;
+    }
+    Pair {
+        first: "Copy"; first-icon: Icons.copy; first-command: duplicate;
+        second: "Delete"; second-icon: Icons.trash; second-command: delete;
+    }
+}
+
+component MusicPanel inherits VerticalLayout {
+    spacing: 9px;
+    alignment: start;
+    Heading { text: EditUi.music.name; }
+    EditSlider { label: "Volume"; number: music-volume; high: 2; neutral: 1; value: EditUi.music.volume; }
+    CheckRow {
+        label: "Fade out at the end";
+        checked: EditUi.music.fade-out;
+        toggled(on) => { EditUi.set-choice(EditChoice.music-fade, on ? 1 : 0); }
+    }
+    Text {
+        text: "The music repeats until the video ends.";
+        color: Theme.text-faint;
+        font-size: Theme.font-xs;
+        wrap: word-wrap;
+    }
+    ToneButton {
+        text: "Remove music";
+        icon: Icons.trash;
+        button-style: ButtonStyle.outline;
+        button-height: 28px;
+        clicked => { EditUi.do(EditCommand.delete); }
+    }
+}
+
+component VideoPanel inherits VerticalLayout {
+    spacing: 9px;
+    alignment: start;
+    Heading { text: "Video"; }
+    Chips {
+        label: "Shape";
+        choice: aspect;
+        options: ["Original", "16:9", "9:16", "1:1", "4:5"];
+        selected: EditUi.aspect;
+    }
+    Chips {
+        label: "Clips of another shape";
+        choice: fit;
+        options: ["Bars", "Fill", "Blur"];
+        selected: EditUi.fit;
+    }
+    Chips {
+        label: "Quality";
+        choice: quality;
+        options: ["720p", "1080p", "4K"];
+        selected: EditUi.quality;
+    }
+    Text {
+        text: EditUi.canvas-text;
+        color: Theme.text-faint;
+        font-size: Theme.font-xs;
+        wrap: word-wrap;
+    }
+    ToneButton {
+        text: "Clear timeline";
+        icon: Icons.trash;
+        button-style: ButtonStyle.outline;
+        button-height: 28px;
+        enabled: EditUi.clips.length > 0;
+        clicked => { EditUi.do(EditCommand.clear-timeline); }
+    }
+}
+
+export component EditInspector inherits Panel {
+    Flickable {
+        width: 100%;
+        height: 100%;
+        content-width: self.width;
+        content-height: content.preferred-height;
+        mouse-drag-pan-enabled: false;
+        content := VerticalLayout {
+            x: 0;
+            y: 0;
+            width: parent.width;
+            padding: 11px;
+            alignment: start;
+            if EditUi.kind == EditKind.clip: ClipPanel { }
+            if EditUi.kind == EditKind.text: TextPanel { }
+            if EditUi.kind == EditKind.music: MusicPanel { }
+            if EditUi.kind == EditKind.none: VideoPanel { }
+        }
+    }
+}

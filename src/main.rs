@@ -1,0 +1,351 @@
+//! Cliptera entry point: the composition root. Builds infrastructure,
+//! injects it into the application layer, and hands control to the UI.
+
+// A desktop program on Windows: no console window opens beside it.
+#![cfg_attr(windows, windows_subsystem = "windows")]
+
+use std::ffi::OsString;
+use std::process::ExitCode;
+use std::sync::Arc;
+use std::time::Duration;
+
+use cliptera::app::Action;
+use cliptera::app::{AppController, EditPlayers, EditorParts};
+use cliptera::infrastructure::app_update::{self, GitHubUpdater};
+use cliptera::infrastructure::auto_edit::AutoEdit;
+use cliptera::infrastructure::desktop::SystemDesktop;
+use cliptera::infrastructure::editor::{Editor, JsonProjectStore};
+use cliptera::infrastructure::ffmpeg::FfmpegRenderer;
+use cliptera::infrastructure::ffprobe::FfprobeProbe;
+use cliptera::infrastructure::managed_tools::{self, ManagedTools};
+use cliptera::infrastructure::mpv::MpvPlayer;
+use cliptera::infrastructure::signals;
+use cliptera::infrastructure::ytdlp::YtDlpBackend;
+use cliptera::infrastructure::{
+    logging, settings_store::JsonSettingsStore, tool_locator::PathLocator,
+    tool_verifier::ProcessToolVerifier,
+};
+use cliptera::services::auto_edit::AutoEditService;
+use cliptera::services::background::Background;
+use cliptera::services::editor::{EditorService, MemoryProjectStore, ProjectStore};
+use cliptera::services::media::MediaService;
+use cliptera::services::playback::PlaybackBackend;
+use cliptera::services::render::RenderService;
+use cliptera::services::settings::{MemorySettingsStore, SettingsService, SettingsStore};
+use cliptera::services::source::SourceService;
+use cliptera::services::tools::ToolService;
+use cliptera::services::update::{PendingInstall, UpdateService};
+use cliptera::ui::setup::Setup;
+use cliptera::{ui, AppError, AppResult};
+
+fn main() -> ExitCode {
+    #[cfg(windows)]
+    attach_console();
+    match run() {
+        Ok(()) => ExitCode::SUCCESS,
+        Err(err) => {
+            tracing::error!("{err}");
+            eprintln!("cliptera: {err}");
+            ExitCode::FAILURE
+        }
+    }
+}
+
+/// Started from a terminal, it writes there all the same: `--help`,
+/// `--version`, `--prepare-tools` and the log. Output that is already going
+/// somewhere (a pipe, a file) stays there.
+#[cfg(windows)]
+fn attach_console() {
+    use windows_sys::Win32::Foundation::INVALID_HANDLE_VALUE;
+    use windows_sys::Win32::System::Console::{
+        AttachConsole, GetStdHandle, ATTACH_PARENT_PROCESS, STD_ERROR_HANDLE,
+    };
+    // SAFETY: plain calls without pointers; without a console they fail and
+    // change nothing.
+    unsafe {
+        let error = GetStdHandle(STD_ERROR_HANDLE);
+        if error.is_null() || error == INVALID_HANDLE_VALUE {
+            AttachConsole(ATTACH_PARENT_PROCESS);
+        }
+    }
+}
+
+const HELP: &str = "\
+Clip videos, download media, record streams and edit them.
+
+Usage: cliptera [FILE | LINK]
+
+  FILE | LINK        opens this video or link
+  --prepare-tools    installs the media tools without opening the window
+  --update-tools     updates them
+  --version, --help
+
+Set CLIPTERA_SYSTEM_TOOLS=1 to use the tools on PATH instead.";
+
+fn run() -> AppResult<()> {
+    let asked = |names: [&str; 2]| std::env::args().skip(1).any(|arg| names.contains(&&*arg));
+    if asked(["--help", "-h"]) {
+        println!("{HELP}");
+        return Ok(());
+    }
+    if asked(["--version", "-V"]) {
+        println!("cliptera {}", env!("CARGO_PKG_VERSION"));
+        return Ok(());
+    }
+    let logs = logging::init()?;
+    tracing::info!("Starting Cliptera {}", env!("CARGO_PKG_VERSION"));
+
+    if std::env::args().any(|arg| arg == "--verify-managed-library") {
+        return managed_tools::verify_current_library().map_err(AppError::ToolSetup);
+    }
+
+    if std::env::args().any(|arg| arg == "--background-tool-update") {
+        return managed_tools::run_background_update().map_err(AppError::ToolSetup);
+    }
+
+    let force = std::env::args().any(|arg| arg == "--update-tools");
+    let prepare_only = force || std::env::args().any(|arg| arg == "--prepare-tools");
+    let _managed_tools = if std::env::var_os("CLIPTERA_SYSTEM_TOOLS").is_some() {
+        None
+    } else {
+        match prepare_tools(force, prepare_only)? {
+            Ok(tools) => {
+                tools.activate().map_err(AppError::ToolSetup)?;
+                Some(tools)
+            }
+            Err(error) if prepare_only => return Err(AppError::ToolSetup(error)),
+            Err(error) => {
+                tracing::warn!("Automatic tool setup failed; trying system tools: {error}");
+                None
+            }
+        }
+    };
+    if prepare_only {
+        return Ok(());
+    }
+
+    if let Some(tools) = &_managed_tools {
+        if let Some(success) = tools.launch_with_runtime().map_err(AppError::ToolSetup)? {
+            // The app has exited: release the runtime and, if a daily check
+            // was deferred at startup, run it now in the background.
+            let update_due = tools.update_due;
+            drop(_managed_tools);
+            // An installer replacing Cliptera needs its program file free.
+            if update_due && !app_update::installing() {
+                if let Err(error) = managed_tools::spawn_background_update() {
+                    tracing::warn!("Could not start the background tool update: {error}");
+                }
+            }
+            return if success {
+                Ok(())
+            } else {
+                Err(AppError::Runtime("Application subprocess failed".into()))
+            };
+        }
+    }
+
+    // Background work (ffprobe, yt-dlp, tool checks) runs here, never on the UI
+    // thread. Two workers are plenty: jobs are process-bound, not CPU-bound.
+    let runtime = tokio::runtime::Builder::new_multi_thread()
+        .worker_threads(2)
+        .thread_name("cliptera-bg")
+        .enable_all()
+        .build()
+        .map_err(|err| AppError::Runtime(err.to_string()))?;
+    let (background, service_events) = Background::new(runtime.handle().clone());
+    // A missing or broken libmpv only disables playback; the reason is shown.
+    // CLIPTERA_DISABLE_MPV=1 is a diagnostic/safe-mode switch for native
+    // crashes: the rest of Cliptera can still run without embedded playback.
+    let player = if std::env::var_os("CLIPTERA_DISABLE_MPV").is_some() {
+        tracing::warn!("Embedded playback disabled by CLIPTERA_DISABLE_MPV");
+        Err(cliptera::services::playback::PlaybackError::Unavailable(
+            "disabled by CLIPTERA_DISABLE_MPV".into(),
+        ))
+    } else {
+        MpvPlayer::new(background.sink()).map(|player| Box::new(player) as Box<dyn PlaybackBackend>)
+    };
+
+    // Newer versions of Cliptera, from its GitHub releases. Installers left
+    // by an earlier update go first.
+    let pending_install = PendingInstall::default();
+    let updates = app_update::updates_dir().map(|dir| {
+        app_update::clean_up(&dir);
+        UpdateService::new(
+            Arc::new(GitHubUpdater::new(dir)),
+            background.clone(),
+            pending_install.clone(),
+        )
+    });
+
+    let mut controller = AppController::new(
+        SettingsService::new(settings_store()),
+        ToolService::new(
+            Box::new(PathLocator::from_env()),
+            Arc::new(ProcessToolVerifier),
+            background.clone(),
+        ),
+        MediaService::new(Arc::new(FfprobeProbe::default()), background.clone()),
+        SourceService::new(Arc::new(YtDlpBackend::default()), background.clone()),
+        player,
+        RenderService::new(Arc::new(FfmpegRenderer), background.clone()),
+        AutoEditService::new(Arc::new(AutoEdit), background.clone()),
+        editor_parts(background),
+        Box::new(SystemDesktop::default()),
+    );
+    if let Some(updates) = updates {
+        controller.set_updates(updates);
+    }
+    let result = ui::App::new(controller, logs, service_events).and_then(|app| {
+        for action in opening_actions(std::env::args_os().skip(1)) {
+            app.dispatch(action);
+        }
+        app.dispatch(Action::CheckForUpdates { automatic: true });
+        signals::listen();
+        app.run(signals::quit_asked)
+    });
+
+    // Child processes are spawned with kill-on-drop, so shutting the
+    // runtime down also stops any ffprobe or yt-dlp still running.
+    runtime.shutdown_timeout(Duration::from_secs(2));
+    // A downloaded update replaces Cliptera now that it has closed, and then
+    // starts the new version.
+    if let Some(update) = pending_install.take() {
+        tracing::info!("Starting the update: {}", update.installer.display());
+        if let Err(error) = app_update::start_installer(&update.installer, update.restart) {
+            tracing::error!("Could not start the update: {error}");
+        }
+    }
+    result
+}
+
+/// Installs the media tools on the first start, showing that it does, and
+/// makes them available. The inner error is why there are none.
+fn prepare_tools(force: bool, prepare_only: bool) -> AppResult<Result<ManagedTools, String>> {
+    if prepare_only || managed_tools::installed() {
+        return Ok(managed_tools::prepare(force, !prepare_only));
+    }
+    match ui::setup::run(|| managed_tools::prepare(false, true)) {
+        // Continues as a process that has loaded nothing yet.
+        Ok(Setup::Done(tools)) => {
+            drop(tools);
+            Err(restart())
+        }
+        Ok(Setup::Without(error)) => Ok(Err(error)),
+        Ok(Setup::Cancelled) => std::process::exit(0),
+        Err(error) => {
+            tracing::warn!("{error}");
+            Ok(managed_tools::prepare(false, true))
+        }
+    }
+}
+
+/// Replaces this process with a new one. Returns only if that fails.
+fn restart() -> AppError {
+    let mut command = match std::env::current_exe() {
+        Ok(executable) => std::process::Command::new(executable),
+        Err(error) => return AppError::Runtime(error.to_string()),
+    };
+    command.args(std::env::args_os().skip(1));
+    #[cfg(unix)]
+    {
+        use std::os::unix::process::CommandExt;
+        AppError::Runtime(command.exec().to_string())
+    }
+    #[cfg(not(unix))]
+    match command.status() {
+        Ok(status) => std::process::exit(status.code().unwrap_or(1)),
+        Err(error) => AppError::Runtime(error.to_string()),
+    }
+}
+
+/// What `cliptera FILE` and `cliptera LINK` open.
+fn opening_actions(args: impl Iterator<Item = OsString>) -> Vec<Action> {
+    let Some(given) = args
+        .into_iter()
+        .find(|arg| !arg.to_string_lossy().starts_with('-') && !arg.is_empty())
+    else {
+        return Vec::new();
+    };
+    let text = given.to_string_lossy();
+    if text.starts_with("http://") || text.starts_with("https://") {
+        return vec![Action::UrlEdited(text.into_owned()), Action::ValidateUrl];
+    }
+    let path = match url::Url::parse(&text) {
+        Ok(url) if url.scheme() == "file" => url.to_file_path().ok(),
+        _ => None,
+    }
+    .unwrap_or_else(|| given.into());
+    vec![Action::OpenMedia(
+        std::path::absolute(&path).unwrap_or(path),
+    )]
+}
+
+fn editor_parts(background: Background) -> EditorParts {
+    let store: Box<dyn ProjectStore> = match JsonProjectStore::default_location() {
+        Some(store) => Box::new(store),
+        None => Box::new(MemoryProjectStore),
+    };
+    let sink = background.sink();
+    EditorParts::new(
+        EditorService::new(Arc::new(Editor), background),
+        store,
+        Box::new(move || {
+            if std::env::var_os("CLIPTERA_DISABLE_MPV").is_some() {
+                return Err(cliptera::services::playback::PlaybackError::Unavailable(
+                    "disabled by CLIPTERA_DISABLE_MPV".into(),
+                ));
+            }
+            let music = MpvPlayer::for_music(sink.clone())
+                .map_err(|err| tracing::warn!("Music cannot be previewed: {err}"))
+                .ok()
+                .map(|player| Box::new(player) as Box<dyn PlaybackBackend>);
+            Ok(EditPlayers {
+                preview: Box::new(MpvPlayer::for_editing(sink.clone())?),
+                music,
+            })
+        }),
+    )
+}
+
+fn settings_store() -> Box<dyn SettingsStore> {
+    match JsonSettingsStore::default_location() {
+        Some(store) => Box::new(store),
+        None => {
+            tracing::warn!(
+                target: "cliptera::settings",
+                "No per-user config directory available; settings will not persist"
+            );
+            Box::new(MemorySettingsStore::new())
+        }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn actions(args: &[&str]) -> Vec<Action> {
+        opening_actions(args.iter().map(OsString::from))
+    }
+
+    #[test]
+    fn files_and_links_can_be_opened_from_outside() {
+        assert_eq!(actions(&[]), []);
+        assert_eq!(actions(&["--update-tools", ""]), []);
+        assert_eq!(
+            actions(&["https://kick.com/someone"]),
+            [
+                Action::UrlEdited("https://kick.com/someone".into()),
+                Action::ValidateUrl
+            ]
+        );
+        #[cfg(unix)]
+        {
+            let open = |path: &str| [Action::OpenMedia(path.into())];
+            assert_eq!(actions(&["/v/a b.mp4"]), open("/v/a b.mp4"));
+            assert_eq!(actions(&["file:///v/a%20b.mp4"]), open("/v/a b.mp4"));
+            let here = std::env::current_dir().unwrap().join("a:b.mp4");
+            assert_eq!(actions(&["a:b.mp4"]), open(here.to_str().unwrap()));
+        }
+    }
+}

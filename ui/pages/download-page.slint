@@ -1,0 +1,56 @@
+import { Theme } from "../theme.slint";
+import { UiState, AppModeKind, SourceStateKind } from "../state.slint";
+import { PageHeader } from "../components/page-header.slint";
+import { SourceSection } from "../components/source-section.slint";
+import { SourceCard } from "../components/source-card.slint";
+import { TransferOptions } from "../components/options.slint";
+import { ToneButton, ButtonStyle } from "../components/controls.slint";
+import { Icon, Icons } from "../components/icons.slint";
+
+export component DownloadPage inherits VerticalLayout {
+    padding-left: 20px;
+    padding-right: 20px;
+    padding-top: 12px;
+    padding-bottom: 12px;
+    spacing: 12px;
+    alignment: start;
+
+    PageHeader {
+        title: "Download";
+        subtitle: "Save a whole online video, or only its sound. It goes on while you work on other pages.";
+    }
+    SourceSection { show-local-file: false; }
+    SourceCard { }
+    TransferOptions { }
+
+    if UiState.download-notice != "": HorizontalLayout {
+        spacing: 10px;
+        VerticalLayout {
+            alignment: center;
+            Icon { source: Icons.alert; tint: Theme.warning; size: 15px; }
+        }
+        Text {
+            text: UiState.download-notice;
+            color: Theme.warning;
+            font-size: Theme.font-sm;
+            vertical-alignment: center;
+            horizontal-stretch: 1;
+            min-width: 0px;
+            overflow: elide;
+        }
+        ToneButton {
+            text: "Go to Record";
+            icon: Icons.record;
+            tone: Theme.mode-record;
+            button-style: ButtonStyle.soft;
+            button-height: 30px;
+            clicked => { UiState.record-link(); }
+        }
+    }
+    if UiState.source.state == SourceStateKind.ready && UiState.source.is-local: Text {
+        text: "The open video is already on this computer. Paste a link to download another one.";
+        color: Theme.text-muted;
+        font-size: Theme.font-sm;
+        overflow: elide;
+    }
+}

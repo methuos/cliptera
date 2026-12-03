@@ -1,0 +1,72 @@
+Cliptera 0.1.0 Beta 1 for Windows
+=================================
+
+Thank you for testing Cliptera! This is a beta: most things work, some may
+not yet. Please tell us what you find, good and bad.
+
+
+Installing
+----------
+1. Run Cliptera-0.1.0-beta.1-windows-x64-setup.exe.
+   The installer isn't signed yet, so Windows may say "Windows protected your
+   PC". Click "More info", then "Run anyway".
+2. Keep the internet connected. During the installation Cliptera downloads
+   its media tools: FFmpeg, ffprobe, yt-dlp and the mpv player library, a few
+   hundred MB. This can take several minutes. If it fails, Cliptera tries
+   again the first time it starts.
+3. Start Cliptera from the Start menu or the desktop shortcut.
+
+Installing a newer beta later: close Cliptera first, then run the new
+installer. Your settings and the media tools are kept.
+
+No administrator rights are needed: Cliptera is installed for you only.
+  Program:      %LOCALAPPDATA%\Programs\Cliptera
+  Media tools:  %LOCALAPPDATA%\Cliptera\Cliptera\data\tools
+The tools look for updates at most once a day, after Cliptera closes.
+
+
+Updates
+-------
+When a newer Cliptera is out, a card says so when Cliptera starts. Press
+Update: it downloads in the background while you keep working. Then press
+Restart to update: the new version installs by itself and starts again. Or
+just close Cliptera later: it installs as Cliptera closes. Your settings and
+tools are kept.
+Settings > About > Check for updates looks at any time.
+
+
+Sending feedback
+----------------
+In Cliptera: Settings (at the bottom of the sidebar) > About > Send feedback.
+It opens the feedback form on GitHub with the version filled in.
+No GitHub account? Email davemonson6@gmail.com instead.
+
+Helpful to include:
+- what you did, what happened, and what you expected
+- a screenshot
+- the Live Terminal text: on the Download, Record or Auto Cut page press
+  Copy in the terminal (Ctrl+J shows or hides it) and paste it in the form
+- your Windows version (Settings > System > About)
+
+
+Known limits of this beta
+-------------------------
+- Windows 10 or 11, 64-bit (x64) only.
+- Subtitles in Auto Cut run on the processor with the small speech model:
+  slower and less exact than on a Linux PC with an NVIDIA card.
+- No desktop notifications on Windows yet.
+- The first installation needs the internet.
+
+
+If Cliptera doesn't start
+-------------------------
+Open Command Prompt and run:
+  "%LOCALAPPDATA%\Programs\Cliptera\cliptera.exe"
+It prints what it is doing and why it stops. Please send us that text.
+
+
+Uninstalling
+------------
+Settings > Apps > Installed apps > Cliptera > Uninstall.
+It asks whether to also delete the downloaded media tools (1-2 GB).
+Your videos and settings are kept.

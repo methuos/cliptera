@@ -1,0 +1,22 @@
+// What an icon means, shown while the pointer rests on it.
+
+import { Theme } from "../theme.slint";
+
+export component Tip inherits Rectangle {
+    in property <string> text;
+    border-radius: Theme.radius-sm;
+    background: #23232c;
+    border-width: 1px;
+    border-color: #ffffff24;
+    HorizontalLayout {
+        padding-left: 9px;
+        padding-right: 9px;
+        padding-top: 5px;
+        padding-bottom: 5px;
+        Text {
+            text: root.text;
+            color: #f3f3f7;
+            font-size: Theme.font-sm;
+        }
+    }
+}

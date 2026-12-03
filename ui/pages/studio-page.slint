@@ -1,0 +1,609 @@
+// 9:16 (called Studio in code): crop the face-cam that is already inside the
+// video, then compose it above a centered gameplay crop in vertical 9:16.
+
+import { Theme } from "../theme.slint";
+import { UiState, SourceStateKind } from "../state.slint";
+import { PageHeader } from "../components/page-header.slint";
+import { SourceSection } from "../components/source-section.slint";
+import { Transport } from "../components/source-card.slint";
+import { ClipRange } from "../components/clip-range.slint";
+import { QualityChoice } from "../components/options.slint";
+import { ButtonStyle, ToneButton } from "../components/controls.slint";
+import { Icons } from "../components/icons.slint";
+
+component RangeArrow inherits Rectangle {
+    in property <bool> left;
+    in property <bool> enabled: true;
+    in property <string> label;
+    callback clicked();
+
+    width: 30px;
+    border-radius: Theme.radius-sm;
+    background: touch.has-hover && enabled ? Theme.surface-raised : transparent;
+    opacity: enabled ? 1.0 : 0.3;
+    accessible-role: button;
+    accessible-label: label;
+    accessible-enabled: enabled;
+
+    touch := TouchArea {
+        enabled: root.enabled;
+        mouse-cursor: root.enabled ? pointer : default;
+        clicked => { root.clicked(); }
+    }
+
+    Path {
+        width: 6px;
+        height: 10px;
+        stroke: Theme.text;
+        stroke-width: 1.8px;
+        viewbox-width: 6;
+        viewbox-height: 10;
+        commands: root.left ? "M 5 1 L 1 5 L 5 9" : "M 1 1 L 5 5 L 1 9";
+    }
+}
+
+// ‹ 15s › : one box; the arrows step through the lengths.
+component RangeBox inherits Rectangle {
+    width: 116px;
+    height: 34px;
+    border-radius: Theme.radius-sm + 1px;
+    border-width: 1px;
+    border-color: Theme.border-strong;
+    background: Theme.input-bg;
+
+    HorizontalLayout {
+        padding: 2px;
+
+        RangeArrow {
+            left: true;
+            label: "Shorter range";
+            enabled: !UiState.studio-range-first && !UiState.live-clip-saving;
+            clicked => { UiState.step-studio-range(false); }
+        }
+
+        Text {
+            text: UiState.studio-range-text;
+            color: Theme.text;
+            font-size: Theme.font-lg;
+            font-weight: 700;
+            horizontal-alignment: center;
+            vertical-alignment: center;
+            horizontal-stretch: 1;
+        }
+
+        RangeArrow {
+            left: false;
+            label: "Longer range";
+            enabled: !UiState.studio-range-last && !UiState.live-clip-saving;
+            clicked => { UiState.step-studio-range(true); }
+        }
+    }
+}
+
+export component StudioPage inherits VerticalLayout {
+    in property <length> preview-width: 640px;
+    in property <length> preview-height: 260px;
+    // A finished video: any part of it can be taken.
+    property <bool> fixed: UiState.source.state == SourceStateKind.ready && !UiState.source.live;
+    property <length> picture-width: min(self.preview-width, self.preview-height * UiState.video-aspect);
+    horizontal-stretch: 1;
+
+    // Local draft geometry keeps dragging responsive. Rust receives the
+    // normalized rectangle when the pointer is released.
+    property <int> edit-mode: 0; // 0 idle, 1 create, 2 move, 3 TL, 4 TR, 5 BL, 6 BR
+    property <float> draft-x: 0.02;
+    property <float> draft-y: 0.02;
+    property <float> draft-w: 0.24;
+    property <float> draft-h: 0.30;
+    property <float> start-x: 0.02;
+    property <float> start-y: 0.02;
+    property <float> start-w: 0.24;
+    property <float> start-h: 0.30;
+    property <float> pointer-start-x: 0.0;
+    property <float> pointer-start-y: 0.0;
+
+    padding-left: 20px;
+    padding-right: 20px;
+    padding-top: 12px;
+    padding-bottom: 12px;
+    spacing: 10px;
+    alignment: start;
+
+    PageHeader {
+        title: "9:16";
+        subtitle: "Select the streamer's webcam in a live stream or a video, then build a vertical 9:16 clip.";
+    }
+
+    SourceSection { horizontal-stretch: 1; }
+
+    HorizontalLayout {
+        spacing: 16px;
+        horizontal-stretch: 1;
+        alignment: center;
+
+        VerticalLayout {
+            spacing: 6px;
+            width: root.picture-width;
+            horizontal-stretch: 0;
+
+            Text {
+                text: "1. Select webcam area";
+                color: Theme.text;
+                font-size: Theme.font;
+                font-weight: 700;
+            }
+
+            HorizontalLayout {
+                alignment: center;
+                horizontal-stretch: 1;
+
+                preview := Rectangle {
+                width: root.picture-width;
+                height: self.width / UiState.video-aspect;
+                border-radius: Theme.radius;
+                background: Theme.player-bg;
+                border-width: 1px;
+                border-color: Theme.border;
+                clip: true;
+
+                if UiState.has-frame: Image {
+                    width: parent.width;
+                    height: parent.height;
+                    source: UiState.video-frame;
+                    image-fit: contain;
+                }
+
+                if !UiState.has-frame: Text {
+                    text: UiState.preview-error != "" ? "No preview: " + UiState.preview-error
+                        : UiState.source.state == SourceStateKind.ready ? UiState.preview-text
+                        : "Validate a live stream or open a video";
+                    width: parent.width - 24px;
+                    wrap: word-wrap;
+                    color: Theme.text-muted;
+                    font-size: Theme.font;
+                    horizontal-alignment: center;
+                    vertical-alignment: center;
+                }
+
+                // Drag empty preview space to create a fresh crop.
+                create-area := TouchArea {
+                    enabled: UiState.has-frame;
+                    mouse-cursor: crosshair;
+
+                    pointer-event(event) => {
+                        if (event.kind == PointerEventKind.down && event.button == PointerEventButton.left) {
+                            root.edit-mode = 1;
+                            root.pointer-start-x = clamp(self.mouse-x / self.width, 0, 1);
+                            root.pointer-start-y = clamp(self.mouse-y / self.height, 0, 1);
+                            root.draft-x = root.pointer-start-x;
+                            root.draft-y = root.pointer-start-y;
+                            root.draft-w = 0.02;
+                            root.draft-h = 0.02;
+                        } else if (event.kind == PointerEventKind.up && event.button == PointerEventButton.left && root.edit-mode == 1) {
+                            UiState.set-studio-crop(root.draft-x, root.draft-y, root.draft-w, root.draft-h);
+                            root.edit-mode = 0;
+                        }
+                    }
+
+                    moved => {
+                        if (self.pressed && root.edit-mode == 1) {
+                            root.draft-x = min(root.pointer-start-x, clamp(self.mouse-x / self.width, 0, 1));
+                            root.draft-y = min(root.pointer-start-y, clamp(self.mouse-y / self.height, 0, 1));
+                            root.draft-w = max(
+                                max(root.pointer-start-x, clamp(self.mouse-x / self.width, 0, 1))
+                                    - min(root.pointer-start-x, clamp(self.mouse-x / self.width, 0, 1)),
+                                0.02
+                            );
+                            root.draft-h = max(
+                                max(root.pointer-start-y, clamp(self.mouse-y / self.height, 0, 1))
+                                    - min(root.pointer-start-y, clamp(self.mouse-y / self.height, 0, 1)),
+                                0.02
+                            );
+                            root.draft-w = min(root.draft-w, 1.0 - root.draft-x);
+                            root.draft-h = min(root.draft-h, 1.0 - root.draft-y);
+                        }
+                    }
+                }
+
+                if UiState.has-frame: crop-box := Rectangle {
+                    x: (root.edit-mode == 0 ? UiState.studio-crop-x : root.draft-x) * preview.width;
+                    y: (root.edit-mode == 0 ? UiState.studio-crop-y : root.draft-y) * preview.height;
+                    width: (root.edit-mode == 0 ? UiState.studio-crop-width : root.draft-w) * preview.width;
+                    height: (root.edit-mode == 0 ? UiState.studio-crop-height : root.draft-h) * preview.height;
+                    background: Theme.accent.transparentize(0.84);
+                    border-width: 2px;
+                    border-color: Theme.accent;
+
+                    Text {
+                        text: "WEBCAM";
+                        color: Theme.text;
+                        font-size: 10px;
+                        font-weight: 800;
+                    }
+
+                    // Drag inside the rectangle to move it.
+                    move-area := TouchArea {
+                        mouse-cursor: move;
+
+                        pointer-event(event) => {
+                            if (event.kind == PointerEventKind.down && event.button == PointerEventButton.left) {
+                                root.edit-mode = 2;
+                                root.start-x = UiState.studio-crop-x;
+                                root.start-y = UiState.studio-crop-y;
+                                root.start-w = UiState.studio-crop-width;
+                                root.start-h = UiState.studio-crop-height;
+                                root.draft-x = root.start-x;
+                                root.draft-y = root.start-y;
+                                root.draft-w = root.start-w;
+                                root.draft-h = root.start-h;
+                                root.pointer-start-x = (crop-box.x + self.mouse-x) / preview.width;
+                                root.pointer-start-y = (crop-box.y + self.mouse-y) / preview.height;
+                            } else if (event.kind == PointerEventKind.up && event.button == PointerEventButton.left && root.edit-mode == 2) {
+                                UiState.set-studio-crop(root.draft-x, root.draft-y, root.draft-w, root.draft-h);
+                                root.edit-mode = 0;
+                            }
+                        }
+
+                        moved => {
+                            if (self.pressed && root.edit-mode == 2) {
+                                root.draft-x = clamp(
+                                    root.start-x + (crop-box.x + self.mouse-x) / preview.width - root.pointer-start-x,
+                                    0,
+                                    1.0 - root.start-w
+                                );
+                                root.draft-y = clamp(
+                                    root.start-y + (crop-box.y + self.mouse-y) / preview.height - root.pointer-start-y,
+                                    0,
+                                    1.0 - root.start-h
+                                );
+                            }
+                        }
+                    }
+
+                    // Visible corner handles.
+                    Rectangle { x: -5px; y: -5px; width: 10px; height: 10px; border-radius: 2px; background: Theme.accent; }
+                    Rectangle { x: parent.width - 5px; y: -5px; width: 10px; height: 10px; border-radius: 2px; background: Theme.accent; }
+                    Rectangle { x: -5px; y: parent.height - 5px; width: 10px; height: 10px; border-radius: 2px; background: Theme.accent; }
+                    Rectangle { x: parent.width - 5px; y: parent.height - 5px; width: 10px; height: 10px; border-radius: 2px; background: Theme.accent; }
+
+                    // Top-left resize.
+                    tl := TouchArea {
+                        x: -8px; y: -8px; width: 16px; height: 16px;
+                        mouse-cursor: nwse-resize;
+                        pointer-event(event) => {
+                            if (event.kind == PointerEventKind.down && event.button == PointerEventButton.left) {
+                                root.edit-mode = 3;
+                                root.start-x = UiState.studio-crop-x;
+                                root.start-y = UiState.studio-crop-y;
+                                root.start-w = UiState.studio-crop-width;
+                                root.start-h = UiState.studio-crop-height;
+                                root.draft-x = root.start-x;
+                                root.draft-y = root.start-y;
+                                root.draft-w = root.start-w;
+                                root.draft-h = root.start-h;
+                            } else if (event.kind == PointerEventKind.up && event.button == PointerEventButton.left && root.edit-mode == 3) {
+                                UiState.set-studio-crop(root.draft-x, root.draft-y, root.draft-w, root.draft-h);
+                                root.edit-mode = 0;
+                            }
+                        }
+                        moved => {
+                            if (self.pressed && root.edit-mode == 3) {
+                                root.draft-x = clamp(
+                                    (crop-box.x + tl.x + self.mouse-x) / preview.width,
+                                    0,
+                                    root.start-x + root.start-w - 0.02
+                                );
+                                root.draft-y = clamp(
+                                    (crop-box.y + tl.y + self.mouse-y) / preview.height,
+                                    0,
+                                    root.start-y + root.start-h - 0.02
+                                );
+                                root.draft-w = root.start-x + root.start-w - root.draft-x;
+                                root.draft-h = root.start-y + root.start-h - root.draft-y;
+                            }
+                        }
+                    }
+
+                    // Top-right resize.
+                    tr := TouchArea {
+                        x: parent.width - 8px; y: -8px; width: 16px; height: 16px;
+                        mouse-cursor: nesw-resize;
+                        pointer-event(event) => {
+                            if (event.kind == PointerEventKind.down && event.button == PointerEventButton.left) {
+                                root.edit-mode = 4;
+                                root.start-x = UiState.studio-crop-x;
+                                root.start-y = UiState.studio-crop-y;
+                                root.start-w = UiState.studio-crop-width;
+                                root.start-h = UiState.studio-crop-height;
+                                root.draft-x = root.start-x;
+                                root.draft-y = root.start-y;
+                                root.draft-w = root.start-w;
+                                root.draft-h = root.start-h;
+                            } else if (event.kind == PointerEventKind.up && event.button == PointerEventButton.left && root.edit-mode == 4) {
+                                UiState.set-studio-crop(root.draft-x, root.draft-y, root.draft-w, root.draft-h);
+                                root.edit-mode = 0;
+                            }
+                        }
+                        moved => {
+                            if (self.pressed && root.edit-mode == 4) {
+                                root.draft-y = clamp(
+                                    (crop-box.y + tr.y + self.mouse-y) / preview.height,
+                                    0,
+                                    root.start-y + root.start-h - 0.02
+                                );
+                                root.draft-w = clamp(
+                                    (crop-box.x + tr.x + self.mouse-x) / preview.width - root.start-x,
+                                    0.02,
+                                    1.0 - root.start-x
+                                );
+                                root.draft-h = root.start-y + root.start-h - root.draft-y;
+                            }
+                        }
+                    }
+
+                    // Bottom-left resize.
+                    bl := TouchArea {
+                        x: -8px; y: parent.height - 8px; width: 16px; height: 16px;
+                        mouse-cursor: nesw-resize;
+                        pointer-event(event) => {
+                            if (event.kind == PointerEventKind.down && event.button == PointerEventButton.left) {
+                                root.edit-mode = 5;
+                                root.start-x = UiState.studio-crop-x;
+                                root.start-y = UiState.studio-crop-y;
+                                root.start-w = UiState.studio-crop-width;
+                                root.start-h = UiState.studio-crop-height;
+                                root.draft-x = root.start-x;
+                                root.draft-y = root.start-y;
+                                root.draft-w = root.start-w;
+                                root.draft-h = root.start-h;
+                            } else if (event.kind == PointerEventKind.up && event.button == PointerEventButton.left && root.edit-mode == 5) {
+                                UiState.set-studio-crop(root.draft-x, root.draft-y, root.draft-w, root.draft-h);
+                                root.edit-mode = 0;
+                            }
+                        }
+                        moved => {
+                            if (self.pressed && root.edit-mode == 5) {
+                                root.draft-x = clamp(
+                                    (crop-box.x + bl.x + self.mouse-x) / preview.width,
+                                    0,
+                                    root.start-x + root.start-w - 0.02
+                                );
+                                root.draft-w = root.start-x + root.start-w - root.draft-x;
+                                root.draft-h = clamp(
+                                    (crop-box.y + bl.y + self.mouse-y) / preview.height - root.start-y,
+                                    0.02,
+                                    1.0 - root.start-y
+                                );
+                            }
+                        }
+                    }
+
+                    // Bottom-right resize.
+                    br := TouchArea {
+                        x: parent.width - 8px; y: parent.height - 8px; width: 16px; height: 16px;
+                        mouse-cursor: nwse-resize;
+                        pointer-event(event) => {
+                            if (event.kind == PointerEventKind.down && event.button == PointerEventButton.left) {
+                                root.edit-mode = 6;
+                                root.start-x = UiState.studio-crop-x;
+                                root.start-y = UiState.studio-crop-y;
+                                root.start-w = UiState.studio-crop-width;
+                                root.start-h = UiState.studio-crop-height;
+                                root.draft-x = root.start-x;
+                                root.draft-y = root.start-y;
+                                root.draft-w = root.start-w;
+                                root.draft-h = root.start-h;
+                            } else if (event.kind == PointerEventKind.up && event.button == PointerEventButton.left && root.edit-mode == 6) {
+                                UiState.set-studio-crop(root.draft-x, root.draft-y, root.draft-w, root.draft-h);
+                                root.edit-mode = 0;
+                            }
+                        }
+                        moved => {
+                            if (self.pressed && root.edit-mode == 6) {
+                                root.draft-w = clamp(
+                                    (crop-box.x + br.x + self.mouse-x) / preview.width - root.start-x,
+                                    0.02,
+                                    1.0 - root.start-x
+                                );
+                                root.draft-h = clamp(
+                                    (crop-box.y + br.y + self.mouse-y) / preview.height - root.start-y,
+                                    0.02,
+                                    1.0 - root.start-y
+                                );
+                            }
+                        }
+                    }
+                }
+                }
+            }
+
+            if UiState.playback.loaded: Transport { }
+
+            HorizontalLayout {
+                spacing: 8px;
+
+                ToneButton {
+                    text: "Adjust webcam";
+                    icon: Icons.clip;
+                    button-style: ButtonStyle.soft;
+                    button-height: 30px;
+                    enabled: UiState.has-frame;
+                    clicked => { UiState.capture-crop-still(); }
+                }
+
+                Text {
+                    text: UiState.crop-error;
+                    color: Theme.warning;
+                    font-size: Theme.font-xs;
+                    vertical-alignment: center;
+                    horizontal-stretch: 1;
+                    min-width: 0px;
+                    overflow: elide;
+                }
+
+                if UiState.source.state == SourceStateKind.ready && !UiState.source.is-local: VerticalLayout {
+                    alignment: center;
+                    QualityChoice { live: UiState.source.live; }
+                }
+            }
+
+            if !root.fixed: HorizontalLayout {
+                spacing: 6px;
+
+                Text {
+                    text: "2. Choose recent range";
+                    color: Theme.text;
+                    font-size: Theme.font;
+                    font-weight: 700;
+                    vertical-alignment: center;
+                }
+
+                RangeBox { }
+
+                Text {
+                    text: UiState.studio-range-note;
+                    color: Theme.text-muted;
+                    font-size: Theme.font-xs;
+                    vertical-alignment: center;
+                    overflow: elide;
+                    horizontal-stretch: 1;
+                    min-width: 0px;
+                }
+            }
+        }
+
+        format-preview := Rectangle {
+            // As tall as the picture and what is under it.
+            height: root.picture-width / UiState.video-aspect + 60px
+                + (UiState.playback.loaded ? 30px : 0px) + (root.fixed ? 0px : 40px);
+            width: self.height * 9.0 / 16.0;
+            border-radius: Theme.radius;
+            background: Theme.player-bg;
+            border-width: 1px;
+            border-color: Theme.border;
+            clip: true;
+
+            VerticalLayout {
+                spacing: 0px;
+
+                webcam-preview := Rectangle {
+                    vertical-stretch: 1;
+                    background: #000000;
+                    clip: true;
+                    property <float> crop-aspect:
+                        (UiState.studio-crop-width * UiState.video-aspect)
+                        / max(UiState.studio-crop-height, 0.001);
+                    property <length> fitted-width:
+                        min(self.width, self.height * self.crop-aspect);
+                    property <length> fitted-height:
+                        min(self.height, self.width / self.crop-aspect);
+
+                    if UiState.has-frame: crop-viewport := Rectangle {
+                        x: (parent.width - self.width) / 2;
+                        y: (parent.height - self.height) / 2;
+                        width: webcam-preview.fitted-width;
+                        height: webcam-preview.fitted-height;
+                        clip: true;
+
+                        Image {
+                            width: parent.width / max(UiState.studio-crop-width, 0.02);
+                            height: parent.height / max(UiState.studio-crop-height, 0.02);
+                            x: -UiState.studio-crop-x * self.width;
+                            y: -UiState.studio-crop-y * self.height;
+                            source: UiState.video-frame;
+                            image-fit: fill;
+                        }
+                    }
+
+                    if !UiState.has-frame: Text {
+                        text: "WEBCAM CROP";
+                        color: Theme.text-muted;
+                        font-size: 9px;
+                        font-weight: 800;
+                    }
+
+                    // Both names, placed as names_ass draws them (1080 wide).
+                    property <length> unit: self.width / 1080;
+                    if UiState.username != "": Rectangle {
+                        Text {
+                            x: 56 * webcam-preview.unit - self.width / 2;
+                            y: (parent.height - self.height) / 2;
+                            width: parent.height * 0.94;
+                            height: 80 * webcam-preview.unit;
+                            text: UiState.username;
+                            color: #ffffff;
+                            font-size: 46 * webcam-preview.unit;
+                            font-weight: 700;
+                            horizontal-alignment: center;
+                            vertical-alignment: center;
+                            overflow: elide;
+                            transform-rotation: -90deg;
+                        }
+                        Image {
+                            x: 992 * webcam-preview.unit;
+                            y: 118 * webcam-preview.unit;
+                            width: 64 * webcam-preview.unit;
+                            height: self.width;
+                            source: @image-url("../../assets/icon.svg");
+                        }
+                        Text {
+                            x: 1024 * webcam-preview.unit - self.width / 2;
+                            y: 284 * webcam-preview.unit - self.height / 2;
+                            width: 300 * webcam-preview.unit;
+                            height: 80 * webcam-preview.unit;
+                            text: "Cliptera";
+                            color: #ffffff;
+                            font-size: 46 * webcam-preview.unit;
+                            font-weight: 700;
+                            horizontal-alignment: center;
+                            vertical-alignment: center;
+                            transform-rotation: 90deg;
+                        }
+                    }
+                }
+
+                gameplay-preview := Rectangle {
+                    vertical-stretch: 3;
+                    background: #000000;
+                    clip: true;
+
+                    if UiState.has-frame: Image {
+                        // 16:9 source scaled by height, then centered. This
+                        // mirrors the FFmpeg gameplay crop used for export.
+                        height: max(parent.height,parent.width / UiState.video-aspect);
+                        width: self.height * UiState.video-aspect;
+                        y: (parent.height - self.height) / 2;
+                        x: (parent.width - self.width) / 2;
+                        source: UiState.video-frame;
+                        image-fit: fill;
+                    }
+
+                    if !UiState.has-frame: Text {
+                        text: format-preview.width < 150px ? "GAMEPLAY" : "CENTERED GAMEPLAY";
+                        color: Theme.text-muted;
+                        font-size: 9px;
+                        font-weight: 800;
+                    }
+                }
+            }
+
+            Rectangle {
+                x: 8px;
+                // The names take the top.
+                y: parent.height - self.height - 8px;
+                width: format-label.preferred-width + 12px;
+                height: 20px;
+                border-radius: 10px;
+                background: Theme.accent.transparentize(0.15);
+                format-label := Text {
+                    text: format-preview.width < 150px ? "9:16" : "9:16 · 1080×1920";
+                    color: Theme.text-on-accent;
+                    font-size: 9px;
+                    font-weight: 800;
+                }
+            }
+        }
+    }
+
+    if root.fixed: ClipRange { }
+}

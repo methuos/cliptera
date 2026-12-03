@@ -1,0 +1,122 @@
+// Says that a newer Cliptera is out, fetches it, and restarts into it. It
+// stays until it is dealt with or put away.
+
+import { Theme } from "../theme.slint";
+import { UiState, UpdateStage } from "../state.slint";
+import { Icon, Icons } from "icons.slint";
+import { ButtonStyle, IconButton, ToneButton } from "controls.slint";
+import { ProgressLine } from "dock.slint";
+
+export component UpdateCard inherits Rectangle {
+    property <UpdateStage> stage: UiState.app-update.stage;
+    property <color> tone: root.stage == UpdateStage.failed ? Theme.danger : Theme.accent;
+
+    height: 54px;
+    border-radius: Theme.radius-lg;
+    background: Theme.surface-raised;
+    border-width: 1px;
+    border-color: root.tone.transparentize(0.35);
+    drop-shadow-blur: 18px;
+    drop-shadow-offset-y: 4px;
+    drop-shadow-color: #00000070;
+    accessible-role: text;
+    accessible-label: UiState.app-update.title + ": " + UiState.app-update.detail;
+
+    // Swallows clicks meant for the card.
+    TouchArea { }
+
+    Rectangle {
+        border-radius: parent.border-radius;
+        clip: true;
+        Rectangle {
+            x: 0;
+            width: 4px;
+            background: root.tone;
+        }
+        if root.stage == UpdateStage.downloading: ProgressLine {
+            y: parent.height - self.height;
+            progress: UiState.app-update.progress;
+        }
+    }
+
+    HorizontalLayout {
+        padding: 9px;
+        padding-left: 16px;
+        spacing: 10px;
+        VerticalLayout {
+            alignment: center;
+            Icon {
+                source: root.stage == UpdateStage.failed ? Icons.alert
+                    : root.stage == UpdateStage.ready ? Icons.check
+                    : Icons.download;
+                tint: root.tone;
+                size: 18px;
+            }
+        }
+        VerticalLayout {
+            alignment: center;
+            spacing: 1px;
+            horizontal-stretch: 1;
+            Text {
+                text: UiState.app-update.title;
+                color: Theme.text;
+                font-size: Theme.font;
+                font-weight: 700;
+                min-width: 0px;
+                overflow: elide;
+            }
+            Text {
+                text: UiState.app-update.detail;
+                color: Theme.text-muted;
+                font-size: Theme.font-sm;
+                min-width: 0px;
+                overflow: elide;
+            }
+        }
+        if root.stage == UpdateStage.available: VerticalLayout {
+            alignment: center;
+            ToneButton {
+                text: "What's new";
+                button-style: ButtonStyle.outline;
+                button-height: 30px;
+                clicked => { UiState.show-release-notes(); }
+            }
+        }
+        if root.stage == UpdateStage.available: VerticalLayout {
+            alignment: center;
+            ToneButton {
+                text: UiState.app-update.installs ? "Update" : "Get it";
+                icon: Icons.download;
+                button-height: 30px;
+                clicked => { UiState.install-update(); }
+            }
+        }
+        if root.stage == UpdateStage.ready: VerticalLayout {
+            alignment: center;
+            ToneButton {
+                text: "Restart to update";
+                icon: Icons.reset;
+                button-height: 30px;
+                clicked => { UiState.restart-to-update(); }
+            }
+        }
+        if root.stage == UpdateStage.failed: VerticalLayout {
+            alignment: center;
+            ToneButton {
+                text: "Try again";
+                button-style: ButtonStyle.outline;
+                button-height: 30px;
+                clicked => { UiState.check-for-updates(); }
+            }
+        }
+        VerticalLayout {
+            alignment: center;
+            IconButton {
+                icon: Icons.close;
+                label: root.stage == UpdateStage.ready ? "Later: it installs when Cliptera closes" : "Later";
+                size: 30px;
+                clicked => { UiState.dismiss-update(); }
+            }
+        }
+    }
+}

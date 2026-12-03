@@ -1,0 +1,535 @@
+// Settings: how Cliptera looks, and the choices that apply to every page.
+// Each choice is saved the moment it is made; there is nothing to confirm.
+
+import { Theme, ThemeMode, Scheme } from "../theme.slint";
+import { UiState, UpdateStage } from "../state.slint";
+import { PageHeader } from "../components/page-header.slint";
+import { Panel } from "../components/panel.slint";
+import { Icon, Icons } from "../components/icons.slint";
+import { ButtonStyle, CheckRow, IconButton, InputField, ToneButton } from "../components/controls.slint";
+
+struct ThemeChoice {
+    theme: ThemeMode,
+    name: string,
+    detail: string,
+}
+
+// A small picture of the window in `theme`: its backdrop, sidebar, tab bar
+// and a card with a button, all in that theme's own colours.
+component ThemePreview inherits Rectangle {
+    in property <ThemeMode> theme;
+    property <Scheme> s: Theme.scheme(root.theme);
+    property <length> u: root.height / 100;
+    property <length> side: root.width * 0.27;
+    property <length> bar: 17 * root.u;
+
+    border-radius: 6px;
+    clip: true;
+    background: @linear-gradient(135deg, root.s.backdrop-from 0%, root.s.backdrop-to 100%);
+    accessible-role: none;
+
+    // Sidebar
+    Rectangle {
+        x: 0;
+        width: root.side;
+        background: root.s.sidebar;
+
+        Rectangle {
+            x: parent.width - 1px;
+            width: 1px;
+            background: root.s.border;
+        }
+        Rectangle {
+            x: 7 * root.u;
+            y: 7 * root.u;
+            width: 11 * root.u;
+            height: 11 * root.u;
+            border-radius: 3 * root.u;
+            background: @linear-gradient(135deg, root.s.brand-from 0%, root.s.brand-to 100%);
+        }
+        Rectangle {
+            x: 22 * root.u;
+            y: 10 * root.u;
+            width: max(0px, parent.width - 30 * root.u);
+            height: 5 * root.u;
+            border-radius: 2.5 * root.u;
+            background: root.s.text;
+        }
+        // Navigation; the first one is the open page.
+        for i in 5: Rectangle {
+            x: 5 * root.u;
+            y: 29 * root.u + i * 12 * root.u;
+            width: max(0px, parent.width - 10 * root.u);
+            height: 9 * root.u;
+            border-radius: 2.5 * root.u;
+            background: i == 0 ? root.s.accent-soft : transparent;
+
+            Rectangle {
+                x: 4 * root.u;
+                width: (i == 0 ? 0.62 : 0.52 - mod(i, 2) * 0.14) * (parent.width - 8 * root.u);
+                height: 3.5 * root.u;
+                border-radius: 1.75 * root.u;
+                background: i == 0 ? root.s.accent : root.s.muted.transparentize(0.45);
+            }
+        }
+    }
+
+    // Tab bar
+    Rectangle {
+        x: root.side;
+        y: 0;
+        width: root.width - root.side;
+        height: root.bar;
+        background: root.s.bar;
+
+        Rectangle {
+            y: parent.height - 1px;
+            height: 1px;
+            background: root.s.border;
+        }
+        for i in 3: Rectangle {
+            x: 8 * root.u + i * 24 * root.u;
+            y: (parent.height - self.height) / 2;
+            width: 16 * root.u;
+            height: 4 * root.u;
+            border-radius: 2 * root.u;
+            background: i == 0 ? root.s.text : root.s.muted.transparentize(0.4);
+        }
+        Rectangle {
+            x: 6 * root.u;
+            y: parent.height - self.height;
+            width: 20 * root.u;
+            height: 2 * root.u;
+            background: root.s.accent;
+        }
+    }
+
+    // The page: its title and a line under it.
+    Rectangle {
+        x: root.side + 8 * root.u;
+        y: root.bar + 9 * root.u;
+        width: 32 * root.u;
+        height: 6 * root.u;
+        border-radius: 3 * root.u;
+        background: root.s.text;
+    }
+    Rectangle {
+        x: root.side + 8 * root.u;
+        y: root.bar + 19 * root.u;
+        width: min(56 * root.u, root.width - root.side - 16 * root.u);
+        height: 3.5 * root.u;
+        border-radius: 1.75 * root.u;
+        background: root.s.muted.transparentize(0.25);
+    }
+
+    // A card with a filled and an outlined button.
+    Rectangle {
+        x: root.side + 8 * root.u;
+        y: root.bar + 29 * root.u;
+        width: root.width - root.side - 16 * root.u;
+        height: root.height - root.bar - 37 * root.u;
+        border-radius: 5 * root.u;
+        background: root.s.card;
+        border-width: 1px;
+        border-color: root.s.border;
+
+        Rectangle {
+            x: 7 * root.u;
+            y: 8 * root.u;
+            width: parent.width * 0.5;
+            height: 4.5 * root.u;
+            border-radius: 2.25 * root.u;
+            background: root.s.text;
+        }
+        Rectangle {
+            x: 7 * root.u;
+            y: 17 * root.u;
+            width: parent.width * 0.72;
+            height: 3.5 * root.u;
+            border-radius: 1.75 * root.u;
+            background: root.s.muted.transparentize(0.35);
+        }
+        Rectangle {
+            x: 7 * root.u;
+            y: parent.height - self.height - 7 * root.u;
+            width: 26 * root.u;
+            height: 10 * root.u;
+            border-radius: 3 * root.u;
+            background: root.s.accent-fill;
+
+            Rectangle {
+                width: 14 * root.u;
+                height: 3 * root.u;
+                border-radius: 1.5 * root.u;
+                background: root.s.on-accent;
+            }
+        }
+        Rectangle {
+            x: 37 * root.u;
+            y: parent.height - self.height - 7 * root.u;
+            width: 22 * root.u;
+            height: 10 * root.u;
+            border-radius: 3 * root.u;
+            border-width: 1px;
+            border-color: root.s.border-strong;
+        }
+    }
+}
+
+// One theme of the gallery. Picking it applies it at once.
+component ThemeCard inherits Rectangle {
+    in property <ThemeChoice> choice;
+    in property <bool> selected;
+    in property <length> preview-height: 90px;
+    callback picked();
+    property <Scheme> s: Theme.scheme(root.choice.theme);
+
+    border-radius: Theme.radius-lg;
+    background: root.selected ? Theme.accent-soft
+        : touch.has-hover ? Theme.surface-raised
+        : transparent;
+    border-width: root.selected ? 2px : 1px;
+    border-color: root.selected ? Theme.accent
+        : touch.has-hover ? Theme.border-strong
+        : Theme.border;
+    accessible-role: radio-button;
+    accessible-label: root.choice.name;
+    accessible-description: root.choice.detail;
+    accessible-checked: root.selected;
+    accessible-action-default => { root.picked(); }
+
+    touch := TouchArea {
+        mouse-cursor: pointer;
+        clicked => { root.picked(); }
+    }
+
+    VerticalLayout {
+        padding: 6px;
+        spacing: 8px;
+
+        ThemePreview {
+            theme: root.choice.theme;
+            height: root.preview-height;
+        }
+
+        HorizontalLayout {
+            padding-left: 4px;
+            padding-right: 4px;
+            padding-bottom: 3px;
+            spacing: 8px;
+
+            // The theme's own gradient, exactly.
+            VerticalLayout {
+                alignment: center;
+                Rectangle {
+                    width: 16px;
+                    height: 16px;
+                    border-radius: 8px;
+                    background: @linear-gradient(135deg, root.s.brand-from 0%, root.s.brand-to 100%);
+                    border-width: 1px;
+                    border-color: Theme.border-strong;
+                }
+            }
+            VerticalLayout {
+                spacing: 1px;
+                alignment: center;
+                horizontal-stretch: 1;
+                min-width: 0px;
+                Text {
+                    text: root.choice.name;
+                    color: Theme.text;
+                    font-size: Theme.font;
+                    font-weight: 700;
+                    overflow: elide;
+                }
+                Text {
+                    text: root.choice.detail;
+                    color: Theme.text-muted;
+                    font-size: Theme.font-xs;
+                    overflow: elide;
+                }
+            }
+        }
+    }
+
+    // The chosen theme is ticked in the corner of its picture, which leaves
+    // its name and colours the whole width.
+    if root.selected: Rectangle {
+        x: parent.width - self.width - 12px;
+        y: 12px;
+        width: 20px;
+        height: 20px;
+        border-radius: 10px;
+        background: Theme.accent;
+        border-width: 2px;
+        border-color: Theme.surface;
+
+        Icon {
+            source: Icons.tick;
+            tint: Theme.text-on-accent;
+            size: 11px;
+        }
+    }
+}
+
+// The themes in rows: all six side by side when there is room, else three
+// or two to a row.
+component ThemeGallery inherits Rectangle {
+    in property <[ThemeChoice]> choices;
+    property <length> gap: 10px;
+    property <length> min-card: 150px;
+    property <int> columns: root.width >= 6 * root.min-card + 5 * root.gap ? 6
+        : root.width >= 3 * root.min-card + 2 * root.gap ? 3 : 2;
+    property <length> card-width: (root.width - (root.columns - 1) * root.gap) / root.columns;
+    property <length> preview-height: clamp(root.card-width * 0.56, 72px, 140px);
+    // Padding, preview, spacing and two lines of text.
+    property <length> card-height: root.preview-height + 6px + 8px + 34px + 6px;
+    property <int> rows: ceil(root.choices.length / root.columns);
+
+    height: root.rows * root.card-height + (root.rows - 1) * root.gap;
+    accessible-role: list;
+    accessible-label: "Theme";
+
+    for choice[index] in root.choices: ThemeCard {
+        x: mod(index, root.columns) * (root.card-width + root.gap);
+        y: floor(index / root.columns) * (root.card-height + root.gap);
+        width: root.card-width;
+        height: root.card-height;
+        preview-height: root.preview-height;
+        choice: choice;
+        selected: UiState.theme-mode == choice.theme;
+        picked => { UiState.set-theme(choice.theme); }
+    }
+}
+
+// A titled card of settings.
+component Section inherits Panel {
+    in property <string> title;
+    in property <image> icon;
+    in property <string> text;
+    min-height: content.preferred-height;
+
+    content := VerticalLayout {
+        padding: 16px;
+        spacing: 12px;
+        alignment: start;
+
+        HorizontalLayout {
+            spacing: 9px;
+            VerticalLayout {
+                alignment: center;
+                Icon { source: root.icon; tint: Theme.accent; size: 17px; }
+            }
+            Text {
+                text: root.title;
+                color: Theme.text;
+                font-size: Theme.font-lg;
+                font-weight: 700;
+                horizontal-stretch: 1;
+                overflow: elide;
+            }
+        }
+        Text {
+            text: root.text;
+            color: Theme.text-muted;
+            font-size: Theme.font-sm;
+            wrap: word-wrap;
+        }
+        @children
+    }
+}
+
+// One setting: what it is, why, and its controls under them.
+component Setting inherits VerticalLayout {
+    in property <string> title;
+    in property <string> text;
+    in property <bool> divider: true;
+    spacing: 6px;
+    alignment: start;
+
+    if root.divider: Rectangle {
+        height: 1px;
+        background: Theme.border;
+    }
+    Rectangle { height: 2px; }
+    Text {
+        text: root.title;
+        color: Theme.text;
+        font-size: Theme.font;
+        font-weight: 600;
+        overflow: elide;
+    }
+    Text {
+        text: root.text;
+        color: Theme.text-muted;
+        font-size: Theme.font-sm;
+        wrap: word-wrap;
+    }
+    @children
+}
+
+export component SettingsPage inherits VerticalLayout {
+    padding-left: 20px;
+    padding-right: 20px;
+    padding-top: 12px;
+    padding-bottom: 20px;
+    spacing: 12px;
+    alignment: start;
+
+    PageHeader {
+        title: "Settings";
+        subtitle: "How Cliptera looks, and what applies to every page. Changes are saved at once.";
+        closable: false;
+    }
+
+    Section {
+        title: "Theme";
+        icon: Icons.palette;
+        text: "Changes the whole window and is remembered. Gradient themes paint the window with their colours.";
+
+        ThemeGallery {
+            choices: [
+                { theme: ThemeMode.light, name: "Light", detail: "Bright and neutral" },
+                { theme: ThemeMode.dark, name: "Dark", detail: "Classic charcoal" },
+                { theme: ThemeMode.crimson, name: "Crimson", detail: "Deep red into black" },
+                { theme: ThemeMode.neon, name: "Neon", detail: "Ocean blue into pink" },
+                { theme: ThemeMode.obsidian, name: "Obsidian", detail: "Black into graphite" },
+                { theme: ThemeMode.emerald, name: "Emerald", detail: "Jade into deep green" },
+            ];
+        }
+    }
+
+    Section {
+        title: "General";
+        icon: Icons.sliders;
+        text: "Choices that apply on every page.";
+
+        Setting {
+            title: "Name on 9:16 clips";
+            text: "Written beside the webcam on every 9:16 clip. Without a name, nothing is written.";
+            HorizontalLayout {
+                spacing: 8px;
+                Text {
+                    text: UiState.username == "" ? "No username" : UiState.username;
+                    color: UiState.username == "" ? Theme.text-faint : Theme.text;
+                    font-size: Theme.font;
+                    vertical-alignment: center;
+                    horizontal-stretch: 1;
+                    min-width: 0px;
+                    overflow: elide;
+                }
+                ToneButton {
+                    text: "Username";
+                    button-style: ButtonStyle.outline;
+                    button-height: 30px;
+                    clicked => { UiState.username-prompt = true; }
+                }
+            }
+        }
+
+        Setting {
+            title: "Output location";
+            text: "Where clips, downloads and recordings are saved. Without one, next to the source, or in Downloads for online videos.";
+            HorizontalLayout {
+                spacing: 6px;
+                InputField {
+                    horizontal-stretch: 1;
+                    field-height: 30px;
+                    read-only: true;
+                    text: UiState.output-directory;
+                    placeholder: "Source / Downloads";
+                    accessible-role: text-input;
+                    accessible-label: "Output location";
+                }
+                IconButton {
+                    icon: Icons.folder;
+                    label: "Choose output folder";
+                    size: 30px;
+                    clicked => { UiState.choose-output-directory(); }
+                }
+                if UiState.output-directory != "": IconButton {
+                    icon: Icons.reset;
+                    label: "Reset output folder";
+                    size: 30px;
+                    clicked => { UiState.reset-output-directory(); }
+                }
+            }
+        }
+
+        Setting {
+            title: "Keyboard shortcuts";
+            text: "Every shortcut in one list. F1 shows it from any page.";
+            HorizontalLayout {
+                alignment: start;
+                ToneButton {
+                    text: "Keyboard shortcuts";
+                    icon: Icons.keyboard;
+                    button-style: ButtonStyle.outline;
+                    button-height: 30px;
+                    clicked => { UiState.shortcuts-open = true; }
+                }
+            }
+        }
+    }
+
+    Section {
+        title: "About";
+        icon: Icons.sparkles;
+        text: "Cliptera " + UiState.version + " is a beta for testing. Tell us what works and what doesn't.";
+
+        HorizontalLayout {
+            alignment: start;
+            ToneButton {
+                text: "Send feedback";
+                icon: Icons.mail;
+                button-style: ButtonStyle.outline;
+                button-height: 30px;
+                clicked => { UiState.send-feedback(); }
+            }
+        }
+        Text {
+            text: "Opens the feedback form on GitHub. No GitHub account? Email " + UiState.feedback-address + ".";
+            color: Theme.text-faint;
+            font-size: Theme.font-sm;
+            wrap: word-wrap;
+        }
+
+        Setting {
+            title: "Updates";
+            text: UiState.app-update.status != "" ? UiState.app-update.status
+                : "Cliptera looks for a newer version when it starts, at most once a day.";
+            HorizontalLayout {
+                alignment: start;
+                spacing: 8px;
+                if UiState.app-update.stage == UpdateStage.available: ToneButton {
+                    text: UiState.app-update.installs ? "Update" : "Get it";
+                    icon: Icons.download;
+                    button-height: 30px;
+                    clicked => { UiState.install-update(); }
+                }
+                if UiState.app-update.stage == UpdateStage.ready: ToneButton {
+                    text: "Restart to update";
+                    icon: Icons.reset;
+                    button-height: 30px;
+                    clicked => { UiState.restart-to-update(); }
+                }
+                ToneButton {
+                    text: UiState.app-update.checking ? "Checking…" : "Check for updates";
+                    icon: Icons.reset;
+                    button-style: ButtonStyle.outline;
+                    button-height: 30px;
+                    enabled: !UiState.app-update.checking
+                        && UiState.app-update.stage != UpdateStage.downloading
+                        && UiState.app-update.stage != UpdateStage.ready;
+                    clicked => { UiState.check-for-updates(); }
+                }
+            }
+            CheckRow {
+                label: "Check for updates automatically";
+                sublabel: "When Cliptera starts, at most once a day";
+                checked: UiState.app-update.automatic;
+                toggled(on) => { UiState.set-automatic-updates(on); }
+            }
+        }
+    }
+}

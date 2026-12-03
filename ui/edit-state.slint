@@ -1,0 +1,158 @@
+// What Edit shows and the callbacks it raises. Rust (src/ui/bridge/edit.rs)
+// writes these from EditorState; times are timeline seconds.
+
+export enum EditKind { none, clip, text, music }
+export enum EditNumber { speed, volume, brightness, contrast, saturation, fade-in, fade-out, text-size, music-volume }
+export enum EditChoice { filter, text-color, text-style, music-fade, aspect, fit, quality }
+export enum EditCommand {
+    play, mute, split, delete, duplicate, nudge-left, nudge-right, trim-start, trim-end,
+    step-back, step-forward, rotate, flip, reset-clip, add-text, undo, redo, clear-timeline,
+    clear-unused, export, cancel-export,
+}
+
+export struct EditAssetView {
+    id: int,
+    name: string,
+    detail: string,
+    picture: image,
+    has-picture: bool,
+    audio: bool,
+    used: bool,
+    missing: bool,
+}
+
+export struct EditClipView {
+    id: int,
+    name: string,
+    start: float,
+    length: float,
+    // How far each edge can still be pulled out.
+    room-before: float,
+    room-after: float,
+    thumbs: [image],
+    note: string,
+    fade-in: float,
+    fade-out: float,
+    selected: bool,
+    missing: bool,
+}
+
+export struct EditTextView {
+    id: int,
+    text: string,
+    start: float,
+    end: float,
+    row: int,
+    selected: bool,
+}
+
+// A text shown at the playhead.
+export struct EditOverlayView {
+    id: int,
+    text: string,
+    x: float,
+    y: float,
+    size: float,
+    color: color,
+    back: color,
+    style: int,
+    selected: bool,
+}
+
+export struct EditClipProps {
+    name: string,
+    speed: float,
+    volume: float,
+    filter: int,
+    brightness: float,
+    contrast: float,
+    saturation: float,
+    fade-in: float,
+    fade-out: float,
+}
+
+export struct EditTextProps {
+    text: string,
+    size: float,
+    color: int,
+    style: int,
+}
+
+export struct EditMusicView {
+    active: bool,
+    name: string,
+    volume: float,
+    fade-out: bool,
+    selected: bool,
+}
+
+export global EditUi {
+    in property <[EditAssetView]> assets;
+    in property <[EditClipView]> clips;
+    in property <[EditTextView]> texts;
+    in property <[EditOverlayView]> overlays;
+    in property <EditMusicView> music;
+    in property <int> text-rows;
+    in property <int> importing;
+
+    in property <EditKind> kind;
+    in property <EditClipProps> clip;
+    in property <EditTextProps> text;
+    // Changes when the text field must show `text` again.
+    in property <int> text-revision;
+    in property <[color]> text-colors;
+
+    in property <int> aspect;
+    in property <int> fit;
+    in property <int> quality;
+    in property <string> canvas-text;
+    in property <float> canvas-aspect: 16.0 / 9.0;
+    in property <string> output-name;
+    in property <string> output-placeholder;
+
+    in property <float> total;
+    in property <float> position;
+    in property <string> time-text;
+    in property <bool> playing;
+    in property <float> volume: 1;
+    in property <bool> muted;
+    in property <float> zoom: 1;
+    // Opacity of the black a fade puts over the preview.
+    in property <float> shade;
+
+    in property <image> frame;
+    in property <bool> has-frame;
+    in property <string> preview-text;
+
+    in property <bool> can-undo;
+    in property <bool> can-redo;
+    in property <bool> can-export;
+    in property <bool> exporting;
+    in property <float> progress;
+    in property <string> status;
+    in property <bool> failed;
+    // The file just exported, while the status says so.
+    in property <string> saved-path;
+
+    // Saved videos that arrived since Edit was last open.
+    in property <int> unseen;
+
+    callback do(EditCommand);
+    callback set-number(EditNumber, float);
+    callback set-choice(EditChoice, int);
+    callback add-files();
+    callback add-music();
+    callback place(int);
+    callback remove-asset(int);
+    callback select(EditKind, int);
+    callback seek(float);
+    callback set-volume(float);
+    callback set-zoom(float);
+    callback move-clip(int, float);
+    callback trim-clip(int, float, float);
+    callback move-text(int, float, float);
+    callback time-text-item(int, float, float);
+    callback text-edited(string);
+    callback name-edited(string);
+    pure callback clock(float) -> string;
+}

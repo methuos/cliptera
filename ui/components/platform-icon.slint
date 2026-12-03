@@ -1,0 +1,32 @@
+// Brand mark for a source platform (Simple Icons, CC0; see
+// assets/platforms/README.md). Which icon to show is decided in Rust from
+// SourcePlatform and passed in as a PlatformKind, never from URL text.
+
+import { Theme } from "../theme.slint";
+import { PlatformKind } from "../state.slint";
+
+export component PlatformIcon inherits Image {
+    in property <PlatformKind> platform;
+    in property <length> size: 16px;
+
+    width: size;
+    height: size;
+    image-fit: contain;
+    source: platform == PlatformKind.youtube ? @image-url("../../assets/platforms/youtube.svg")
+        : platform == PlatformKind.twitch ? @image-url("../../assets/platforms/twitch.svg")
+        : platform == PlatformKind.kick ? @image-url("../../assets/platforms/kick.svg")
+        : platform == PlatformKind.tiktok ? @image-url("../../assets/platforms/tiktok.svg")
+        : platform == PlatformKind.instagram ? @image-url("../../assets/platforms/instagram.svg")
+        : platform == PlatformKind.facebook ? @image-url("../../assets/platforms/facebook.svg")
+        : @image-url("../../assets/icons/globe.svg");
+    // Brand colours, adjusted only where the brand colour would vanish on the
+    // current background (TikTok is black; Kick's neon green is too light on
+    // white).
+    colorize: platform == PlatformKind.youtube ? #ff0000
+        : platform == PlatformKind.twitch ? (Theme.dark ? #a970ff : #9146ff)
+        : platform == PlatformKind.kick ? (Theme.dark ? #53fc19 : #1f9d0a)
+        : platform == PlatformKind.tiktok ? Theme.text
+        : platform == PlatformKind.instagram ? #ff0069
+        : platform == PlatformKind.facebook ? (Theme.dark ? #3b82f6 : #0866ff)
+        : Theme.text-muted;
+}

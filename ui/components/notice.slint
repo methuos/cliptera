@@ -1,0 +1,104 @@
+// Says, on whatever page is open, that something was saved or went wrong.
+
+import { Theme } from "../theme.slint";
+import { UiState, AppModeKind } from "../state.slint";
+import { Icon, Icons } from "icons.slint";
+import { IconButton, ToneButton } from "controls.slint";
+
+export component NoticeCard inherits Rectangle {
+    property <color> tone: UiState.notice.problem ? Theme.danger : Theme.success;
+    // Every notice is shown for its full time.
+    property <int> count: UiState.notice-count;
+    changed count => { timer.restart(); }
+
+    height: 54px;
+    border-radius: Theme.radius-lg;
+    background: Theme.surface-raised;
+    border-width: 1px;
+    border-color: root.tone.transparentize(0.35);
+    drop-shadow-blur: 18px;
+    drop-shadow-offset-y: 4px;
+    drop-shadow-color: #00000070;
+    accessible-role: text;
+    accessible-label: UiState.notice.title + ": " + UiState.notice.detail;
+
+    timer := Timer {
+        interval: UiState.notice.problem ? 20s : 10s;
+        running: true;
+        triggered => { UiState.dismiss-notice(); }
+    }
+
+    // Swallows clicks meant for the notice.
+    TouchArea { }
+
+    Rectangle {
+        border-radius: parent.border-radius;
+        clip: true;
+        Rectangle {
+            x: 0;
+            width: 4px;
+            background: root.tone;
+        }
+    }
+
+    HorizontalLayout {
+        padding: 9px;
+        padding-left: 16px;
+        spacing: 10px;
+        VerticalLayout {
+            alignment: center;
+            Icon {
+                source: UiState.notice.problem ? Icons.alert : Icons.check;
+                tint: root.tone;
+                size: 18px;
+            }
+        }
+        VerticalLayout {
+            alignment: center;
+            spacing: 1px;
+            horizontal-stretch: 1;
+            Text {
+                text: UiState.notice.title + (UiState.notice.in-edit ? " — ready in Edit" : "");
+                color: Theme.text;
+                font-size: Theme.font;
+                font-weight: 700;
+                min-width: 0px;
+                overflow: elide;
+            }
+            Text {
+                text: UiState.notice.detail;
+                color: Theme.text-muted;
+                font-size: Theme.font-sm;
+                min-width: 0px;
+                overflow: elide;
+            }
+        }
+        if UiState.notice.in-edit && UiState.mode != AppModeKind.edit: VerticalLayout {
+            alignment: center;
+            ToneButton {
+                text: "Open Edit";
+                tone: Theme.mode-edit;
+                button-height: 30px;
+                clicked => { UiState.set-mode(AppModeKind.edit); }
+            }
+        }
+        if UiState.notice.has-path: VerticalLayout {
+            alignment: center;
+            IconButton {
+                icon: Icons.folder;
+                label: "Show in folder";
+                size: 30px;
+                clicked => { UiState.show-notice-in-folder(); }
+            }
+        }
+        VerticalLayout {
+            alignment: center;
+            IconButton {
+                icon: Icons.close;
+                label: "Dismiss";
+                size: 30px;
+                clicked => { UiState.dismiss-notice(); }
+            }
+        }
+    }
+}

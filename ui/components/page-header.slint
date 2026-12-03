@@ -1,0 +1,45 @@
+// Title of a page and, with something open, the button that closes it.
+
+import { Theme, Metrics } from "../theme.slint";
+import { UiState, AppModeKind, SourceStateKind } from "../state.slint";
+import { Icons } from "icons.slint";
+import { IconButton } from "controls.slint";
+
+export component PageHeader inherits HorizontalLayout {
+    in property <string> title;
+    in property <string> subtitle;
+    // Pages without a source have nothing to close.
+    in property <bool> closable: true;
+    spacing: 10px;
+
+    VerticalLayout {
+        spacing: 2px;
+        alignment: center;
+        horizontal-stretch: 1;
+        Text {
+            text: root.title;
+            color: Theme.text;
+            font-size: 19px;
+            font-weight: 800;
+            overflow: elide;
+        }
+        if Metrics.roomy: Text {
+            text: root.subtitle;
+            color: Theme.text-muted;
+            font-size: Theme.font-sm;
+            overflow: elide;
+        }
+    }
+    if root.closable: VerticalLayout {
+        alignment: center;
+        IconButton {
+            icon: Icons.close;
+            label: "Close source";
+            size: 28px;
+            // Not a source that this page doesn't show.
+            enabled: UiState.source.state != SourceStateKind.none
+                || (UiState.url-text != "" && UiState.mode != AppModeKind.auto);
+            clicked => { UiState.clear-source(); }
+        }
+    }
+}

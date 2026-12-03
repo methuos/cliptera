@@ -1,0 +1,166 @@
+// Top of the main workspace: Clip / Download / Record / 9:16 / Auto Cut / Edit.
+// Settings is only in the sidebar. The selected mode is the same UiState.mode
+// the sidebar uses, so the two can never disagree.
+
+import { Theme, Metrics } from "../theme.slint";
+import { UiState, AppModeKind } from "../state.slint";
+import { EditUi } from "../edit-state.slint";
+import { Icon, Icons } from "icons.slint";
+import { Tip } from "tip.slint";
+import { IconButton } from "controls.slint";
+import { CountBadge, WorkDot } from "badges.slint";
+
+component ModeTab inherits Rectangle {
+    in property <string> label;
+    in property <image> icon;
+    in property <color> tone;
+    in property <bool> selected;
+    // Something is going on there.
+    in property <bool> working;
+    in property <int> badge;
+    callback clicked();
+
+    width: content.preferred-width + 24px;
+    accessible-role: tab;
+    accessible-label: label;
+    accessible-item-selected: selected;
+
+    touch := TouchArea {
+        mouse-cursor: pointer;
+        clicked => {
+            root.clicked();
+        }
+    }
+
+    content := HorizontalLayout {
+        alignment: center;
+        spacing: 7px;
+        VerticalLayout {
+            alignment: center;
+            Icon {
+                source: root.icon;
+                tint: root.selected ? root.tone : (touch.has-hover ? Theme.text-muted : Theme.text-faint);
+                size: 15px;
+            }
+        }
+        if Metrics.tab-labels: Text {
+            text: root.label;
+            color: root.selected ? Theme.text : (touch.has-hover ? Theme.text : Theme.text-muted);
+            font-size: Theme.font;
+            font-weight: root.selected ? 700 : 500;
+            vertical-alignment: center;
+        }
+        if root.working: VerticalLayout {
+            alignment: center;
+            WorkDot { tone: root.tone; }
+        }
+        if root.badge > 0: VerticalLayout {
+            alignment: center;
+            CountBadge { count: root.badge; tone: root.tone; }
+        }
+    }
+
+    if !Metrics.tab-labels: Tooltip { Tip { text: root.label; } }
+
+    // Active underline in the mode's accent.
+    Rectangle {
+        y: parent.height - 2px;
+        height: 2px;
+        width: parent.width - 16px;
+        border-radius: 1px;
+        background: root.selected ? root.tone : transparent;
+    }
+}
+
+export component ModeTabs inherits Rectangle {
+    height: 46px;
+    background: Theme.bar-bg;
+
+    Rectangle {
+        y: parent.height - 1px;
+        height: 1px;
+        background: Theme.border;
+    }
+
+    HorizontalLayout {
+        padding-left: 12px;
+        padding-right: 14px;
+        spacing: 2px;
+
+        VerticalLayout {
+            alignment: center;
+            IconButton {
+                icon: Icons.panel;
+                label: Metrics.sidebar-open ? "Hide sidebar (Ctrl+B)" : "Show sidebar (Ctrl+B)";
+                size: 28px;
+                clicked => { Metrics.sidebar-open = !Metrics.sidebar-open; }
+            }
+        }
+
+        ModeTab {
+            label: "Clip";
+            working: UiState.work.clip;
+            icon: Icons.clip;
+            tone: Theme.mode-clip;
+            selected: UiState.mode == AppModeKind.clip;
+            clicked => {
+                UiState.set-mode(AppModeKind.clip);
+            }
+        }
+        ModeTab {
+            label: "Download";
+            working: UiState.work.download;
+            icon: Icons.download;
+            tone: Theme.mode-download;
+            selected: UiState.mode == AppModeKind.download;
+            clicked => {
+                UiState.set-mode(AppModeKind.download);
+            }
+        }
+        ModeTab {
+            label: "Record";
+            working: UiState.work.record;
+            icon: Icons.record;
+            tone: Theme.mode-record;
+            selected: UiState.mode == AppModeKind.record;
+            clicked => {
+                UiState.set-mode(AppModeKind.record);
+            }
+        }
+        ModeTab {
+            label: "9:16";
+            working: UiState.work.vertical;
+            icon: Icons.watch;
+            tone: Theme.mode-watch;
+            selected: UiState.mode == AppModeKind.studio;
+            clicked => {
+                UiState.set-mode(AppModeKind.studio);
+            }
+        }
+        ModeTab {
+            label: "Auto Cut";
+            working: UiState.work.auto;
+            icon: Icons.sparkles;
+            tone: Theme.mode-auto;
+            selected: UiState.mode == AppModeKind.auto;
+            clicked => {
+                UiState.set-mode(AppModeKind.auto);
+            }
+        }
+        ModeTab {
+            label: "Edit";
+            working: UiState.work.edit;
+            icon: Icons.edit;
+            tone: Theme.mode-edit;
+            badge: EditUi.unseen;
+            selected: UiState.mode == AppModeKind.edit;
+            clicked => {
+                UiState.set-mode(AppModeKind.edit);
+            }
+        }
+
+        Rectangle {
+            horizontal-stretch: 1;
+        }
+    }
+}

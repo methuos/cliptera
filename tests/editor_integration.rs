@@ -1,0 +1,384 @@
+//! Edit on real FFmpeg: reads files, takes thumbnails and renders timelines
+//! whose pictures, sound and length are checked.
+
+use std::path::{Path, PathBuf};
+use std::process::Command;
+
+use cliptera::domain::editor::{
+    Aspect, Asset, EditProject, Filter, Fit, Music, Quality, TextStyle, Timeline,
+};
+use cliptera::infrastructure::editor::{export, import, thumb};
+use cliptera::infrastructure::output;
+use cliptera::services::editor::{ExportRequest, ImportRequest, ThumbsRequest};
+
+fn available() -> bool {
+    let encoder = Command::new("ffmpeg")
+        .args(["-hide_banner", "-encoders"])
+        .output()
+        .is_ok_and(|o| String::from_utf8_lossy(&o.stdout).contains("libx264"));
+    let available = encoder && Command::new("ffprobe").arg("-version").output().is_ok();
+    assert!(
+        available || std::env::var_os("CLIPTERA_REQUIRE_FFMPEG").is_none(),
+        "FFmpeg with libx264 and ffprobe required"
+    );
+    available
+}
+
+fn run(args: &[&str], out: &Path) {
+    let result = Command::new("ffmpeg")
+        .args(["-v", "error", "-y"])
+        .args(args)
+        .arg(out)
+        .output()
+        .unwrap();
+    assert!(
+        result.status.success(),
+        "{}",
+        String::from_utf8_lossy(&result.stderr)
+    );
+}
+
+fn block<T>(future: impl std::future::Future<Output = T>) -> T {
+    tokio::runtime::Builder::new_multi_thread()
+        .worker_threads(2)
+        .enable_all()
+        .build()
+        .unwrap()
+        .block_on(future)
+}
+
+/// Red for 3 s, green for 3 s, blue for 4 s, with a 440 Hz tone.
+fn colours(dir: &Path) -> PathBuf {
+    // Awkward on purpose: paths must never be parsed as filter syntax.
+    let path = dir.join("it's [live], 100%; #1.mp4");
+    run(
+        &[
+            "-f",
+            "lavfi",
+            "-i",
+            "color=red:s=640x360:r=30:d=3",
+            "-f",
+            "lavfi",
+            "-i",
+            "color=lime:s=640x360:r=30:d=3",
+            "-f",
+            "lavfi",
+            "-i",
+            "color=blue:s=640x360:r=30:d=4",
+            "-f",
+            "lavfi",
+            "-i",
+            "sine=440:sample_rate=48000:duration=10",
+            "-filter_complex",
+            "[0][1][2]concat=n=3,format=yuv420p[v]",
+            "-map",
+            "[v]",
+            "-map",
+            "3:a",
+            "-c:v",
+            "libx264",
+            "-g",
+            "300",
+            "-c:a",
+            "aac",
+        ],
+        &path,
+    );
+    path
+}
+
+/// White, upright, 25 fps, without sound.
+fn silent(dir: &Path) -> PathBuf {
+    let path = dir.join("silent.mkv");
+    run(
+        &[
+            "-f",
+            "lavfi",
+            "-i",
+            "color=white:s=180x320:r=25:d=4",
+            "-c:v",
+            "libx264",
+            "-pix_fmt",
+            "yuv420p",
+        ],
+        &path,
+    );
+    path
+}
+
+fn read(id: u32, path: &Path) -> Result<Asset, String> {
+    block(import(&ImportRequest {
+        id,
+        path: path.to_owned(),
+        ffmpeg: "ffmpeg".into(),
+        ffprobe: "ffprobe".into(),
+    }))
+}
+
+fn render(project: &EditProject, output: &Path) -> Result<PathBuf, String> {
+    block(export(
+        &ExportRequest {
+            ffmpeg: "ffmpeg".into(),
+            ffprobe: "ffprobe".into(),
+            project: project.clone(),
+            output: output.to_owned(),
+        },
+        &|_, fraction| assert!((0.0..=1.0).contains(&fraction)),
+    ))
+}
+
+/// Colour at a point of the frame shown at `t`.
+fn pixel(video: &Path, t: f64, (x, y): (u32, u32)) -> [u8; 3] {
+    let out = Command::new("ffmpeg")
+        .args(["-v", "error", "-ss", &t.to_string(), "-i"])
+        .arg(video)
+        .args(["-frames:v", "1", "-vf"])
+        .arg(format!("format=rgb24,crop=1:1:{x}:{y}"))
+        .args(["-f", "rawvideo", "pipe:1"])
+        .output()
+        .unwrap();
+    out.stdout[..3].try_into().unwrap()
+}
+
+/// Loudness (dB) between two times.
+fn loudness(video: &Path, from: f64, to: f64) -> f64 {
+    let out = Command::new("ffmpeg")
+        .args([
+            "-hide_banner",
+            "-ss",
+            &from.to_string(),
+            "-t",
+            &(to - from).to_string(),
+            "-i",
+        ])
+        .arg(video)
+        .args(["-af", "volumedetect", "-vn", "-f", "null", "-"])
+        .output()
+        .unwrap();
+    let text = String::from_utf8_lossy(&out.stderr).into_owned();
+    let (_, rest) = text.split_once("mean_volume: ").expect("no sound");
+    rest.split_whitespace().next().unwrap().parse().unwrap()
+}
+
+fn near(a: [u8; 3], b: [u8; 3]) -> bool {
+    a.iter().zip(b).all(|(a, b)| a.abs_diff(b) < 40)
+}
+
+const RED: [u8; 3] = [255, 0, 0];
+const GREEN: [u8; 3] = [0, 255, 0];
+const BLUE: [u8; 3] = [0, 0, 255];
+const WHITE: [u8; 3] = [255, 255, 255];
+const BLACK: [u8; 3] = [0, 0, 0];
+
+fn length(path: &Path) -> f64 {
+    block(output::probe(Path::new("ffprobe"), path))
+        .unwrap()
+        .duration
+        .unwrap()
+        .as_secs_f64()
+}
+
+#[test]
+fn files_are_read_as_they_are_shown() {
+    if !available() {
+        return;
+    }
+    let dir = tempfile::tempdir().unwrap();
+    let wide = colours(dir.path());
+    let asset = read(1, &wide).unwrap();
+    assert_eq!(asset.size, Some((640, 360)));
+    assert!(asset.has_audio && (asset.duration - 10.0).abs() < 0.2);
+
+    // Turned by its metadata, as phones do.
+    let turned = dir.path().join("turned.mp4");
+    let result = Command::new("ffmpeg")
+        .args(["-v", "error", "-display_rotation:v:0", "90", "-i"])
+        .arg(&wide)
+        .args(["-c", "copy"])
+        .arg(&turned)
+        .output()
+        .unwrap();
+    assert!(result.status.success());
+    assert_eq!(read(2, &turned).unwrap().size, Some((360, 640)));
+
+    let silent = read(3, &silent(dir.path())).unwrap();
+    assert!(!silent.has_audio);
+    let song = dir.path().join("song.mp3");
+    run(&["-f", "lavfi", "-i", "sine=880:duration=2"], &song);
+    let song = read(4, &song).unwrap();
+    assert!(song.has_audio && !song.has_video());
+
+    std::fs::write(dir.path().join("notes.mp4"), b"not a video").unwrap();
+    assert!(read(5, &dir.path().join("notes.mp4")).is_err());
+    assert!(read(6, &dir.path().join("missing.mp4")).is_err());
+
+    let request = ThumbsRequest {
+        id: 1,
+        path: wide,
+        ffmpeg: "ffmpeg".into(),
+        duration: 10.0,
+        count: 5,
+    };
+    let frame = block(thumb(&request, 0)).unwrap();
+    assert_eq!(frame.rgba.len(), (frame.width * frame.height * 4) as usize);
+    assert!(near(frame.rgba[..3].try_into().unwrap(), RED));
+}
+
+#[test]
+fn cuts_speed_order_and_missing_sound_are_exact() {
+    if !available() {
+        return;
+    }
+    let dir = tempfile::tempdir().unwrap();
+    let mut project = EditProject {
+        assets: vec![
+            read(1, &colours(dir.path())).unwrap(),
+            read(2, &silent(dir.path())).unwrap(),
+        ],
+        next_id: 2,
+        ..Default::default()
+    };
+    // Blue (6–8 s, twice as fast), white without sound, then green.
+    let a = project.append(1).unwrap();
+    project.trim(a, 6.0, -2.0);
+    project.timeline.clips[0].speed = 2.0;
+    let b = project.append(2).unwrap();
+    project.trim(b, 1.0, -1.0);
+    let c = project.append(1).unwrap();
+    project.trim(c, 3.0, -4.0);
+    project.timeline.clips[2].volume = 0.0;
+    assert_eq!(project.timeline.length(), 1.0 + 2.0 + 3.0);
+
+    let out = render(&project, &dir.path().join("out [1], it's.mp4")).unwrap();
+    assert!((length(&out) - 6.0).abs() < 0.1, "{}", length(&out));
+    let middle = (320, 180);
+    for (t, colour) in [
+        (0.1, BLUE),
+        (0.9, BLUE),
+        (1.1, WHITE),
+        (2.9, WHITE),
+        (3.1, GREEN),
+        (5.9, GREEN),
+    ] {
+        let seen = pixel(&out, t, middle);
+        assert!(near(seen, colour), "{t}: {seen:?}");
+    }
+    // An upright clip gets black bars on a wide canvas.
+    assert!(near(pixel(&out, 2.0, (20, 180)), BLACK));
+    assert!(loudness(&out, 0.1, 0.9) > -30.0);
+    assert!(loudness(&out, 1.3, 2.7) < -60.0, "a clip without sound");
+    assert!(loudness(&out, 3.3, 5.7) < -60.0, "a muted clip");
+
+    // Never replaces an earlier export.
+    let again = render(&project, &dir.path().join("out [1], it's.mp4")).unwrap();
+    assert_eq!(again.file_name().unwrap(), "out [1], it's (1).mp4");
+    let left: Vec<_> = std::fs::read_dir(dir.path())
+        .unwrap()
+        .filter_map(|e| e.ok()?.file_name().into_string().ok())
+        .filter(|name| name.starts_with(".cliptera"))
+        .collect();
+    assert!(left.is_empty(), "{left:?}");
+}
+
+#[test]
+fn looks_texts_fades_shape_and_music_are_rendered() {
+    if !available() {
+        return;
+    }
+    let dir = tempfile::tempdir().unwrap();
+    let song = dir.path().join("song.wav");
+    run(
+        &[
+            "-f",
+            "lavfi",
+            "-i",
+            "sine=880:duration=1.5",
+            "-af",
+            "volume=4",
+        ],
+        &song,
+    );
+    let mut project = EditProject {
+        assets: vec![
+            read(1, &colours(dir.path())).unwrap(),
+            read(2, &silent(dir.path())).unwrap(),
+            read(3, &song).unwrap(),
+        ],
+        next_id: 3,
+        ..Default::default()
+    };
+    project.append(2);
+    project.append(1);
+    project.timeline.aspect = Aspect::Tall;
+    project.timeline.fit = Fit::Fill;
+    project.timeline.quality = Quality::P720;
+    project.timeline.clips[0].fade_in = 1.0;
+    project.timeline.clips[1].filter = Filter::BlackWhite;
+    project.timeline.music = Some(Music {
+        asset: 3,
+        volume: 1.0,
+        fade_out: true,
+    });
+    // Over both clips, as a box so that its colour can be measured.
+    project.add_text(2.0);
+    let text = &mut project.timeline.texts[0];
+    text.end = 6.0;
+    text.text = "مرحبا Hello".into();
+    text.style = TextStyle::Box;
+    text.y = 0.5;
+    text.size = 0.12;
+
+    let out = render(&project, &dir.path().join("out.mp4")).unwrap();
+    let media = block(output::probe(Path::new("ffprobe"), &out)).unwrap();
+    assert_eq!(media.resolution(), Some((720, 1280)));
+    assert!((length(&out) - 14.0).abs() < 0.1);
+    let corner = (20, 20);
+    assert!(near(pixel(&out, 0.0, corner), BLACK), "fades in");
+    assert!(near(pixel(&out, 1.5, corner), WHITE));
+    // Red without its colour is grey.
+    let [r, g, b] = pixel(&out, 5.0, corner);
+    assert!(r.abs_diff(g) < 12 && g.abs_diff(b) < 12, "{r} {g} {b}");
+    // The box is black on white, only while the text lasts.
+    let has_box = |t: f64| {
+        (200..520)
+            .step_by(8)
+            .any(|x| near(pixel(&out, t, (x, 600)), BLACK) || near(pixel(&out, t, (x, 640)), BLACK))
+    };
+    assert!(!has_box(1.8) && has_box(2.3) && has_box(3.8));
+    // The music repeats under a clip without sound and fades at the end.
+    assert!(loudness(&out, 2.0, 3.8) > -25.0);
+    assert!(loudness(&out, 13.8, 14.0) < loudness(&out, 9.0, 11.0) - 1.0);
+}
+
+#[test]
+fn many_clips_join_without_drift() {
+    if !available() {
+        return;
+    }
+    let dir = tempfile::tempdir().unwrap();
+    let mut project = EditProject {
+        assets: vec![read(1, &colours(dir.path())).unwrap()],
+        next_id: 1,
+        timeline: Timeline::default(),
+    };
+    // 20 clips of 0.31 s: more than one part, none a whole number of frames.
+    for n in 0..20 {
+        let id = project.append(1).unwrap();
+        let start = if n % 2 == 0 { 0.5 } else { 6.5 };
+        project.trim(id, start, start + 0.31 - 10.0);
+    }
+    let total = project.timeline.length();
+    assert!((total - 6.2).abs() < 1e-6);
+    let out = render(&project, &dir.path().join("out.mp4")).unwrap();
+    assert!((length(&out) - total).abs() < 0.1, "{}", length(&out));
+    for n in [0, 7, 8, 9, 15, 16, 19] {
+        let seen = pixel(&out, (f64::from(n) + 0.5) * 0.31, (320, 180));
+        let colour = if n % 2 == 0 { RED } else { BLUE };
+        assert!(near(seen, colour), "{n}: {seen:?}");
+    }
+    // Without its file the reason is given and nothing is written.
+    std::fs::remove_file(&project.assets[0].path).unwrap();
+    let error = render(&project, &dir.path().join("gone.mp4")).unwrap_err();
+    assert!(error.contains("was deleted"), "{error}");
+    assert!(!dir.path().join("gone.mp4").exists());
+}

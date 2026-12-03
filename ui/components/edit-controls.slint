@@ -1,0 +1,176 @@
+// Small controls used only on the Edit page.
+
+import { Theme } from "../theme.slint";
+import { Icon } from "icons.slint";
+import { Tip } from "tip.slint";
+import { FieldLabel } from "controls.slint";
+import { EditUi, EditCommand, EditChoice, EditNumber } from "../edit-state.slint";
+
+// A borderless icon button with an optional label, for toolbars.
+export component ToolButton inherits Rectangle {
+    in property <image> icon;
+    in property <string> label;
+    in property <string> text;
+    in property <bool> enabled: true;
+    in property <color> tone: Theme.text-muted;
+    callback clicked();
+
+    width: text == "" ? 28px : content.preferred-width + 16px;
+    height: 28px;
+    border-radius: Theme.radius-sm;
+    background: touch.has-hover && enabled ? Theme.surface-raised : transparent;
+    opacity: enabled ? 1.0 : 0.35;
+    accessible-role: button;
+    accessible-label: label;
+    accessible-enabled: enabled;
+
+    touch := TouchArea {
+        enabled: root.enabled;
+        mouse-cursor: root.enabled ? pointer : default;
+        clicked => { root.clicked(); }
+    }
+    content := HorizontalLayout {
+        alignment: center;
+        spacing: 5px;
+        VerticalLayout {
+            alignment: center;
+            Icon { source: root.icon; tint: root.tone; size: 15px; }
+        }
+        if root.text != "": Text {
+            text: root.text;
+            color: Theme.text-muted;
+            font-size: Theme.font-sm;
+            vertical-alignment: center;
+        }
+    }
+    Tooltip { Tip { text: root.label; } }
+}
+
+// A label, the value, and a bar. Reports on release; double-click resets.
+export component EditSlider inherits VerticalLayout {
+    in property <string> label;
+    in property <float> value;
+    in property <float> low: 0;
+    in property <float> high: 1;
+    in property <float> neutral: 0;
+    // Shown value = value × scale, then the unit.
+    in property <float> scale: 100;
+    in property <string> unit: "%";
+    // A drag snaps to the neutral value when this near, as a share of the bar.
+    in property <EditNumber> number;
+
+    property <float> draft;
+    property <float> shown: area.pressed ? self.draft : self.value;
+    property <float> share: clamp((self.shown - self.low) / (self.high - self.low), 0, 1);
+    property <float> neutral-share: (self.neutral - self.low) / (self.high - self.low);
+
+    function at(x: length, width: length) -> float {
+        if (abs(clamp(x / width, 0, 1) - root.neutral-share) < 0.025) {
+            return root.neutral;
+        }
+        return root.low + clamp(x / width, 0, 1) * (root.high - root.low);
+    }
+
+    spacing: 1px;
+    HorizontalLayout {
+        FieldLabel { text: root.label; horizontal-stretch: 1; }
+        Text {
+            text: round(root.shown * root.scale * 100) / 100 + root.unit;
+            color: Theme.text;
+            font-size: Theme.font-xs;
+            font-family: Theme.mono-family;
+        }
+    }
+    bar := Rectangle {
+        height: 16px;
+        accessible-role: slider;
+        accessible-label: root.label;
+        accessible-value: round(root.shown * root.scale * 100) / 100 + root.unit;
+        Rectangle {
+            y: (parent.height - self.height) / 2;
+            height: 4px;
+            border-radius: 2px;
+            background: Theme.track;
+            Rectangle {
+                x: min(root.share, root.neutral-share) * parent.width;
+                width: abs(root.share - root.neutral-share) * parent.width;
+                border-radius: 2px;
+                background: Theme.mode-edit;
+            }
+        }
+        Rectangle {
+            x: clamp(root.share * parent.width - 5px, 0px, parent.width - 10px);
+            y: (parent.height - self.height) / 2;
+            width: 10px;
+            height: 10px;
+            border-radius: 5px;
+            background: Theme.mode-edit;
+        }
+        area := TouchArea {
+            mouse-cursor: pointer;
+            changed pressed => {
+                if (self.pressed) {
+                    root.draft = root.at(self.mouse-x, self.width);
+                }
+            }
+            moved => { root.draft = root.at(self.mouse-x, self.width); }
+            double-clicked => { EditUi.set-number(root.number, root.neutral); }
+            pointer-event(event) => {
+                if (event.kind == PointerEventKind.up && event.button == PointerEventButton.left) {
+                    EditUi.set-number(root.number, root.at(self.mouse-x, self.width));
+                }
+            }
+        }
+    }
+}
+
+// Mutually exclusive options that share the width, several to a row.
+export component Chips inherits VerticalLayout {
+    in property <string> label;
+    in property <[string]> options;
+    in property <int> selected;
+    in property <int> columns: 3;
+    in property <EditChoice> choice;
+    property <length> gap: 4px;
+    property <length> cell: (area.width - (root.columns - 1) * root.gap) / root.columns;
+    property <int> rows: ceil(root.options.length / root.columns);
+
+    spacing: 3px;
+    FieldLabel { text: root.label; }
+    area := Rectangle {
+        height: root.rows * 26px + max(0, root.rows - 1) * root.gap;
+        for option[i] in root.options: Rectangle {
+            x: mod(i, root.columns) * (root.cell + root.gap);
+            y: floor(i / root.columns) * (26px + root.gap);
+            width: root.cell;
+            height: 26px;
+            border-radius: Theme.radius-sm;
+            border-width: 1px;
+            border-color: i == root.selected ? Theme.mode-edit : Theme.border;
+            background: i == root.selected ? Theme.mode-edit.transparentize(0.82)
+                : touch.has-hover ? Theme.surface-raised : transparent;
+            accessible-role: radio-button;
+            accessible-label: option;
+            accessible-checked: i == root.selected;
+            touch := TouchArea {
+                mouse-cursor: pointer;
+                clicked => { EditUi.set-choice(root.choice, i); }
+            }
+            Text {
+                text: option;
+                color: i == root.selected ? Theme.text : Theme.text-muted;
+                font-size: Theme.font-xs;
+                font-weight: i == root.selected ? 700 : 500;
+                horizontal-alignment: center;
+                vertical-alignment: center;
+                width: 100%;
+                overflow: elide;
+            }
+        }
+    }
+}
+
+export component Command inherits ToolButton {
+    in property <EditCommand> command;
+    clicked => { EditUi.do(self.command); }
+}

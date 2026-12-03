@@ -1,0 +1,505 @@
+//! Local speech recognition: whisper.cpp in a private environment of its own,
+//! a multilingual model and a small one that tells languages apart. Installed
+//! only when the user asks.
+//!
+//! On a computer with a suitable NVIDIA card that is the large model, which
+//! writes what is said, in dialects too. The conda-forge build for processors
+//! uses none of their fast instructions, so elsewhere only the small model is
+//! bearable.
+
+use std::cell::Cell;
+use std::path::{Path, PathBuf};
+use std::sync::atomic::{AtomicBool, Ordering};
+use std::time::Duration;
+
+use super::managed_tools::{self, tools_root, BigFile};
+use super::process::ProcessSpec;
+use crate::services::auto_edit::{PreciseTools, SpeechTools};
+
+/// Pinned to commits so the content behind the URLs can't change.
+const MODELS: &str =
+    "https://huggingface.co/ggerganov/whisper.cpp/resolve/5359861c739e955e79d9a303bcbc70fb988958b1";
+
+struct Model {
+    file: &'static str,
+    sha256: &'static str,
+    size: u64,
+}
+
+const LARGE: Model = Model {
+    file: "ggml-large-v3-q5_0.bin",
+    sha256: "d75795ecff3f83b5faa89d1900604ad8c780abd5739fae406de19f23ecd98ad1",
+    size: 1_081_140_203,
+};
+const SMALL: Model = Model {
+    file: "ggml-small-q5_1.bin",
+    sha256: "ae85e4a935d7a567bd102fe55afc16bb595bdb618e11b2fc7591bc08120411bb",
+    size: 190_085_487,
+};
+/// Tells languages apart.
+const TELLER: Model = Model {
+    file: "ggml-base-q5_1.bin",
+    sha256: "422f1ae452ade6f30a004d7e5c6a43195e4433bc370bf23fac9cc591f01a8898",
+    size: 59_707_625,
+};
+
+/// The build for NVIDIA cards. Exactly the one that was tested.
+const CARD_PACKAGE: &str = "whisper.cpp=1.9.3=h45f7d0b_0";
+/// What the large model needs on the card, in MiB, next to a desktop.
+const CARD_MEMORY: u64 = 3_000;
+/// Name of the large model where its word times are computed.
+const LARGE_WORD_TIMES: &str = "large.v3";
+/// What a setup that found the card unsuitable leaves: the driver it saw.
+const NO_CARD: &str = "without-card";
+const DRIVER: &str = "/proc/driver/nvidia/version";
+/// What the packages for cards take to download: 61 archives, 804 MB.
+const CARD_DOWNLOAD: f64 = 804e6;
+const CARD_STEP: &str = "Installing speech recognition (800 MB)";
+
+fn home() -> Option<PathBuf> {
+    tools_root().ok().map(|root| root.join("speech"))
+}
+
+fn executable(dir: &Path, name: &str) -> PathBuf {
+    dir.join(format!("{name}{}", std::env::consts::EXE_SUFFIX))
+}
+
+/// Whether there may be a card for the large model. Cheap.
+fn has_card(home: &Path) -> bool {
+    if !cfg!(all(target_os = "linux", target_arch = "x86_64")) {
+        return false;
+    }
+    // With another driver it is worth another try.
+    let refused = std::fs::read(home.join(NO_CARD)).ok();
+    std::fs::read(DRIVER).is_ok_and(|driver| refused.is_none_or(|refused| refused != driver))
+}
+
+/// What the driver tells about a graphics card.
+#[derive(Debug, Clone, Copy, PartialEq)]
+struct Card {
+    /// MiB.
+    memory: u64,
+    /// The card's generation, e.g. 6.1.
+    compute: f64,
+    /// The driver's major version, e.g. 580.
+    driver: u32,
+}
+
+impl Card {
+    /// The build for cards needs CUDA 12 (driver 525 on) and a card made since
+    /// 2014 (Maxwell, 5.0).
+    fn suits(&self) -> bool {
+        self.memory >= CARD_MEMORY && self.compute >= 5.0 && self.driver >= 525
+    }
+}
+
+/// The card with the most memory, if the driver answers. Blocking.
+fn card() -> Option<Card> {
+    let mut command = std::process::Command::new("nvidia-smi");
+    command.args([
+        "--query-gpu=memory.total,compute_cap,driver_version",
+        "--format=csv,noheader,nounits",
+    ]);
+    let (_, listing, _) = run_within(&mut command, Duration::from_secs(30))?;
+    largest_card(&listing)
+}
+
+/// `4096, 6.1, 580.196.07`, one line for each card.
+fn largest_card(listing: &str) -> Option<Card> {
+    let card = |line: &str| {
+        let mut fields = line.split(',').map(str::trim);
+        let memory = fields.next()?.parse().ok()?;
+        let compute = fields.next()?.parse().ok()?;
+        let driver = fields.next()?.split('.').next()?.parse().ok()?;
+        Some(Card {
+            memory,
+            compute,
+            driver,
+        })
+    };
+    listing
+        .lines()
+        .filter_map(card)
+        .max_by_key(|card| card.memory)
+}
+
+/// Runs a program for `limit` at most. Its success, output and errors.
+fn run_within(
+    command: &mut std::process::Command,
+    limit: Duration,
+) -> Option<(bool, String, String)> {
+    let dir = tempfile::tempdir().ok()?;
+    let (out, err) = (dir.path().join("out"), dir.path().join("err"));
+    let mut child = command
+        .stdin(std::process::Stdio::null())
+        .stdout(std::fs::File::create(&out).ok()?)
+        .stderr(std::fs::File::create(&err).ok()?)
+        .spawn()
+        .ok()?;
+    let started = std::time::Instant::now();
+    let status = loop {
+        match child.try_wait() {
+            Ok(Some(status)) => break status,
+            Ok(None) if started.elapsed() < limit => {
+                std::thread::sleep(Duration::from_millis(100));
+            }
+            _ => {
+                tracing::warn!("{:?} did not answer in time", command.get_program());
+                let _ = child.kill();
+                let _ = child.wait();
+                return None;
+            }
+        }
+    };
+    let read = |path| String::from_utf8_lossy(&std::fs::read(path).unwrap_or_default()).into();
+    Some((status.success(), read(&out), read(&err)))
+}
+
+/// The tools that are installed; those for the card only where there is one.
+pub fn locate() -> Option<SpeechTools> {
+    let home = home()?;
+    if has_card(&home) {
+        // The small model isn't offered where the large one can run.
+        return with_card(&home);
+    }
+    let model = home.join(SMALL.file);
+    if !model.is_file() {
+        return None;
+    }
+    // One on PATH wins over the managed one: a build made for the machine
+    // (AVX2, GPU) is several times faster than the portable package.
+    let path = std::env::var_os("PATH").unwrap_or_default();
+    let env = home.join("env");
+    let binary = std::env::split_paths(&path)
+        .chain([env.join("bin"), env.join("Library/bin")])
+        .map(|dir| executable(&dir, "whisper-cli"))
+        .find(|p| p.is_file())?;
+    Some(SpeechTools {
+        binary,
+        model,
+        precise: None,
+    })
+}
+
+fn with_card(home: &Path) -> Option<SpeechTools> {
+    let bin = home.join("env-card/bin");
+    let precise = PreciseTools {
+        word_times: LARGE_WORD_TIMES,
+        language_model: home.join(TELLER.file),
+    };
+    let binary = executable(&bin, "whisper-cli");
+    let model = home.join(LARGE.file);
+    let there = [&binary, &model, &precise.language_model];
+    let complete = there.iter().all(|p| p.is_file());
+    complete.then_some(SpeechTools {
+        binary,
+        model,
+        precise: Some(precise),
+    })
+}
+
+/// What setting up downloads, as far as it isn't there.
+pub fn setup_size() -> &'static str {
+    match home() {
+        Some(home) if has_card(&home) => "2 GB",
+        _ => "240 MB",
+    }
+}
+
+/// The simpler recognition of earlier versions is installed.
+pub fn replaces_simpler() -> bool {
+    home().is_some_and(|home| has_card(&home) && home.join(SMALL.file).is_file())
+}
+
+/// The app's loader path points at the media runtime; a managed whisper must
+/// load its own libraries.
+pub fn environment(command: &mut std::process::Command, binary: &Path) {
+    let key = if cfg!(target_os = "macos") {
+        "DYLD_LIBRARY_PATH"
+    } else {
+        "LD_LIBRARY_PATH"
+    };
+    if home().is_some_and(|home| binary.starts_with(home)) {
+        command.env_remove(key);
+    }
+}
+
+/// Reports what a setup does.
+pub struct Setup<'a> {
+    /// Receives each phase and how much of it is done.
+    pub progress: &'a dyn Fn(&str, Option<f32>),
+    /// Set to give up. What was downloaded so far is kept for the next time.
+    pub stop: &'a AtomicBool,
+}
+
+impl Setup<'_> {
+    fn goes_on(&self) -> bool {
+        !self.stop.load(Ordering::Relaxed)
+    }
+
+    fn step<'a>(&'a self, text: &'a str) -> Step<'a> {
+        let step = Step {
+            text,
+            shown: Cell::new(None),
+            setup: self,
+        };
+        step.show(0.0);
+        step
+    }
+}
+
+/// One phase with a known length, reported once per percent.
+struct Step<'a> {
+    text: &'a str,
+    shown: Cell<Option<u32>>,
+    setup: &'a Setup<'a>,
+}
+
+impl Step<'_> {
+    fn show(&self, share: f64) -> bool {
+        let percent = Some((share * 100.0) as u32);
+        if self.shown.replace(percent) != percent {
+            (self.setup.progress)(self.text, Some(share as f32));
+        }
+        self.setup.goes_on()
+    }
+}
+
+/// Blocking.
+pub fn install(setup: &Setup) -> Result<(), String> {
+    let home = home().ok_or("Cannot locate the per-user data folder")?;
+    std::fs::create_dir_all(&home).map_err(|e| e.to_string())?;
+    let lock = std::fs::File::create(home.join("install.lock")).map_err(|e| e.to_string())?;
+    // One that was just cancelled is still putting its things away.
+    let free = (0..50).any(|_| {
+        let locked = fs2::FileExt::try_lock_exclusive(&lock).is_ok();
+        if !locked {
+            std::thread::sleep(Duration::from_millis(100));
+        }
+        locked
+    });
+    if !free {
+        return Err("Subtitles are already being installed".into());
+    }
+    if has_card(&home) {
+        match card() {
+            Some(card) if card.suits() => {
+                // A problem with the download is the user's to know about;
+                // nothing about the card is decided from it.
+                install_for_card(&home, setup)?;
+                match card_check(&home) {
+                    CardCheck::Works => return Ok(()),
+                    CardCheck::Busy => return Err(CARD_BUSY.into()),
+                    CardCheck::Fails => {
+                        tracing::warn!("The graphics card can't run speech recognition")
+                    }
+                }
+            }
+            card => tracing::info!("No graphics card for speech recognition: {card:?}"),
+        }
+        // Until another driver comes.
+        let driver = std::fs::read(DRIVER).unwrap_or_default();
+        std::fs::write(home.join(NO_CARD), driver).map_err(|e| e.to_string())?;
+    }
+    install_simple(&home, setup)
+}
+
+const CARD_BUSY: &str = "The graphics card couldn't be used right now. Close games and \
+    other programs that use it, or restart the computer, then set up subtitles again.";
+
+fn download(
+    model: &Model,
+    base: &str,
+    home: &Path,
+    progress: &dyn Fn(f64) -> bool,
+) -> Result<(), String> {
+    let file = BigFile {
+        url: &format!("{base}/{}", model.file),
+        sha256: model.sha256,
+        size: model.size,
+    };
+    managed_tools::download_big(&file, &home.join(model.file), progress)
+}
+
+fn install_for_card(home: &Path, setup: &Setup) -> Result<(), String> {
+    let env = home.join("env-card");
+    if !executable(&env.join("bin"), "whisper-cli").is_file() {
+        let step = setup.step(CARD_STEP);
+        let most = Cell::new(0);
+        managed_tools::create_environment(&env, CARD_PACKAGE, true, &|bytes| {
+            // Unpacking follows the download.
+            most.set(most.get().max(bytes));
+            step.show((most.get() as f64 / CARD_DOWNLOAD).min(0.99))
+        })?;
+    }
+    let step = setup.step("Downloading the speech model (1.1 GB)");
+    download(&LARGE, MODELS, home, &|share| step.show(share))?;
+    download(&TELLER, MODELS, home, &|_| setup.goes_on())?;
+    (setup.progress)("Checking speech recognition", None);
+    with_card(home)
+        .map(|_| ())
+        .ok_or_else(|| "Speech recognition is missing after the installation".into())
+}
+
+#[derive(Debug, PartialEq)]
+enum CardCheck {
+    Works,
+    /// Possibly another time.
+    Busy,
+    Fails,
+}
+
+/// Recognises a second of silence on the card.
+fn card_check(home: &Path) -> CardCheck {
+    let Some(tools) = with_card(home) else {
+        return CardCheck::Fails;
+    };
+    let Ok(dir) = tempfile::tempdir() else {
+        return CardCheck::Busy;
+    };
+    let wav = dir.path().join("silence.wav");
+    if std::fs::write(&wav, silence()).is_err() {
+        return CardCheck::Busy;
+    }
+    let spec = ProcessSpec::new(&tools.binary)
+        .arg("-m")
+        .arg(&tools.model)
+        .arg("-f")
+        .arg(&wav);
+    let mut command = spec.to_command();
+    environment(&mut command, &tools.binary);
+    // Loading the model from a slow disk takes a while.
+    match run_within(&mut command, Duration::from_secs(5 * 60)) {
+        None => CardCheck::Busy,
+        Some((worked, _, log)) => judge_card(worked, &log),
+    }
+}
+
+fn judge_card(worked: bool, log: &str) -> CardCheck {
+    if worked && uses_card(log) {
+        CardCheck::Works
+    } else if log.contains("out of memory") {
+        CardCheck::Busy
+    } else {
+        tracing::warn!("Speech recognition on the card: {log}");
+        CardCheck::Fails
+    }
+}
+
+/// `whisper_backend_init_gpu: using CUDA0 backend`
+pub fn uses_card(log: &str) -> bool {
+    log.lines()
+        .any(|line| line.contains("using CUDA") && line.contains("backend"))
+}
+
+/// A second of 16 kHz mono silence.
+fn silence() -> Vec<u8> {
+    let data = 32_000u32;
+    let mut wav = Vec::with_capacity(44 + data as usize);
+    wav.extend(b"RIFF");
+    wav.extend((36 + data).to_le_bytes());
+    wav.extend(b"WAVEfmt ");
+    wav.extend(16u32.to_le_bytes());
+    // PCM, mono, 16 000 samples and 32 000 bytes a second, 16 bits.
+    for field in [1u16, 1] {
+        wav.extend(field.to_le_bytes());
+    }
+    wav.extend(16_000u32.to_le_bytes());
+    wav.extend(32_000u32.to_le_bytes());
+    for field in [2u16, 16] {
+        wav.extend(field.to_le_bytes());
+    }
+    wav.extend(b"data");
+    wav.extend(data.to_le_bytes());
+    wav.resize(44 + data as usize, 0);
+    wav
+}
+
+fn install_simple(home: &Path, setup: &Setup) -> Result<(), String> {
+    let on_path = std::env::split_paths(&std::env::var_os("PATH").unwrap_or_default())
+        .any(|dir| executable(&dir, "whisper-cli").is_file());
+    let env = home.join("env");
+    let installed = [env.join("bin"), env.join("Library/bin")]
+        .iter()
+        .any(|dir| executable(dir, "whisper-cli").is_file());
+    if !on_path && !installed {
+        (setup.progress)("Installing speech recognition (about 46 MB)", None);
+        managed_tools::create_environment(&env, "whisper.cpp", false, &|_| setup.goes_on())?;
+    }
+    let step = setup.step("Downloading the speech model (190 MB)");
+    download(&SMALL, MODELS, home, &|share| step.show(share))?;
+    let tools = locate().ok_or("whisper-cli is missing after the installation")?;
+    (setup.progress)("Checking speech recognition", None);
+    let mut command = ProcessSpec::new(&tools.binary).arg("--help").to_command();
+    environment(&mut command, &tools.binary);
+    managed_tools::run_command(&mut command, Duration::from_secs(30))
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn the_card_is_judged_by_what_its_tools_print() {
+        let card = |memory, compute, driver| Card {
+            memory,
+            compute,
+            driver,
+        };
+        assert_eq!(
+            largest_card("4096, 6.1, 580.196.07\n"),
+            Some(card(4096, 6.1, 580))
+        );
+        let two = "2048, 6.1, 580.1\n 8192, 8.6, 580.1 \n";
+        assert_eq!(largest_card(two), Some(card(8192, 8.6, 580)));
+        for unknown in [
+            "NVIDIA-SMI has failed",
+            "Field \"compute_cap\" is not valid",
+            "",
+        ] {
+            assert_eq!(largest_card(unknown), None);
+        }
+        assert!(card(4096, 6.1, 580).suits());
+        // Too little memory, too old a card, too old a driver.
+        assert!(!card(2048, 6.1, 580).suits());
+        assert!(!card(4096, 3.5, 470).suits());
+        assert!(!card(6144, 7.5, 470).suits());
+
+        let works = "whisper_backend_init_gpu: using CUDA0 backend\nsystem_info";
+        assert_eq!(judge_card(true, works), CardCheck::Works);
+        assert_eq!(
+            judge_card(true, "whisper_backend_init_gpu: no GPU found"),
+            CardCheck::Fails
+        );
+        let full = "cudaMalloc failed: out of memory\nwhisper_init_state: failed";
+        assert_eq!(judge_card(false, full), CardCheck::Busy);
+        assert_eq!(
+            judge_card(false, "no kernel image is available"),
+            CardCheck::Fails
+        );
+    }
+
+    #[cfg(unix)]
+    #[test]
+    fn a_program_that_hangs_is_given_up() {
+        let mut slow = std::process::Command::new("sleep");
+        let started = std::time::Instant::now();
+        assert_eq!(run_within(slow.arg("30"), Duration::from_millis(300)), None);
+        assert!(started.elapsed() < Duration::from_secs(5));
+        let mut quick = std::process::Command::new("sh");
+        let (worked, out, err) = run_within(
+            quick.args(["-c", "echo out; echo err >&2"]),
+            Duration::from_secs(10),
+        )
+        .unwrap();
+        assert!(worked && out == "out\n" && err == "err\n");
+    }
+
+    #[test]
+    fn the_check_sounds_like_one_second_of_wav() {
+        let wav = silence();
+        assert_eq!(wav.len(), 44 + 32_000);
+        assert_eq!(&wav[..4], b"RIFF");
+        assert_eq!(&wav[36..40], b"data");
+    }
+}

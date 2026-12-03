@@ -1,0 +1,300 @@
+// Left sidebar: brand, navigation, Settings and the
+// real system status.
+
+import { Theme } from "../theme.slint";
+import { UiState, AppModeKind, StatusKind } from "../state.slint";
+import { EditUi } from "../edit-state.slint";
+import { Icon, Icons } from "icons.slint";
+import { SectionLabel } from "controls.slint";
+import { CountBadge, WorkDot } from "badges.slint";
+
+// Drawn in the theme's own gradient.
+export component LogoMark inherits Rectangle {
+    in property <length> size: 30px;
+    width: size;
+    height: size;
+    border-radius: size * 0.26;
+    background: @linear-gradient(135deg, Theme.brand-from 0%, Theme.brand-to 100%);
+    // A gradient that ends in near-black would melt into the sidebar.
+    border-width: Theme.gradient ? 1px : 0px;
+    border-color: #ffffff2e;
+
+    // A clip bracket: [ ▸ ]
+    Path {
+        width: root.size * 0.56;
+        height: root.size * 0.56;
+        stroke: #ffffff;
+        stroke-width: 1.8px;
+        viewbox-width: 16;
+        viewbox-height: 16;
+        commands: "M 4 2 L 2 2 L 2 14 L 4 14 M 12 2 L 14 2 L 14 14 L 12 14";
+    }
+
+    Path {
+        width: root.size * 0.56;
+        height: root.size * 0.56;
+        fill: #ffffff;
+        viewbox-width: 16;
+        viewbox-height: 16;
+        commands: "M 6 5 L 11 8 L 6 11 Z";
+    }
+}
+
+component NavItem inherits Rectangle {
+    in property <string> label;
+    in property <image> icon;
+    in property <color> tone;
+    in property <bool> selected;
+    // Something is going on there.
+    in property <bool> working;
+    in property <int> badge;
+    callback clicked();
+
+    height: 29px;
+    border-radius: Theme.radius-sm + 1px;
+    background: selected ? tone.transparentize(0.86)
+        : touch.has-hover ? Theme.surface-raised
+        : transparent;
+    accessible-role: tab;
+    accessible-label: label;
+    accessible-item-selected: selected;
+
+    touch := TouchArea {
+        mouse-cursor: pointer;
+        clicked => {
+            root.clicked();
+        }
+    }
+
+    // Selection marker
+    if root.selected: Rectangle {
+        x: 0;
+        width: 3px;
+        height: parent.height - 12px;
+        border-radius: 1.5px;
+        background: root.tone;
+    }
+
+    HorizontalLayout {
+        padding-left: 12px;
+        padding-right: 8px;
+        spacing: 10px;
+
+        VerticalLayout {
+            alignment: center;
+            Icon {
+                source: root.icon;
+                tint: root.selected ? root.tone : root.tone.transparentize(0.25);
+                size: 16px;
+            }
+        }
+
+        Text {
+            text: root.label;
+            color: root.selected ? Theme.text : Theme.text-muted;
+            font-size: Theme.font;
+            font-weight: root.selected ? 600 : 500;
+            vertical-alignment: center;
+            horizontal-stretch: 1;
+        }
+
+        if root.working: VerticalLayout {
+            alignment: center;
+            WorkDot { tone: root.tone; }
+        }
+        if root.badge > 0: VerticalLayout {
+            alignment: center;
+            CountBadge { count: root.badge; tone: root.tone; }
+        }
+    }
+}
+
+component StatusBlock inherits Rectangle {
+    property <color> tone: UiState.status.kind == StatusKind.ready ? Theme.success
+        : UiState.status.kind == StatusKind.error ? Theme.danger
+        : UiState.status.kind == StatusKind.missing-dependency ? Theme.warning
+        : Theme.info;
+
+    height: layout.preferred-height;
+    border-radius: Theme.radius;
+    background: tone.transparentize(0.9);
+    border-width: 1px;
+    border-color: tone.transparentize(0.75);
+    accessible-role: text;
+    accessible-label: UiState.status.headline + ": " + UiState.status.detail;
+
+    layout := HorizontalLayout {
+        padding: 8px;
+        padding-left: 10px;
+        spacing: 9px;
+
+        VerticalLayout {
+            padding-top: 4px;
+            alignment: start;
+            Rectangle {
+                width: 8px;
+                height: 8px;
+                border-radius: 4px;
+                background: root.tone;
+                drop-shadow-blur: 6px;
+                drop-shadow-color: root.tone.transparentize(0.4);
+            }
+        }
+
+        VerticalLayout {
+            spacing: 2px;
+            Text {
+                text: UiState.status.headline;
+                color: Theme.text;
+                font-size: Theme.font;
+                font-weight: 700;
+            }
+            // One line keeps the block's height constant across states.
+            Text {
+                text: UiState.status.detail;
+                color: Theme.text-muted;
+                font-size: Theme.font-xs;
+                overflow: elide;
+            }
+        }
+    }
+}
+
+export component Sidebar inherits Rectangle {
+    width: 236px;
+    background: Theme.sidebar-bg;
+
+    Rectangle {
+        x: parent.width - 1px;
+        width: 1px;
+        background: Theme.border;
+    }
+
+    VerticalLayout {
+        padding-top: 12px;
+        padding-bottom: 10px;
+        padding-left: 12px;
+        padding-right: 13px;
+        spacing: 9px;
+
+        // Brand
+        VerticalLayout {
+            spacing: 5px;
+            padding-left: 4px;
+            HorizontalLayout {
+                spacing: 10px;
+                alignment: start;
+                LogoMark {
+                    size: 28px;
+                }
+                Text {
+                    text: "Cliptera";
+                    color: Theme.text;
+                    font-size: 19px;
+                    font-weight: 800;
+                    vertical-alignment: center;
+                }
+            }
+            Text {
+                text: "Precision clip cutting\nfor streams & VODs";
+                color: Theme.text-muted;
+                font-size: Theme.font-xs;
+            }
+        }
+
+        // Scrolls (wheel / drag) only when the window is too short.
+        Flickable {
+            vertical-stretch: 1;
+            min-height: 60px;
+            content-height: sections.preferred-height;
+
+            sections := VerticalLayout {
+                width: parent.width;
+                spacing: 9px;
+                padding-top: 2px;
+
+                VerticalLayout {
+                    spacing: 2px;
+                    SectionLabel {
+                        text: "NAVIGATION";
+                    }
+                    NavItem {
+                        label: "Clip";
+                        working: UiState.work.clip;
+                        icon: Icons.clip;
+                        tone: Theme.mode-clip;
+                        selected: UiState.mode == AppModeKind.clip;
+                        clicked => {
+                            UiState.set-mode(AppModeKind.clip);
+                        }
+                    }
+                    NavItem {
+                        label: "Download";
+                        working: UiState.work.download;
+                        icon: Icons.download;
+                        tone: Theme.mode-download;
+                        selected: UiState.mode == AppModeKind.download;
+                        clicked => {
+                            UiState.set-mode(AppModeKind.download);
+                        }
+                    }
+                    NavItem {
+                        label: "Record";
+                        working: UiState.work.record;
+                        icon: Icons.record;
+                        tone: Theme.mode-record;
+                        selected: UiState.mode == AppModeKind.record;
+                        clicked => {
+                            UiState.set-mode(AppModeKind.record);
+                        }
+                    }
+                    NavItem {
+                        label: "9:16";
+                        working: UiState.work.vertical;
+                        icon: Icons.watch;
+                        tone: Theme.mode-watch;
+                        selected: UiState.mode == AppModeKind.studio;
+                        clicked => {
+                            UiState.set-mode(AppModeKind.studio);
+                        }
+                    }
+                    NavItem {
+                        label: "Auto Cut";
+                        working: UiState.work.auto;
+                        icon: Icons.sparkles;
+                        tone: Theme.mode-auto;
+                        selected: UiState.mode == AppModeKind.auto;
+                        clicked => {
+                            UiState.set-mode(AppModeKind.auto);
+                        }
+                    }
+                    NavItem {
+                        label: "Edit";
+                        working: UiState.work.edit;
+                        badge: EditUi.unseen;
+                        icon: Icons.edit;
+                        tone: Theme.mode-edit;
+                        selected: UiState.mode == AppModeKind.edit;
+                        clicked => {
+                            UiState.set-mode(AppModeKind.edit);
+                        }
+                    }
+                }
+
+            }
+        }
+
+        // Within reach however short the window is.
+        NavItem {
+            label: "Settings";
+            icon: Icons.settings;
+            tone: Theme.mode-settings;
+            selected: UiState.mode == AppModeKind.settings;
+            clicked => {
+                UiState.set-mode(AppModeKind.settings);
+            }
+        }
+
+        StatusBlock { }
+    }
+}

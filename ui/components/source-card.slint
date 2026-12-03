@@ -1,0 +1,558 @@
+// Summary of the active source. The tile on the left shows the embedded
+// player's video for a local file, and only the source's icon otherwise; it
+// never shows a fake frame.
+
+import { Spinner } from "std-widgets.slint";
+import { Theme, Metrics } from "../theme.slint";
+import { AppModeKind, RecentView, UiState, SourceStateKind } from "../state.slint";
+import { Icon, Icons } from "icons.slint";
+import { PlatformIcon } from "platform-icon.slint";
+import { ButtonStyle, IconButton, ToneButton } from "controls.slint";
+import { QualityChoice, RenderModeChoices, VerticalChoice } from "options.slint";
+
+component PreviewTile inherits Rectangle {
+    // Auto Cut is only for videos: a stream that goes on meanwhile isn't
+    // shown there.
+    property <bool> showing-video: UiState.playback.loaded && UiState.has-frame
+        && UiState.source.state == SourceStateKind.ready;
+    background: Theme.player-bg;
+    border-radius: Theme.radius-sm + 1px;
+    border-width: 1px;
+    border-color: Theme.border;
+    clip: true;
+
+    if root.showing-video: picture := Image {
+        width: parent.width;
+        height: parent.height;
+        source: UiState.video-frame;
+        image-fit: contain;
+    }
+    if root.showing-video: TouchArea {
+        mouse-cursor: pointer;
+        clicked => {
+            UiState.toggle-play();
+        }
+    }
+
+    if !root.showing-video: VerticalLayout {
+        alignment: center;
+        spacing: 6px;
+        padding: 6px;
+        HorizontalLayout {
+            alignment: center;
+            if UiState.source.state == SourceStateKind.ready && !UiState.source.is-local: PlatformIcon {
+                platform: UiState.source.platform;
+                size: 26px;
+            }
+            if UiState.source.state == SourceStateKind.ready && UiState.source.is-local: Icon {
+                source: Icons.file-video;
+                tint: #c9c9d4;
+                size: 26px;
+            }
+            if UiState.source.state != SourceStateKind.ready: Icon {
+                source: Icons.play;
+                tint: #ffffff40;
+                size: 24px;
+            }
+        }
+        Text {
+            text: UiState.preview-text;
+            color: #ffffff80;
+            font-size: 10px;
+            horizontal-alignment: center;
+            overflow: elide;
+        }
+    }
+
+    if UiState.source.live: Rectangle {
+        x: 6px;
+        y: 6px;
+        width: live-text.preferred-width + 10px;
+        height: 16px;
+        border-radius: 3px;
+        background: #e11d48;
+        live-text := Text {
+            text: "LIVE";
+            color: #ffffff;
+            font-size: 9px;
+            font-weight: 800;
+        }
+    }
+}
+
+// A horizontal track with a draggable value in 0..1. `live` reports every
+// move; otherwise the value is reported once, on release.
+component ValueBar inherits Rectangle {
+    in property <float> value;
+    in property <bool> live: false;
+    in property <string> label;
+    callback committed(float);
+    property <float> shown: area.pressed ? clamp(area.mouse-x / root.width, 0, 1) : clamp(root.value, 0, 1);
+
+    height: 16px;
+    accessible-role: slider;
+    accessible-label: root.label;
+    accessible-value: round(root.shown * 100) + "%";
+
+    Rectangle {
+        y: (parent.height - self.height) / 2;
+        height: 4px;
+        border-radius: 2px;
+        background: Theme.track;
+        Rectangle {
+            x: 0;
+            width: parent.width * root.shown;
+            border-radius: 2px;
+            background: Theme.accent;
+        }
+    }
+    Rectangle {
+        // Inside the bar, so it never covers what is beside it.
+        x: clamp(root.width * root.shown - self.width / 2, 0px, root.width - self.width);
+        y: (parent.height - self.height) / 2;
+        width: 10px;
+        height: 10px;
+        border-radius: 5px;
+        background: area.has-hover || area.pressed ? Theme.accent-strong : Theme.accent;
+    }
+    area := TouchArea {
+        mouse-cursor: pointer;
+        moved => {
+            if (root.live) {
+                root.committed(clamp(self.mouse-x / root.width, 0, 1));
+            }
+        }
+        pointer-event(event) => {
+            if (event.kind == PointerEventKind.up && event.button == PointerEventButton.left) {
+                root.committed(clamp(self.mouse-x / root.width, 0, 1));
+            }
+        }
+    }
+}
+
+// Play/pause, position, seek, mute and volume for the embedded player.
+export component Transport inherits HorizontalLayout {
+    spacing: 8px;
+    height: 24px;
+
+    VerticalLayout {
+        alignment: center;
+        IconButton {
+            size: 24px;
+            icon: UiState.playback.playing ? Icons.pause : Icons.play;
+            label: UiState.playback.playing
+                ? "Pause"
+                : UiState.source.live
+                ? "Continue"
+                : "Play";
+            clicked => {
+                UiState.toggle-play();
+            }
+        }
+    }
+    if UiState.source.live: VerticalLayout {
+        alignment: center;
+        IconButton {
+            size: 24px;
+            icon: Icons.reset;
+            label: "Refresh live stream";
+            clicked => {
+                UiState.refresh-live();
+            }
+        }
+    }
+    Text {
+        text: UiState.playback.time-text;
+        color: Theme.text-muted;
+        font-size: Theme.font-xs;
+        font-family: Theme.mono-family;
+        vertical-alignment: center;
+    }
+    VerticalLayout {
+        alignment: center;
+        horizontal-stretch: 1;
+        min-width: 40px;
+        ValueBar {
+            label: "Seek";
+            value: UiState.playback.position;
+            committed(fraction) => {
+                UiState.seek(fraction);
+            }
+        }
+    }
+    VerticalLayout {
+        alignment: center;
+        IconButton {
+            size: 24px;
+            icon: UiState.playback.muted ? Icons.muted : Icons.volume;
+            label: UiState.playback.muted ? "Unmute" : "Mute";
+            clicked => {
+                UiState.toggle-mute();
+            }
+        }
+    }
+    VerticalLayout {
+        alignment: center;
+        ValueBar {
+            width: 64px;
+            label: "Volume";
+            live: true;
+            value: UiState.playback.volume;
+            committed(fraction) => {
+                UiState.set-volume(fraction);
+            }
+        }
+    }
+}
+
+component Chip inherits Rectangle {
+    in property <string> text;
+    in property <color> tone: Theme.text-muted;
+    height: 18px;
+    width: chip-text.preferred-width + 12px;
+    border-radius: 9px;
+    background: tone.transparentize(0.86);
+    chip-text := Text {
+        text: root.text;
+        color: root.tone;
+        font-size: 10px;
+        font-weight: 700;
+    }
+}
+
+component RecentRow inherits Rectangle {
+    in property <RecentView> recent;
+    height: 24px;
+    border-radius: Theme.radius-sm;
+    background: touch.has-hover ? Theme.surface-raised : transparent;
+    accessible-role: button;
+    accessible-label: "Open " + root.recent.title;
+    touch := TouchArea {
+        mouse-cursor: pointer;
+        clicked => { UiState.open-recent(root.recent.target); }
+    }
+    HorizontalLayout {
+        padding-left: 6px;
+        padding-right: 6px;
+        spacing: 8px;
+        VerticalLayout {
+            alignment: center;
+            if root.recent.is-local: Icon { source: Icons.file-video; tint: Theme.text-muted; size: 14px; }
+            if !root.recent.is-local: PlatformIcon { platform: root.recent.platform; size: 14px; }
+        }
+        Text {
+            text: root.recent.title;
+            color: Theme.text;
+            font-size: Theme.font-sm;
+            vertical-alignment: center;
+            horizontal-stretch: 1;
+            min-width: 0px;
+            overflow: elide;
+        }
+        Text {
+            text: root.recent.detail;
+            color: Theme.text-faint;
+            font-size: Theme.font-xs;
+            vertical-alignment: center;
+            max-width: 160px;
+            overflow: elide;
+        }
+    }
+}
+
+component SourceInfo inherits HorizontalLayout {
+    in property <bool> options: false;
+    // Room for what was opened before.
+    in property <int> rows: 1;
+
+    // Nothing loaded yet, but something was before.
+    if UiState.source.state == SourceStateKind.none && UiState.recents.length > 0: VerticalLayout {
+        alignment: center;
+        spacing: 2px;
+        horizontal-stretch: 1;
+        HorizontalLayout {
+            spacing: 8px;
+            Text {
+                text: "Open again";
+                color: Theme.text;
+                font-size: Theme.font;
+                font-weight: 600;
+                vertical-alignment: center;
+                horizontal-stretch: 1;
+                overflow: elide;
+            }
+            forget := TouchArea {
+                width: forget-text.preferred-width + 8px;
+                mouse-cursor: pointer;
+                accessible-role: button;
+                accessible-label: "Clear list";
+                clicked => { UiState.forget-recent(); }
+                forget-text := Text {
+                    text: "Clear list";
+                    color: forget.has-hover ? Theme.text : Theme.text-faint;
+                    font-size: Theme.font-xs;
+                    vertical-alignment: center;
+                }
+            }
+        }
+        for recent[i] in UiState.recents: Rectangle {
+            visible: i < root.rows;
+            height: i < root.rows ? 24px : 0px;
+            if i < root.rows: RecentRow { recent: recent; width: 100%; }
+        }
+    }
+
+    // Nothing loaded yet.
+    if UiState.source.state == SourceStateKind.none && UiState.recents.length == 0: VerticalLayout {
+        alignment: center;
+        spacing: 3px;
+        horizontal-stretch: 1;
+        Text {
+            text: UiState.mode == AppModeKind.auto ? "No video opened" : "No source loaded";
+            color: Theme.text;
+            font-size: Theme.font;
+            font-weight: 600;
+            overflow: elide;
+        }
+        Text {
+            text: UiState.mode == AppModeKind.auto ? "Open a video that is already on this computer."
+                : UiState.mode == AppModeKind.download ? "Paste a link to a finished video above."
+                : UiState.mode == AppModeKind.record ? "Paste a link to a live stream above."
+                : "Paste a video link above, or open a local file.";
+            color: Theme.text-muted;
+            font-size: Theme.font-sm;
+            overflow: elide;
+        }
+        if UiState.drop-supported: Text {
+            text: "You can also drop a video file onto the window.";
+            color: Theme.text-faint;
+            font-size: Theme.font-xs;
+            overflow: elide;
+        }
+    }
+
+    // Inspection running (ffprobe or yt-dlp).
+    if UiState.source.state == SourceStateKind.loading: HorizontalLayout {
+        spacing: 10px;
+        horizontal-stretch: 1;
+        VerticalLayout {
+            alignment: center;
+            Spinner {
+                width: 20px;
+                height: 20px;
+                indeterminate: true;
+            }
+        }
+        VerticalLayout {
+            alignment: center;
+            spacing: 3px;
+            horizontal-stretch: 1;
+            Text {
+                text: UiState.source.loading-text;
+                color: Theme.text;
+                font-size: Theme.font;
+                font-weight: 600;
+                overflow: elide;
+            }
+            Text {
+                text: UiState.source.detail;
+                color: Theme.text-muted;
+                font-size: Theme.font-sm;
+                overflow: elide;
+            }
+        }
+    }
+
+    // Ready: real metadata only.
+    if UiState.source.state == SourceStateKind.ready: VerticalLayout {
+        alignment: center;
+        spacing: 4px;
+        horizontal-stretch: 1;
+        HorizontalLayout {
+            spacing: 8px;
+            if !UiState.source.is-local: VerticalLayout {
+                alignment: center;
+                PlatformIcon {
+                    platform: UiState.source.platform;
+                    size: 16px;
+                }
+            }
+            if UiState.source.is-local: VerticalLayout {
+                alignment: center;
+                Icon {
+                    source: Icons.file-video;
+                    tint: Theme.text-muted;
+                    size: 16px;
+                }
+            }
+            Text {
+                text: UiState.source.title;
+                color: Theme.text;
+                font-size: Theme.font-lg;
+                font-weight: 700;
+                overflow: elide;
+                horizontal-stretch: 1;
+                min-width: 0px;
+                vertical-alignment: center;
+            }
+            VerticalLayout {
+                alignment: center;
+                Chip {
+                    text: UiState.source.live
+                        ? "LIVE"
+                        : UiState.source.is-local
+                        ? "LOCAL FILE"
+                        : "ONLINE VIDEO";
+                    tone: UiState.source.live
+                        ? Theme.danger
+                        : UiState.source.is-local
+                        ? Theme.info
+                        : Theme.accent-strong;
+                }
+            }
+        }
+        Text {
+            text: UiState.source.meta;
+            color: Theme.text;
+            font-size: Theme.font-sm;
+            font-family: Theme.mono-family;
+            overflow: elide;
+        }
+        if UiState.source.extra != "": Text {
+            text: UiState.source.extra;
+            color: Theme.text-muted;
+            font-size: Theme.font-sm;
+            overflow: elide;
+        }
+        // The player's controls replace the path line while something plays;
+        // the path is also in the Live Terminal.
+        if !UiState.playback.loaded && UiState.preview-error == "": Text {
+            text: UiState.source.detail;
+            color: Theme.text-faint;
+            font-size: Theme.font-xs;
+            overflow: elide;
+        }
+        if UiState.preview-error != "": HorizontalLayout {
+            spacing: 8px;
+            height: 24px;
+            Text {
+                text: "No preview: " + UiState.preview-error;
+                color: Theme.warning;
+                font-size: Theme.font-sm;
+                vertical-alignment: center;
+                horizontal-stretch: 1;
+                min-width: 0px;
+                overflow: elide;
+            }
+            ToneButton {
+                text: "Try again";
+                icon: Icons.reset;
+                button-style: ButtonStyle.outline;
+                button-height: 24px;
+                clicked => { UiState.retry-preview(); }
+            }
+        }
+        if UiState.playback.loaded: Transport { }
+        if root.options: HorizontalLayout {
+            height: 28px;
+            spacing: 18px;
+            alignment: start;
+            if UiState.source.is-local: RenderModeChoices { }
+            if !UiState.source.is-local: QualityChoice { live: UiState.source.live; }
+            if UiState.source.live: VerticalChoice { }
+        }
+    }
+
+    // Failed: plain message plus technical detail for diagnostics.
+    if UiState.source.state == SourceStateKind.failed: VerticalLayout {
+        alignment: center;
+        spacing: 3px;
+        horizontal-stretch: 1;
+        HorizontalLayout {
+            spacing: 7px;
+            VerticalLayout {
+                alignment: center;
+                Icon {
+                    source: Icons.alert;
+                    tint: Theme.danger;
+                    size: 15px;
+                }
+            }
+            Text {
+                text: UiState.source.error-title;
+                color: Theme.danger;
+                font-size: Theme.font;
+                font-weight: 700;
+                vertical-alignment: center;
+                horizontal-stretch: 1;
+                overflow: elide;
+            }
+        }
+        Text {
+            // Single line (the card's height must not depend on its
+            // width); the full message is also in the Live Terminal.
+            text: UiState.source.error-message;
+            color: Theme.text;
+            font-size: Theme.font-sm;
+            overflow: elide;
+        }
+        Text {
+            text: UiState.source.error-detail;
+            color: Theme.text-faint;
+            font-size: Theme.font-xs;
+            font-family: Theme.mono-family;
+            overflow: elide;
+        }
+    }
+}
+
+component Card inherits Rectangle {
+    background: Theme.card;
+    border-radius: Theme.radius;
+    border-width: 1px;
+    border-color: UiState.source.state == SourceStateKind.failed ? Theme.danger.transparentize(0.5) : Theme.border;
+    clip: true;
+    // Not from the content, whose size follows the card's.
+    min-width: 300px;
+    preferred-width: 600px;
+}
+
+export component SourceCard inherits Card {
+    height: Metrics.tall ? 164px : 108px;
+
+    HorizontalLayout {
+        padding: 9px;
+        spacing: 14px;
+        PreviewTile {
+            width: Metrics.tall ? 256px : 160px;
+        }
+        SourceInfo {
+            horizontal-stretch: 1;
+            rows: Metrics.tall ? 4 : 2;
+        }
+    }
+}
+
+// The Clip page's card takes whatever height is left, so the source can be
+// watched while a clip is marked.
+export component ClipCard inherits Card {
+    min-height: 140px;
+    preferred-height: 140px;
+    // A taller picture would not get any wider.
+    max-height: clamp(self.width * 0.5 * 9 / 16 + 18px, 140px, 420px);
+
+    PreviewTile {
+        x: 9px;
+        y: 9px;
+        height: root.height - 18px;
+        width: min(self.height * 16 / 9, root.width * 0.5);
+    }
+    info := SourceInfo {
+        x: 9px + min((root.height - 18px) * 16 / 9, root.width * 0.5) + 14px;
+        y: 9px;
+        width: root.width - self.x - 12px;
+        height: root.height - 18px;
+        options: true;
+        rows: max(2, floor((root.height - 18px - 30px) / 26px));
+    }
+}

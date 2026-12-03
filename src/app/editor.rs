@@ -1,0 +1,178 @@
+//! State and actions of Edit.
+
+use std::collections::{BTreeMap, BTreeSet};
+use std::path::{Path, PathBuf};
+use std::sync::Arc;
+
+use crate::domain::editor::{Aspect, EditProject, Filter, Fit, Id, Quality, TextStyle, Timeline};
+use crate::domain::media::file_name_lossy;
+use crate::services::playback::VideoFrame;
+
+pub const MAX_UNDO: usize = 100;
+pub const ZOOM: (f32, f32) = (1.0, 24.0);
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
+pub enum Selected {
+    #[default]
+    Nothing,
+    Clip(Id),
+    Text(Id),
+    Music,
+}
+
+/// A value changed with a slider.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum EditParam {
+    Speed,
+    Volume,
+    Brightness,
+    Contrast,
+    Saturation,
+    FadeIn,
+    FadeOut,
+    TextSize,
+    MusicVolume,
+}
+
+/// Where a file goes once it has been read.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum Place {
+    /// Only into the list of media.
+    Media,
+    /// Onto the timeline, if nothing is there yet.
+    IfEmpty,
+    Append,
+    Music,
+}
+
+#[derive(Debug, Clone, PartialEq)]
+pub enum EditAction {
+    /// Files the user chose or dropped.
+    AddFiles(Vec<PathBuf>),
+    AddMusic(PathBuf),
+    /// Puts media on the timeline; sound becomes the music.
+    Place(Id),
+    RemoveAsset(Id),
+    ClearUnused,
+    Select(Selected),
+    TogglePlay,
+    /// Timeline seconds.
+    Seek(f64),
+    /// Frames forward or back.
+    Step(i32),
+    Split,
+    Delete,
+    Duplicate,
+    Nudge(bool),
+    MoveClip(Id, f64),
+    /// Moves the edges by timeline seconds.
+    Trim(Id, f64, f64),
+    /// Cuts off what is before (`true`) or after the playhead.
+    TrimToPlayhead(bool),
+    Set(EditParam, f64),
+    SetFilter(Filter),
+    Rotate,
+    Flip,
+    ResetClip,
+    AddText,
+    SetText(String),
+    SetTextColor(usize),
+    SetTextStyle(TextStyle),
+    MoveText(Id, f64, f64),
+    TimeText(Id, f64, f64),
+    SetMusicFade(bool),
+    SetAspect(Aspect),
+    SetFit(Fit),
+    SetQuality(Quality),
+    OutputNameEdited(String),
+    SetVolume(f32),
+    ToggleMute,
+    Zoom(f32),
+    Undo,
+    Redo,
+    /// Takes everything off the timeline; undo brings it back.
+    ClearTimeline,
+    Export,
+    CancelExport,
+}
+
+#[derive(Debug, Clone, PartialEq, Default)]
+pub struct EditorState {
+    pub project: EditProject,
+    pub undo: Vec<Timeline>,
+    pub redo: Vec<Timeline>,
+    pub selected: Selected,
+    /// Playhead, timeline seconds.
+    pub position: f64,
+    pub playing: bool,
+    pub volume: f32,
+    pub muted: bool,
+    /// 1 shows the whole timeline.
+    pub zoom: f32,
+    pub thumbs: BTreeMap<Id, Vec<Option<Arc<VideoFrame>>>>,
+    pub importing: Vec<(Id, Place)>,
+    /// Media whose file is gone.
+    pub missing: BTreeSet<Id>,
+    /// Progress of the running export.
+    pub export: Option<f32>,
+    pub status: String,
+    pub failed: bool,
+    /// The last export.
+    pub output: Option<PathBuf>,
+    pub output_name: String,
+    /// Saved videos that arrived since Edit was last open.
+    pub unseen: usize,
+    /// Why there is no preview.
+    pub preview_error: Option<String>,
+    /// Bumped whenever anything but the playhead changes.
+    pub revision: u64,
+    /// Bumped when the text field must show the project's text again.
+    pub text_revision: u64,
+}
+
+fn saved_status(output: &Path) -> String {
+    format!("Saved {}", file_name_lossy(output))
+}
+
+impl EditorState {
+    pub fn new(project: EditProject) -> Self {
+        Self {
+            project,
+            volume: 1.0,
+            zoom: ZOOM.0,
+            ..Self::default()
+        }
+    }
+
+    pub fn is_used(&self, asset: Id) -> bool {
+        let timeline = &self.project.timeline;
+        timeline.clips.iter().any(|c| c.asset == asset)
+            || timeline.music.as_ref().is_some_and(|m| m.asset == asset)
+    }
+
+    pub(super) fn saved(&mut self, output: &Path) {
+        self.status = saved_status(output);
+        self.failed = false;
+        self.output = Some(output.to_path_buf());
+    }
+
+    /// The last export, while the status is about it.
+    pub fn saved_output(&self) -> Option<&Path> {
+        self.output
+            .as_deref()
+            .filter(|path| !self.failed && self.status == saved_status(path))
+    }
+
+    pub fn can_export(&self) -> bool {
+        !self.project.timeline.clips.is_empty() && self.export.is_none()
+    }
+
+    /// The master volume as a factor; hearing isn't linear.
+    pub fn gain(&self) -> f64 {
+        if self.muted {
+            0.0
+        } else {
+            f64::from(self.volume).powi(3)
+        }
+    }
+}

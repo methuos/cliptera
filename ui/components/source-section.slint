@@ -1,0 +1,142 @@
+// Source URL: the primary way to bring in an online video, with local files
+// as a secondary option next to it. Platform detection and validation
+// results come from Rust; this component only displays them.
+
+import { Spinner } from "std-widgets.slint";
+import { Theme, Metrics } from "../theme.slint";
+import { UiState, UrlStatusKind } from "../state.slint";
+import { Icon, Icons } from "icons.slint";
+import { PlatformIcon } from "platform-icon.slint";
+import { ButtonStyle, IconButton, SyncedField, ToneButton } from "controls.slint";
+
+component UrlStatusLine inherits HorizontalLayout {
+    property <UrlStatusKind> kind: UiState.url-status;
+    property <color> tone: kind == UrlStatusKind.invalid ? Theme.warning
+        : kind == UrlStatusKind.failed ? Theme.danger
+        : kind == UrlStatusKind.validated ? Theme.success
+        : kind == UrlStatusKind.empty ? Theme.text-faint
+        : Theme.text-muted;
+
+    spacing: 7px;
+    height: 18px;
+
+    VerticalLayout {
+        alignment: center;
+
+        if root.kind == UrlStatusKind.empty: Rectangle {
+            width: 8px;
+            height: 8px;
+            border-radius: 4px;
+            background: Theme.text-faint;
+        }
+        if root.kind == UrlStatusKind.detected || root.kind == UrlStatusKind.validated: PlatformIcon {
+            platform: UiState.url-platform;
+            size: 15px;
+        }
+        if root.kind == UrlStatusKind.validating: Spinner {
+            width: 14px;
+            height: 14px;
+            indeterminate: true;
+        }
+        if root.kind == UrlStatusKind.invalid || root.kind == UrlStatusKind.failed: Icon {
+            source: Icons.alert;
+            tint: root.tone;
+            size: 14px;
+        }
+    }
+
+    Text {
+        text: UiState.url-status-text;
+        color: root.tone;
+        font-size: Theme.font-sm;
+        font-weight: root.kind == UrlStatusKind.detected || root.kind == UrlStatusKind.validated ? 600 : 400;
+        vertical-alignment: center;
+        overflow: elide;
+        horizontal-stretch: 1;
+    }
+
+    if root.kind == UrlStatusKind.validated: VerticalLayout {
+        alignment: center;
+        Icon {
+            source: Icons.check;
+            tint: Theme.success;
+            size: 14px;
+        }
+    }
+}
+
+export component SourceSection inherits VerticalLayout {
+    in property <bool> show-local-file: true;
+    spacing: 6px;
+
+    HorizontalLayout {
+        spacing: 8px;
+
+        url-field := SyncedField {
+            horizontal-stretch: 1;
+            field-height: 36px;
+            has-icon: true;
+            icon: Icons.link;
+            value: UiState.url-text;
+            placeholder: Metrics.wide ? "Paste a link: youtube.com/watch?v=…  ·  twitch.tv/…  ·  kick.com/…"
+                : "Paste a video link";
+            invalid: UiState.url-status == UrlStatusKind.invalid;
+            accessible-role: text-input;
+            accessible-label: "Source URL";
+            edited(text) => {
+                UiState.url-edited(text);
+            }
+            accepted => {
+                if UiState.can-validate {
+                    UiState.validate-url();
+                }
+            }
+        }
+
+        IconButton {
+            icon: Icons.paste;
+            label: "Paste link and validate";
+            size: 36px;
+            enabled: !UiState.player-busy;
+            clicked => {
+                url-field.paste-over();
+                if UiState.can-validate {
+                    UiState.validate-url();
+                }
+            }
+        }
+
+        ToneButton {
+            text: UiState.validating ? "Validating…" : "Validate";
+            icon: Icons.check;
+            tone: Theme.accent;
+            button-height: 36px;
+            enabled: UiState.can-validate;
+            clicked => {
+                UiState.validate-url();
+            }
+        }
+
+        if root.show-local-file && Metrics.wide: ToneButton {
+            text: "Open local file";
+            icon: Icons.folder;
+            button-style: ButtonStyle.outline;
+            button-height: 36px;
+            enabled: !UiState.player-busy;
+            clicked => {
+                UiState.open-media();
+            }
+        }
+        if root.show-local-file && !Metrics.wide: IconButton {
+            icon: Icons.folder;
+            label: "Open local file";
+            size: 36px;
+            enabled: !UiState.player-busy;
+            clicked => {
+                UiState.open-media();
+            }
+        }
+    }
+
+    UrlStatusLine { }
+}

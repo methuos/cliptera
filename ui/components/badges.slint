@@ -1,0 +1,31 @@
+// Small marks on the mode tabs and the sidebar.
+
+// Switched by one timer: an animation would redraw the window all the time.
+export global Blink {
+    in-out property <bool> on: true;
+}
+
+// Something is going on there.
+export component WorkDot inherits Rectangle {
+    in property <color> tone;
+    width: 8px;
+    height: 8px;
+    border-radius: 4px;
+    background: tone;
+    opacity: Blink.on ? 1 : 0.4;
+}
+
+export component CountBadge inherits Rectangle {
+    in property <int> count;
+    in property <color> tone;
+    width: max(16px, label.preferred-width + 8px);
+    height: 16px;
+    border-radius: 8px;
+    background: tone;
+    label := Text {
+        text: min(root.count, 99);
+        color: #ffffff;
+        font-size: 10px;
+        font-weight: 700;
+    }
+}

@@ -1,0 +1,74 @@
+# Linux packages
+
+CI builds on Ubuntu 24.04. Packages require Ubuntu 24.04 or a compatible system
+with glibc 2.39 or newer. Other distributions and operating systems need separate
+builds and validation. Media tools are downloaded automatically into the user's private Cliptera data folder on first launch; system GUI libraries remain OS dependencies.
+
+For a Debian package, install dependencies with:
+
+```sh
+sudo apt install ./cliptera_0.1.0_amd64.deb
+cliptera
+```
+
+From a source tree, `bash packaging/install-user.sh` installs a build for the
+current user: the program in `~/.local/bin`, its entry in the applications menu and
+**Open with**, and its icon. `bash packaging/install-user.sh --remove` takes them away.
+
+For the archive, extract it and launch `bin/cliptera`. Install libfontconfig1, libfreetype6, libxkbcommon0,
+libxkbcommon-x11-0 and libwayland-client0 first. An XDG desktop portal or zenity
+provides native file dialogs. The `share/` directory contains the desktop entry
+and application icon for optional installation into `~/.local/share/`.
+
+To build packages locally, from the repository root:
+
+```sh
+cargo build --release --locked
+bash packaging/build-linux.sh target/release/cliptera dist
+```
+
+The script always produces a `.tar.gz`; with `dpkg-deb` on x86_64 or aarch64 it
+also produces a `.deb`. Package installation and live-platform behavior still
+need a manual check on a clean desktop before a public release.
+
+See [automatic media tools](../docs/automatic-tools.md) for sources, updates and offline behavior.
+
+# Windows installer (beta)
+
+`packaging/windows/build-windows.sh` cross-compiles Cliptera for 64-bit
+Windows with MinGW (`x86_64-pc-windows-gnu`) and packs it with NSIS into
+`dist/Cliptera-<version>-windows-x64-setup.exe`, plus a `.sha256` file. Once:
+
+```sh
+sudo dnf install mingw64-gcc mingw64-winpthreads-static mingw32-nsis
+rustup target add x86_64-pc-windows-gnu
+```
+
+The script stops if `cliptera.exe` needs MinGW DLLs or lacks its icon. The
+installer (`packaging/windows/cliptera.nsi`):
+
+- installs for the current user into `%LOCALAPPDATA%\Programs\Cliptera`, with
+  no administrator rights
+- adds a Start menu entry, an optional desktop shortcut, **Open with** for
+  common video types (under HKCU only) and an entry in Settings > Apps
+- runs `cliptera.exe --prepare-tools` and shows its progress. If that fails
+  (no internet), the installation still finishes and Cliptera retries at its
+  first start.
+
+Run with `/S /UPDATE`, as Cliptera does when it updates itself, the installer
+asks nothing, waits until Cliptera has closed, keeps the desktop shortcut
+choice, and with `/RESTART` starts the new version afterwards.
+
+The uninstaller removes all of this and asks, defaulting to No, whether to
+delete the downloaded media tools too. `packaging/windows/BETA-NOTES.txt` is
+installed beside the program for testers. The installer isn't code-signed yet.
+
+## Releasing an update
+
+`bash packaging/release.sh [notes.md]` publishes the version in `Cargo.toml`:
+it checks that everything is committed and pushed and that the tag is new,
+builds the installer, and creates the GitHub release `v<version>` (a
+pre-release when the version has a `-beta`-style suffix) with the installer
+and its `.sha256` attached. Running Cliptera finds the release through the
+GitHub API and offers it; the installer must keep its name
+`Cliptera-<version>-windows-x64-setup.exe` and GitHub's SHA-256 digest.

@@ -1,0 +1,54 @@
+import { Theme } from "../theme.slint";
+
+// A compact set of mutually exclusive options. Selection is owned by the
+// caller: `selected` is an input and `activated` reports a user choice.
+export component Segmented inherits Rectangle {
+    in property <[string]> options;
+    in property <int> selected;
+    in property <bool> enabled: true;
+    in property <length> segment-width: 72px;
+    callback activated(int);
+
+    height: 28px;
+    border-radius: Theme.radius-sm + 2px;
+    background: Theme.surface-sunken;
+    border-color: Theme.border;
+    border-width: 1px;
+    opacity: enabled ? 1.0 : 0.5;
+    accessible-role: tab-list;
+
+    HorizontalLayout {
+        padding: 2px;
+        spacing: 2px;
+
+        for option[index] in root.options: Rectangle {
+            width: root.segment-width;
+            border-radius: Theme.radius-sm;
+            background: index == root.selected ? Theme.surface
+                : touch.has-hover && root.enabled ? Theme.surface-raised
+                : transparent;
+            drop-shadow-blur: index == root.selected ? 2px : 0px;
+            drop-shadow-color: #0000002a;
+            accessible-role: tab;
+            accessible-label: option;
+            accessible-item-selected: index == root.selected;
+
+            touch := TouchArea {
+                enabled: root.enabled;
+                mouse-cursor: pointer;
+                clicked => {
+                    root.activated(index);
+                }
+            }
+
+            Text {
+                text: option;
+                color: index == root.selected ? Theme.text : Theme.text-muted;
+                font-size: Theme.font-sm;
+                font-weight: index == root.selected ? 600 : 400;
+                horizontal-alignment: center;
+                vertical-alignment: center;
+            }
+        }
+    }
+}

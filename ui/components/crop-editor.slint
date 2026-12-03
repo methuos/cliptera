@@ -1,0 +1,379 @@
+// Precise webcam selection on a frozen, full-resolution picture. The box is
+// kept in whole picture pixels; only Apply reports it.
+
+import { Theme } from "../theme.slint";
+import { UiState, CropSnapView } from "../state.slint";
+import { ButtonStyle, ToneButton } from "controls.slint";
+
+component Handle inherits Rectangle {
+    in property <bool> selected;
+    width: 10px;
+    height: 10px;
+    border-radius: 2px;
+    border-width: 1px;
+    border-color: #ffffff;
+    background: selected ? #ffffff : Theme.accent;
+}
+
+component Tool inherits ToneButton {
+    has-icon: false;
+    button-style: ButtonStyle.outline;
+    button-height: 28px;
+}
+
+export component CropEditor inherits Rectangle {
+    background: #000000c0;
+
+    property <float> pic-w: max(1, UiState.crop-still-width);
+    property <float> pic-h: max(1, UiState.crop-still-height);
+    property <float> min-w: ceil(self.pic-w * 0.02);
+    property <float> min-h: ceil(self.pic-h * 0.02);
+
+    // The box, in picture pixels.
+    property <float> bx;
+    property <float> by;
+    property <float> bw: 100;
+    property <float> bh: 100;
+    property <string> note;
+
+    // The side arrows move: -1 left/top, 1 right/bottom, 0 neither.
+    property <int> sel-x: 0;
+    property <int> sel-y: 0;
+
+    // Drag state: 0 idle, 1 panning, 2 editing the box.
+    property <int> drag: 0;
+    property <float> from-x;
+    property <float> from-y;
+    property <float> from-w;
+    property <float> from-h;
+    property <length> press-x;
+    property <length> press-y;
+
+    // Centre of the view as a fraction of the picture.
+    property <float> zoom: 1;
+    property <float> cx: 0.5;
+    property <float> cy: 0.5;
+    property <float> from-cx;
+    property <float> from-cy;
+    property <length> fit: min((view.width - 24px) / root.pic-w, (view.height - 24px) / root.pic-h);
+    property <length> scale: max(0.01px, root.fit * root.zoom);
+    property <length> shown-w: root.pic-w * root.scale;
+    property <length> shown-h: root.pic-h * root.scale;
+    property <length> origin-x: root.shown-w <= view.width ? (view.width - root.shown-w) / 2
+        : clamp(view.width / 2 - root.cx * root.shown-w, view.width - root.shown-w - 24px, 24px);
+    property <length> origin-y: root.shown-h <= view.height ? (view.height - root.shown-h) / 2
+        : clamp(view.height / 2 - root.cy * root.shown-h, view.height - root.shown-h - 24px, 24px);
+
+    function set-fractions(x: float, y: float, w: float, h: float) {
+        root.bw = clamp(round(w * root.pic-w), root.min-w, root.pic-w);
+        root.bh = clamp(round(h * root.pic-h), root.min-h, root.pic-h);
+        root.bx = clamp(round(x * root.pic-w), 0, root.pic-w - root.bw);
+        root.by = clamp(round(y * root.pic-h), 0, root.pic-h - root.bh);
+    }
+    function begin() {
+        root.from-x = root.bx;
+        root.from-y = root.by;
+        root.from-w = root.bw;
+        root.from-h = root.bh;
+    }
+    // Moves the selected sides, or the whole box, from where it began.
+    function edit(dx: float, dy: float) {
+        if (root.sel-x == 0 && root.sel-y == 0) {
+            root.bx = clamp(round(root.from-x + dx), 0, root.pic-w - root.bw);
+            root.by = clamp(round(root.from-y + dy), 0, root.pic-h - root.bh);
+        }
+        if (root.sel-x == -1) {
+            root.bx = clamp(round(root.from-x + dx), 0, root.from-x + root.from-w - root.min-w);
+            root.bw = root.from-x + root.from-w - root.bx;
+        } else if (root.sel-x == 1) {
+            root.bw = clamp(round(root.from-w + dx), root.min-w, root.pic-w - root.from-x);
+        }
+        if (root.sel-y == -1) {
+            root.by = clamp(round(root.from-y + dy), 0, root.from-y + root.from-h - root.min-h);
+            root.bh = root.from-y + root.from-h - root.by;
+        } else if (root.sel-y == 1) {
+            root.bh = clamp(round(root.from-h + dy), root.min-h, root.pic-h - root.from-y);
+        }
+        root.note = "";
+    }
+    function nudge(dx: float, dy: float) {
+        root.begin();
+        root.edit(dx, dy);
+    }
+    // Zooms keeping the picture point under (x, y) in place.
+    function zoom-at(x: length, y: length, factor: float) {
+        root.from-cx = (x - root.origin-x) / root.shown-w;
+        root.from-cy = (y - root.origin-y) / root.shown-h;
+        root.zoom = clamp(root.zoom * factor, 1, 8);
+        root.cx = clamp(root.from-cx - (x - view.width / 2) / root.shown-w, 0, 1);
+        root.cy = clamp(root.from-cy - (y - view.height / 2) / root.shown-h, 0, 1);
+    }
+    function zoom-box(factor: float) {
+        root.zoom-at(
+            clamp(root.origin-x + (root.bx + root.bw / 2) * root.scale, 0px, view.width),
+            clamp(root.origin-y + (root.by + root.bh / 2) * root.scale, 0px, view.height),
+            factor);
+    }
+    function close() {
+        UiState.crop-editor-open = false;
+    }
+    function apply() {
+        UiState.set-studio-crop(
+            root.bx / root.pic-w, root.by / root.pic-h, root.bw / root.pic-w, root.bh / root.pic-h);
+        root.close();
+    }
+    property <CropSnapView> snapped;
+    function snap() {
+        root.snapped = UiState.snap-crop(root.bx, root.by, root.bw, root.bh);
+        root.bx = root.snapped.x;
+        root.by = root.snapped.y;
+        root.bw = root.snapped.width;
+        root.bh = root.snapped.height;
+        root.note = root.snapped.note;
+    }
+
+    // A new picture may have another resolution.
+    property <float> last-w;
+    property <float> last-h;
+    function rescale() {
+        if (root.last-w > 0 && root.last-h > 0) {
+            root.set-fractions(root.bx / root.last-w, root.by / root.last-h,
+                root.bw / root.last-w, root.bh / root.last-h);
+        }
+        root.last-w = root.pic-w;
+        root.last-h = root.pic-h;
+    }
+    changed pic-w => { root.rescale(); }
+    changed pic-h => { root.rescale(); }
+
+    init => {
+        self.last-w = self.pic-w;
+        self.last-h = self.pic-h;
+        self.set-fractions(UiState.studio-crop-x, UiState.studio-crop-y,
+            UiState.studio-crop-width, UiState.studio-crop-height);
+        keys.focus();
+    }
+
+    TouchArea {
+        scroll-event(event) => { accept }
+    }
+
+    keys := FocusScope {
+        key-pressed(event) => {
+            if (event.text == Key.Escape) {
+                root.close();
+            } else if (event.text == Key.Return) {
+                root.apply();
+            } else if (event.text == Key.LeftArrow) {
+                root.nudge(event.modifiers.shift ? -10 : -1, 0);
+            } else if (event.text == Key.RightArrow) {
+                root.nudge(event.modifiers.shift ? 10 : 1, 0);
+            } else if (event.text == Key.UpArrow) {
+                root.nudge(0, event.modifiers.shift ? -10 : -1);
+            } else if (event.text == Key.DownArrow) {
+                root.nudge(0, event.modifiers.shift ? 10 : 1);
+            } else if (event.text == "+" || event.text == "=") {
+                root.zoom-box(1.25);
+            } else if (event.text == "-") {
+                root.zoom-box(0.8);
+            }
+            accept
+        }
+
+        panel := Rectangle {
+            x: root.width < 700px ? 6px : 20px;
+            y: root.height < 500px ? 6px : 20px;
+            width: root.width - 2 * self.x;
+            height: root.height - 2 * self.y;
+            border-radius: Theme.radius-lg;
+            background: Theme.surface;
+            border-width: 1px;
+            border-color: Theme.border;
+
+            VerticalLayout {
+                padding: 10px;
+                spacing: 8px;
+
+                HorizontalLayout {
+                    spacing: 6px;
+                    if root.width >= 700px: Text {
+                        text: "Adjust webcam";
+                        color: Theme.text;
+                        font-size: Theme.font-lg;
+                        font-weight: 800;
+                        vertical-alignment: center;
+                    }
+                    Text {
+                        text: root.bw + " × " + root.bh + " at " + root.bx + ", " + root.by;
+                        color: Theme.text-muted;
+                        font-size: Theme.font-sm;
+                        vertical-alignment: center;
+                        horizontal-alignment: center;
+                        horizontal-stretch: 1;
+                        min-width: 0px;
+                        overflow: elide;
+                    }
+                    Text {
+                        text: round(root.zoom * 100) + "%";
+                        color: Theme.text-muted;
+                        font-size: Theme.font-sm;
+                        vertical-alignment: center;
+                        horizontal-alignment: right;
+                        width: 40px;
+                    }
+                    Tool { text: "−"; accessible-label: "Zoom out"; clicked => { root.zoom-box(0.8); } }
+                    Tool { text: "+"; accessible-label: "Zoom in"; clicked => { root.zoom-box(1.25); } }
+                    Tool { text: "Fit"; clicked => { root.zoom = 1; } }
+                }
+
+                view := Rectangle {
+                    vertical-stretch: 1;
+                    min-height: 80px;
+                    background: Theme.player-bg;
+                    border-radius: Theme.radius;
+                    clip: true;
+
+                    Image {
+                        x: root.origin-x;
+                        y: root.origin-y;
+                        width: root.shown-w;
+                        height: root.shown-h;
+                        source: UiState.crop-still;
+                        image-fit: fill;
+                        image-rendering: root.scale > 2px ? pixelated : smooth;
+                    }
+
+                    // What will be left out is darker.
+                    Rectangle { x: root.origin-x; y: root.origin-y; width: root.shown-w; height: box.y - self.y; background: #00000080; }
+                    Rectangle { x: root.origin-x; y: box.y + box.height; width: root.shown-w; height: root.origin-y + root.shown-h - self.y; background: #00000080; }
+                    Rectangle { x: root.origin-x; y: box.y; width: box.x - self.x; height: box.height; background: #00000080; }
+                    Rectangle { x: box.x + box.width; y: box.y; width: root.origin-x + root.shown-w - self.x; height: box.height; background: #00000080; }
+
+                    box := Rectangle {
+                        x: root.origin-x + root.bx * root.scale;
+                        y: root.origin-y + root.by * root.scale;
+                        width: root.bw * root.scale;
+                        height: root.bh * root.scale;
+
+                        // Outside the box, so the last pixel row stays visible.
+                        Rectangle {
+                            x: -1px;
+                            y: -1px;
+                            width: parent.width + 2px;
+                            height: parent.height + 2px;
+                            border-width: 1px;
+                            border-color: Theme.accent;
+                        }
+                        for h in [
+                            { x: -1, y: -1 }, { x: 0, y: -1 }, { x: 1, y: -1 }, { x: -1, y: 0 },
+                            { x: 1, y: 0 }, { x: -1, y: 1 }, { x: 0, y: 1 }, { x: 1, y: 1 },
+                        ]: Handle {
+                            // Beside the edge rather than over it.
+                            x: (h.x + 1) * parent.width / 2 - 5px + h.x * 6px;
+                            y: (h.y + 1) * parent.height / 2 - 5px + h.y * 6px;
+                            selected: h.x == root.sel-x && h.y == root.sel-y;
+                        }
+                    }
+
+                    // One area for everything, so dragging never depends on
+                    // an element that moves with the pointer.
+                    area := TouchArea {
+                        property <bool> near: self.mouse-x > box.x - 14px && self.mouse-x < box.x + box.width + 14px
+                            && self.mouse-y > box.y - 14px && self.mouse-y < box.y + box.height + 14px;
+                        // Small boxes keep a middle third to move them by.
+                        property <length> in-x: min(8px, box.width / 3);
+                        property <length> in-y: min(8px, box.height / 3);
+                        property <int> hit-x: self.mouse-x < box.x + self.in-x ? -1
+                            : self.mouse-x > box.x + box.width - self.in-x ? 1 : 0;
+                        property <int> hit-y: self.mouse-y < box.y + self.in-y ? -1
+                            : self.mouse-y > box.y + box.height - self.in-y ? 1 : 0;
+                        mouse-cursor: root.drag == 1 ? grabbing
+                            : !self.near ? grab
+                            : self.hit-x == 0 && self.hit-y == 0 ? move
+                            : self.hit-y == 0 ? ew-resize
+                            : self.hit-x == 0 ? ns-resize
+                            : self.hit-x == self.hit-y ? nwse-resize : nesw-resize;
+
+                        pointer-event(event) => {
+                            if (event.button == PointerEventButton.left && event.kind == PointerEventKind.down) {
+                                root.press-x = self.mouse-x;
+                                root.press-y = self.mouse-y;
+                                if (self.near) {
+                                    root.sel-x = self.hit-x;
+                                    root.sel-y = self.hit-y;
+                                    root.begin();
+                                    root.drag = 2;
+                                } else {
+                                    // Only when zoomed in does the view move.
+                                    root.from-cx = (view.width / 2 - root.origin-x) / root.shown-w;
+                                    root.from-cy = (view.height / 2 - root.origin-y) / root.shown-h;
+                                    root.drag = 1;
+                                }
+                            } else if (event.kind == PointerEventKind.up || event.kind == PointerEventKind.cancel) {
+                                root.drag = 0;
+                            }
+                        }
+                        moved => {
+                            if (root.drag == 2) {
+                                root.edit((self.mouse-x - root.press-x) / root.scale, (self.mouse-y - root.press-y) / root.scale);
+                            } else if (root.drag == 1) {
+                                root.cx = clamp(root.from-cx - (self.mouse-x - root.press-x) / root.shown-w, 0, 1);
+                                root.cy = clamp(root.from-cy - (self.mouse-y - root.press-y) / root.shown-h, 0, 1);
+                            }
+                        }
+                        scroll-event(event) => {
+                            if (root.drag == 0 && event.delta-y != 0) {
+                                root.zoom-at(self.mouse-x, self.mouse-y, event.delta-y > 0 ? 1.25 : 0.8);
+                            }
+                            accept
+                        }
+                    }
+                }
+
+                Text {
+                    text: UiState.crop-error != "" ? UiState.crop-error
+                        : root.note != "" ? root.note
+                        : "Drag a side or corner. Wheel zooms. Arrow keys move 1 pixel, Shift 10.";
+                    color: UiState.crop-error != "" ? Theme.warning : Theme.text-muted;
+                    font-size: Theme.font-xs;
+                    overflow: elide;
+                }
+
+                HorizontalLayout {
+                    spacing: 6px;
+                    ToneButton {
+                        text: root.width < 700px ? "Snap" : "Snap to edges";
+                        accessible-label: "Snap to edges";
+                        has-icon: false;
+                        button-style: ButtonStyle.soft;
+                        button-height: 28px;
+                        clicked => { root.snap(); }
+                    }
+                    Tool {
+                        text: root.width < 700px ? "New" : "New picture";
+                        accessible-label: "New picture";
+                        clicked => { UiState.capture-crop-still(); }
+                    }
+                    Tool {
+                        text: root.width < 700px ? "Reset" : "Reset box";
+                        accessible-label: "Reset box";
+                        clicked => {
+                            root.sel-x = 0;
+                            root.sel-y = 0;
+                            root.note = "";
+                            root.set-fractions(0.02, 0.02, 0.24, 0.30);
+                        }
+                    }
+                    Rectangle { horizontal-stretch: 1; }
+                    Tool { text: "Cancel"; clicked => { root.close(); } }
+                    ToneButton {
+                        text: "Apply";
+                        has-icon: false;
+                        button-height: 28px;
+                        clicked => { root.apply(); }
+                    }
+                }
+            }
+        }
+    }
+}
