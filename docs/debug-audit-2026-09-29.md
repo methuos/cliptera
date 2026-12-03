@@ -62,7 +62,7 @@ report's commit for its release-build and artifact results.
   reconnection on the user's connection have not been reproduced end to end.
 - The real-mpv test checks decoding and the render API; it does not establish
   audible output through the user's PipeWire devices.
-- Arch Linux/Hyprland/NVIDIA, Windows and macOS were not run in this environment.
+- Arch Linux/Hyprland/NVIDIA and Windows were not run in this environment.
 - mpv cache cuts and stream-copy cuts remain keyframe dependent. The existing
   duration tolerance is not proof of frame-accurate content boundaries.
 - Output publication requires a filesystem supporting hard links; unsupported
@@ -89,6 +89,6 @@ conda-forge FFmpeg/ffprobe 9.0.2, yt-dlp 2026.08.19 and libmpv 0.41.0:
   libmpv mapping for the process lifetime, so dependency thread-local cleanup
   cannot call unloaded code. Player handles and render contexts are still freed.
 
-The native GitHub Actions matrix performs independent Windows/macOS/Linux
+The native GitHub Actions matrix performs independent Windows/Linux
 checks; consult the run for the exact commit for their results. Local results
-above do not certify Windows/macOS desktop operation or audible output.
+above do not certify Windows desktop operation or audible output.

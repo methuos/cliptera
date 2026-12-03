@@ -761,8 +761,8 @@ impl Bridge {
 
     /// Advertises dropping only once the native window exists and can
     /// deliver drops, so the UI never shows a drop target that can't work.
-    /// winit 0.30 implements file drops on X11, Windows and macOS, but not
-    /// on Wayland.
+    /// winit 0.30 implements file drops on X11 and Windows, but not on
+    /// Wayland.
     fn detect_drop_support(self: &Rc<Self>, attempts_left: u32) {
         let bridge = self.clone();
         Timer::single_shot(Duration::from_millis(100), move || {

@@ -1,7 +1,7 @@
 //! Native file dialogs.
 //!
 //! `rfd` shows the platform dialog (xdg-desktop-portal or zenity on Linux,
-//! the system dialogs on Windows and macOS). Its async API runs the dialog
+//! the system dialog on Windows). Its async API runs the dialog
 //! without blocking the Slint event loop, so the window keeps repainting
 //! while the dialog is open.
 

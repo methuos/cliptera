@@ -106,7 +106,7 @@ fn stop(child: Option<Child>) {
 }
 
 /// Only sleep that comes by itself is asked to wait.
-#[cfg(not(any(windows, target_os = "macos")))]
+#[cfg(not(windows))]
 fn awake_commands(why: &str) -> Vec<Command> {
     let mut commands = Vec::new();
     let desktop = std::env::var("XDG_CURRENT_DESKTOP").unwrap_or_default();
@@ -132,15 +132,6 @@ fn awake_commands(why: &str) -> Vec<Command> {
         commands.push(logind);
     }
     commands
-}
-
-#[cfg(target_os = "macos")]
-fn awake_commands(_why: &str) -> Vec<Command> {
-    let mut caffeinate = command("caffeinate");
-    caffeinate
-        .args(["-i", "-w"])
-        .arg(std::process::id().to_string());
-    vec![caffeinate]
 }
 
 /// Windows has no program for it: PowerShell asks the system itself, then
@@ -215,9 +206,7 @@ fn run_first(commands: Vec<Command>) {
 /// path, where other programs must not find them.
 fn command(program: &str) -> Command {
     let mut command = Command::new(program);
-    command
-        .env_remove("LD_LIBRARY_PATH")
-        .env_remove("DYLD_LIBRARY_PATH");
+    command.env_remove("LD_LIBRARY_PATH");
     if let Some(path) = std::env::var_os("PATH") {
         command.env("PATH", outside(&path, tools_root().ok()));
     }
@@ -234,14 +223,14 @@ fn outside(path: &OsString, root: Option<PathBuf>) -> OsString {
 }
 
 /// `file://` address that is safe inside a quoted list.
-#[cfg(not(any(windows, target_os = "macos")))]
+#[cfg(not(windows))]
 fn address(path: &Path) -> Option<String> {
     let path = std::path::absolute(path).ok()?;
     let url = url::Url::from_file_path(path).ok()?;
     Some(url.as_str().replace('\'', "%27"))
 }
 
-#[cfg(not(any(windows, target_os = "macos")))]
+#[cfg(not(windows))]
 fn show_commands(path: &Path) -> Vec<Command> {
     let mut commands = Vec::new();
     if let Some(address) = address(path).filter(|_| path.exists()) {
@@ -263,15 +252,6 @@ fn show_commands(path: &Path) -> Vec<Command> {
     commands
 }
 
-#[cfg(target_os = "macos")]
-fn show_commands(path: &Path) -> Vec<Command> {
-    let mut reveal = command("open");
-    reveal.arg("-R").arg(path);
-    let mut folder = command("open");
-    folder.arg(path.parent().unwrap_or(path));
-    vec![reveal, folder]
-}
-
 #[cfg(windows)]
 fn show_commands(path: &Path) -> Vec<Command> {
     use std::os::windows::process::CommandExt;
@@ -280,7 +260,7 @@ fn show_commands(path: &Path) -> Vec<Command> {
     vec![select]
 }
 
-#[cfg(not(any(windows, target_os = "macos")))]
+#[cfg(not(windows))]
 fn notify_commands(title: &str, text: &str) -> Vec<Command> {
     let mut notify = command("notify-send");
     notify
@@ -289,33 +269,14 @@ fn notify_commands(title: &str, text: &str) -> Vec<Command> {
     vec![notify]
 }
 
-#[cfg(target_os = "macos")]
-fn notify_commands(title: &str, text: &str) -> Vec<Command> {
-    let quoted = |text: &str| text.replace('\\', "\\\\").replace('"', "\\\"");
-    let mut notify = command("osascript");
-    notify.arg("-e").arg(format!(
-        "display notification \"{}\" with title \"{}\"",
-        quoted(text),
-        quoted(title)
-    ));
-    vec![notify]
-}
-
 #[cfg(windows)]
 fn notify_commands(_title: &str, _text: &str) -> Vec<Command> {
     Vec::new()
 }
 
-#[cfg(not(any(windows, target_os = "macos")))]
+#[cfg(not(windows))]
 fn link_commands(link: &str) -> Vec<Command> {
     let mut open = command("xdg-open");
-    open.arg(link);
-    vec![open]
-}
-
-#[cfg(target_os = "macos")]
-fn link_commands(link: &str) -> Vec<Command> {
-    let mut open = command("open");
     open.arg(link);
     vec![open]
 }
@@ -393,7 +354,7 @@ mod tests {
         assert!(awake.lock().unwrap().held.is_none());
     }
 
-    #[cfg(not(any(windows, target_os = "macos")))]
+    #[cfg(not(windows))]
     #[test]
     fn sleep_waits_only_where_the_desktop_lets_the_user_decide() {
         let commands = awake_commands("Recording");
@@ -404,7 +365,7 @@ mod tests {
         assert!(args.contains(&std::ffi::OsStr::new("--why=Recording")));
     }
 
-    #[cfg(not(any(windows, target_os = "macos")))]
+    #[cfg(not(windows))]
     #[test]
     fn file_names_can_not_break_out_of_their_quotes() {
         let odd = Path::new("/v/it's, ['a'] #1 بث.mp4");
@@ -421,7 +382,7 @@ mod tests {
         assert!(args[args.len() - 3] == "--" && args[args.len() - 2] == "--help");
     }
 
-    #[cfg(not(any(windows, target_os = "macos")))]
+    #[cfg(not(windows))]
     #[test]
     fn links_open_in_the_program_the_desktop_has_for_them() {
         let link = "mailto:a@b.example?subject=a%20b&body=c";

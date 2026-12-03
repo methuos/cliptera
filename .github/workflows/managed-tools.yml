@@ -1,4 +1,4 @@
-name: Automatic media tools (Linux, Windows, macOS)
+name: Automatic media tools (Linux, Windows)
 on:
   push:
   pull_request:
@@ -10,7 +10,7 @@ jobs:
     strategy:
       fail-fast: false
       matrix:
-        os: [ubuntu-24.04, windows-2022, macos-15]
+        os: [ubuntu-24.04, windows-2022]
     runs-on: ${{ matrix.os }}
     timeout-minutes: 45
     env:
@@ -47,7 +47,7 @@ jobs:
           root = Path(os.environ['CLIPTERA_TOOLS_DIR'])
           windows = os.name == 'nt'
           bins = [root/'ffmpeg/bin', root/'env/Library/bin', root/'env/Scripts', root/'env', root/'mpv'] if windows else [root/'env/bin']
-          lib = root/'mpv/libmpv-2.dll' if windows else root/('env/lib/libmpv.2.dylib' if os.environ['RUNNER_OS'] == 'macOS' else 'env/lib/libmpv.so.2')
+          lib = root/'mpv/libmpv-2.dll' if windows else root/'env/lib/libmpv.so.2'
           with open(os.environ['GITHUB_PATH'], 'a') as f:
               f.write('\n'.join(map(str, bins)) + '\n')
           with open(os.environ['GITHUB_ENV'], 'a') as f:
@@ -61,8 +61,7 @@ jobs:
           from pathlib import Path
           env = os.environ.copy()
           if os.name != 'nt':
-              key = 'DYLD_LIBRARY_PATH' if env['RUNNER_OS'] == 'macOS' else 'LD_LIBRARY_PATH'
-              env[key] = str(Path(env['CLIPTERA_TOOLS_DIR'])/'env/lib')
+              env['LD_LIBRARY_PATH'] = str(Path(env['CLIPTERA_TOOLS_DIR'])/'env/lib')
           subprocess.run(['cargo', '+stable', 'test', '--locked', '--no-fail-fast'], env=env, check=True)
       - name: Offline startup reuses current installation
         shell: bash

@@ -233,8 +233,6 @@ fn platform(os: &str, arch: &str) -> Result<&'static str, String> {
     match (os, arch) {
         ("linux", "x86_64") => Ok("linux-64"),
         ("linux", "aarch64") => Ok("linux-aarch64"),
-        ("macos", "x86_64") => Ok("osx-64"),
-        ("macos", "aarch64") => Ok("osx-arm64"),
         ("windows", "x86_64") => Ok("win-64"),
         _ => Err(format!(
             "Automatic tools are not available for {os}/{arch}; use system tools"
@@ -679,11 +677,7 @@ fn runtime_environment(
     );
     command.env("CLIPTERA_MPV_LIBRARY", library);
     if cfg!(unix) {
-        let key = if cfg!(target_os = "macos") {
-            "DYLD_LIBRARY_PATH"
-        } else {
-            "LD_LIBRARY_PATH"
-        };
+        let key = "LD_LIBRARY_PATH";
         let dirs = std::iter::once(
             library
                 .parent()
@@ -799,8 +793,6 @@ fn layout(root: &Path) -> Result<(Vec<PathBuf>, PathBuf), String> {
     }
     let library = if cfg!(windows) {
         root.join("mpv/libmpv-2.dll")
-    } else if cfg!(target_os = "macos") {
-        env.join("lib/libmpv.2.dylib")
     } else {
         env.join("lib/libmpv.so.2")
     };
@@ -1162,7 +1154,6 @@ mod tests {
     #[test]
     fn supported_platforms_are_explicit() {
         assert_eq!(platform("windows", "x86_64").unwrap(), "win-64");
-        assert_eq!(platform("macos", "aarch64").unwrap(), "osx-arm64");
         assert_eq!(platform("linux", "aarch64").unwrap(), "linux-aarch64");
         assert!(platform("windows", "aarch64").is_err());
     }

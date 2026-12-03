@@ -128,9 +128,7 @@ pub struct Api {
 
 #[cfg(target_os = "windows")]
 const LIBRARY_NAMES: &[&str] = &["libmpv-2.dll", "mpv-2.dll", "mpv-1.dll"];
-#[cfg(target_os = "macos")]
-const LIBRARY_NAMES: &[&str] = &["libmpv.2.dylib", "libmpv.dylib"];
-#[cfg(not(any(target_os = "windows", target_os = "macos")))]
+#[cfg(not(target_os = "windows"))]
 const LIBRARY_NAMES: &[&str] = &["libmpv.so.2", "libmpv.so"];
 
 impl Api {

@@ -28,8 +28,8 @@ impl FileServer {
                     std::thread::sleep(Duration::from_millis(5));
                     continue;
                 };
-                // On macOS a connection takes over the listener's non-blocking
-                // mode, and a long answer would stop as soon as the buffer fills.
+                // Some systems give a connection the listener's non-blocking
+                // mode; a long answer would then stop as soon as the buffer fills.
                 if stream.set_nonblocking(false).is_err() {
                     continue;
                 }

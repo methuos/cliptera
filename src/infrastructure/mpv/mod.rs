@@ -1027,7 +1027,6 @@ fn local_hwdec() -> String {
         "cuda-copy",
         "d3d11va-copy",
         "dxva2-copy",
-        "videotoolbox-copy",
     ];
     std::env::var("CLIPTERA_HWDEC")
         .ok()

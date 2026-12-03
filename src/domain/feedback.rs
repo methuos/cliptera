@@ -35,7 +35,6 @@ pub fn system_label(os: &str, arch: &str) -> String {
     let system = match os {
         "windows" => "Windows",
         "linux" => "Linux",
-        "macos" => "macOS",
         other => other,
     };
     format!("{system} {arch}")
@@ -92,7 +91,6 @@ mod tests {
     #[test]
     fn other_systems_keep_their_names() {
         assert_eq!(system_label("linux", "aarch64"), "Linux aarch64");
-        assert_eq!(system_label("macos", "aarch64"), "macOS aarch64");
         assert_eq!(system_label("freebsd", "x86_64"), "freebsd x86_64");
     }
 }

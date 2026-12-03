@@ -15,7 +15,6 @@ is ready at once.
 | Native application target | Managed packages |
 | --- | --- |
 | Linux x86_64 / aarch64 | conda-forge FFmpeg GPL build, yt-dlp, mpv/libmpv |
-| macOS Intel / Apple Silicon | conda-forge FFmpeg GPL build, yt-dlp, mpv/libmpv |
 | Windows x86_64 | yt-dlp, 7zip and the Vulkan loader (needed by libmpv) from conda-forge; BtbN FFmpeg GPL shared build; shinchiro libmpv development archive |
 
 Windows ARM64 and 32-bit targets do not yet have automatic provisioning.

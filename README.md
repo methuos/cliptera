@@ -1,8 +1,8 @@
 # Cliptera
 
-Cliptera is a native desktop tool for streamers: clip, download, record, and
-edit long videos automatically. You give it a source, choose a range and render,
-or let Auto Cut cut the pauses and add subtitles.
+Cliptera is a native desktop tool for streamers, for Windows and Linux: clip,
+download, record, and edit long videos automatically. You give it a source,
+choose a range and render, or let Auto Cut cut the pauses and add subtitles.
 
 It is built with Rust and [Slint](https://slint.dev). Online sources are
 inspected with yt-dlp, local files with ffprobe, clips are rendered with FFmpeg,
@@ -48,7 +48,7 @@ either shows what yt-dlp reported or the real error.
   not to put the computer to sleep by itself: a recording or download would break
   off, and a graphics card loses what it was working on. GNOME is asked the way a
   file copy asks (`gnome-session-inhibit`), other Linux desktops through
-  `systemd-inhibit`, macOS through `caffeinate`. If the computer sleeps anyway, a
+  `systemd-inhibit`, Windows through `SetThreadExecutionState`. If the computer sleeps anyway, a
   recording reconnects afterwards and subtitles start the part they were on again.
 - **Record:** Start Recording copies a single HTTP(S) live stream selected by
   yt-dlp straight to disk (no decoding) while it plays. When the stream or the
@@ -232,7 +232,6 @@ Settings are saved as JSON in the platform config directory:
 | OS | Path |
 | --- | --- |
 | Linux | `$XDG_CONFIG_HOME/cliptera/settings.json` (usually `~/.config/…`) |
-| macOS | `~/Library/Application Support/app.Cliptera.Cliptera/settings.json` |
 | Windows | `%APPDATA%\Cliptera\Cliptera\config\settings.json` |
 
 ### Windows (beta)
@@ -629,7 +628,7 @@ diagnostics.
 
 GitHub Actions checks formatting, runs unit and integration tests with required
 media tools, builds a release binary, and uploads Linux `.tar.gz` and `.deb`
-packages. A separate native matrix builds on Linux, Windows and macOS, installs
+packages. A separate native matrix builds on Linux and Windows, installs
 the managed tools, exercises real playback/export, and checks offline reuse.
 See [packaging/README.md](packaging/README.md) for install/build steps.
 

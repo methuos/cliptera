@@ -214,13 +214,8 @@ pub fn replaces_simpler() -> bool {
 /// The app's loader path points at the media runtime; a managed whisper must
 /// load its own libraries.
 pub fn environment(command: &mut std::process::Command, binary: &Path) {
-    let key = if cfg!(target_os = "macos") {
-        "DYLD_LIBRARY_PATH"
-    } else {
-        "LD_LIBRARY_PATH"
-    };
     if home().is_some_and(|home| binary.starts_with(home)) {
-        command.env_remove(key);
+        command.env_remove("LD_LIBRARY_PATH");
     }
 }
 
