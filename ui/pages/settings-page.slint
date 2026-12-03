@@ -513,6 +513,12 @@ export component SettingsPage inherits VerticalLayout {
                     button-height: 30px;
                     clicked => { UiState.restart-to-update(); }
                 }
+                if UiState.app-update.stage == UpdateStage.installed: ToneButton {
+                    text: "Restart";
+                    icon: Icons.reset;
+                    button-height: 30px;
+                    clicked => { UiState.restart-to-update(); }
+                }
                 ToneButton {
                     text: UiState.app-update.checking ? "Checking…" : "Check for updates";
                     icon: Icons.reset;
@@ -520,7 +526,9 @@ export component SettingsPage inherits VerticalLayout {
                     button-height: 30px;
                     enabled: !UiState.app-update.checking
                         && UiState.app-update.stage != UpdateStage.downloading
-                        && UiState.app-update.stage != UpdateStage.ready;
+                        && UiState.app-update.stage != UpdateStage.ready
+                        && UiState.app-update.stage != UpdateStage.installing
+                        && UiState.app-update.stage != UpdateStage.installed;
                     clicked => { UiState.check-for-updates(); }
                 }
             }

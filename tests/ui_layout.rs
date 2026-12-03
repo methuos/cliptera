@@ -1,7 +1,7 @@
 use cliptera::ui::{
     AppModeKind, AppWindow, AutoOptionsView, DockView, EditAssetView, EditClipProps, EditClipView,
     EditKind, EditMusicView, EditOverlayView, EditTextProps, EditTextView, EditUi, NoticeView,
-    QuitView, SubtitleCheck, SubtitleLineView, Theme, ThemeMode, UiState,
+    QuitView, SubtitleCheck, SubtitleLineView, Theme, ThemeMode, UiState, UpdateStage, UpdateView,
 };
 use i_slint_backend_testing::{
     AccessibleRole, ElementHandle, TestingBackend, TestingBackendOptions,
@@ -408,6 +408,76 @@ fn layout_fits_any_window_size() {
         assert!(open.absolute_position().y + open.size().height <= height as f32);
     }
     ui.set_notice(NoticeView::default());
+
+    // An update of Cliptera, at every step: its card's buttons stay in the
+    // window, and while it installs (the password window may be up) it
+    // can't be put away.
+    for (stage, title, action) in [
+        (
+            UpdateStage::Available,
+            "Cliptera 0.1.0 Beta 2 is available",
+            Some("Update"),
+        ),
+        (
+            UpdateStage::Downloading,
+            "Downloading Cliptera 0.1.0 Beta 2",
+            None,
+        ),
+        (
+            UpdateStage::Ready,
+            "Cliptera 0.1.0 Beta 2 is ready",
+            Some("Restart to update"),
+        ),
+        (
+            UpdateStage::Installing,
+            "Installing Cliptera 0.1.0 Beta 2",
+            None,
+        ),
+        (
+            UpdateStage::Installed,
+            "Cliptera 0.1.0 Beta 2 is installed",
+            Some("Restart"),
+        ),
+        (
+            UpdateStage::Failed,
+            "The update didn't work",
+            Some("Try again"),
+        ),
+    ] {
+        ui.set_app_update(UpdateView {
+            card: true,
+            stage,
+            title: title.into(),
+            detail: "Enter your password in the window that opens.".into(),
+            progress: -1.0,
+            installs: true,
+            later: "Later".into(),
+            ..Default::default()
+        });
+        for (width, height) in [(1280, 760), (480, 360)] {
+            window
+                .window()
+                .set_size(slint::LogicalSize::new(width as f32, height as f32));
+            capture(
+                &window.window().take_snapshot().unwrap(),
+                &format!("update-{stage:?}-{width}"),
+            );
+            if let Some(action) = action {
+                let action = button(&window, action);
+                assert!(action.absolute_position().x + action.size().width <= width as f32);
+                assert!(action.absolute_position().y + action.size().height <= height as f32);
+            }
+            let later = ElementHandle::find_by_accessible_label(&window, "Later")
+                .filter(|e| e.accessible_role() == Some(AccessibleRole::Button))
+                .count();
+            assert_eq!(
+                later,
+                usize::from(stage != UpdateStage::Installing),
+                "{stage:?}"
+            );
+        }
+    }
+    ui.set_app_update(UpdateView::default());
 
     // So are the dialogs.
     ui.set_shortcuts_open(true);

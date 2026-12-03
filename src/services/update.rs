@@ -1,7 +1,8 @@
-//! Updates of Cliptera itself: looking for a newer release and fetching
-//! its installer, in the background. Which release is newer is decided by
-//! [`crate::domain::update`]; installing happens after the window closes
-//! (see [`PendingInstall`]).
+//! Updates of Cliptera itself: looking for a newer release, fetching the
+//! file that installs it and, on Linux, installing it, in the background.
+//! Which release is newer is decided by [`crate::domain::update`]. The
+//! Windows installer runs after the window closes, and Cliptera restarts
+//! after it (see [`PendingInstall`]).
 
 use std::path::PathBuf;
 use std::sync::{Arc, Mutex};
@@ -9,7 +10,7 @@ use std::sync::{Arc, Mutex};
 use tokio::task::AbortHandle;
 
 use super::background::{Background, BoxFuture, EventSink, ServiceEvent};
-use crate::domain::update::{Installer, Published};
+use crate::domain::update::{Installer, Package, Published};
 
 #[derive(Debug, Clone, PartialEq)]
 pub enum UpdateEvent {
@@ -19,6 +20,9 @@ pub enum UpdateEvent {
     Progress(Option<f32>),
     /// Where the downloaded and checked installer is.
     Downloaded(Result<PathBuf, String>),
+    /// The update is installed, with the program that starts it; or why it
+    /// isn't.
+    Installed(Result<PathBuf, String>),
 }
 
 /// Reports a download's progress.
@@ -33,6 +37,9 @@ impl UpdateReporter {
 }
 
 pub trait Updater: Send + Sync {
+    /// Which file of a release updates this Cliptera from inside the app;
+    /// `None` where an update is fetched from its release page instead.
+    fn package(&self) -> Option<Package>;
     /// The releases published, as the project's release page lists them.
     fn releases(&self) -> BoxFuture<Result<Vec<Published>, String>>;
     /// Downloads `installer` and checks it against its checksum.
@@ -41,19 +48,24 @@ pub trait Updater: Send + Sync {
         installer: Installer,
         report: UpdateReporter,
     ) -> BoxFuture<Result<PathBuf, String>>;
+    /// Installs a downloaded Linux package while Cliptera is open, and
+    /// answers with the program to start afterwards. (The Windows installer
+    /// runs once Cliptera has closed: see [`Pending::Installer`].)
+    fn install(&self, file: PathBuf) -> BoxFuture<Result<PathBuf, String>>;
 }
 
-/// An update to install once Cliptera has closed.
+/// What `main` does once the window has closed.
 #[derive(Debug, Clone, PartialEq, Eq)]
-pub struct Pending {
-    pub installer: PathBuf,
-    /// Start the new Cliptera afterwards: asked for with Restart to update,
-    /// not when Cliptera was simply closed.
-    pub restart: bool,
+pub enum Pending {
+    /// Runs the downloaded Windows installer. With `restart` (Restart to
+    /// update, not a plain close) it starts the new Cliptera afterwards.
+    Installer { installer: PathBuf, restart: bool },
+    /// Starts `program`: the new Cliptera, installed already.
+    Restart { program: PathBuf },
 }
 
-/// The installer to run once Cliptera has closed. The controller sets it;
-/// `main` takes it after the window is gone.
+/// What to do once Cliptera has closed. The controller sets it; `main`
+/// takes it after the window is gone.
 #[derive(Debug, Clone, Default)]
 pub struct PendingInstall(Arc<Mutex<Option<Pending>>>);
 
@@ -76,31 +88,30 @@ pub struct UpdateService {
     background: Background,
     pending: PendingInstall,
     running: Option<AbortHandle>,
-    installs_itself: bool,
+    package: Option<Package>,
 }
 
 impl UpdateService {
     pub fn new(updater: Arc<dyn Updater>, background: Background, pending: PendingInstall) -> Self {
+        let package = updater.package();
         Self {
             updater,
             background,
             pending,
             running: None,
-            // Only the Windows installer replaces Cliptera from inside the
-            // app; elsewhere an update opens its release page.
-            installs_itself: cfg!(windows),
+            package,
         }
+    }
+
+    /// Which file of a release installs an update here, if Cliptera
+    /// installs updates itself.
+    pub fn package(&self) -> Option<Package> {
+        self.package
     }
 
     /// Whether updates are downloaded and installed from inside the app.
     pub fn installs_itself(&self) -> bool {
-        self.installs_itself
-    }
-
-    /// Lets a test install updates on any system.
-    pub fn installing_itself(mut self, on: bool) -> Self {
-        self.installs_itself = on;
-        self
+        self.package.is_some()
     }
 
     /// Asks for the published releases: answers with [`UpdateEvent::Listed`].
@@ -120,6 +131,16 @@ impl UpdateService {
             .download(installer, UpdateReporter(sink.clone()));
         self.start(async move {
             sink.send(ServiceEvent::Update(UpdateEvent::Downloaded(task.await)));
+        });
+    }
+
+    /// Installs the downloaded Linux package `file`: answers with
+    /// [`UpdateEvent::Installed`].
+    pub fn install(&mut self, file: PathBuf) {
+        let sink = self.background.sink();
+        let task = self.updater.install(file);
+        self.start(async move {
+            sink.send(ServiceEvent::Update(UpdateEvent::Installed(task.await)));
         });
     }
 
@@ -145,6 +166,9 @@ mod tests {
     struct Fixed;
 
     impl Updater for Fixed {
+        fn package(&self) -> Option<Package> {
+            Some(Package::Archive)
+        }
         fn releases(&self) -> BoxFuture<Result<Vec<Published>, String>> {
             Box::pin(async { Err("offline".to_owned()) })
         }
@@ -158,6 +182,9 @@ mod tests {
                 Ok(PathBuf::from("setup.exe"))
             })
         }
+        fn install(&self, file: PathBuf) -> BoxFuture<Result<PathBuf, String>> {
+            Box::pin(async move { Ok(file.with_file_name("cliptera")) })
+        }
     }
 
     #[test]
@@ -165,6 +192,8 @@ mod tests {
         let (_runtime, background, events) = background();
         let mut service =
             UpdateService::new(Arc::new(Fixed), background, PendingInstall::default());
+        assert_eq!(service.package(), Some(Package::Archive));
+        assert!(service.installs_itself());
         let next = || events.recv_timeout(Duration::from_secs(5));
         service.check();
         assert_eq!(
@@ -188,12 +217,19 @@ mod tests {
                 "setup.exe".into()
             ))))
         );
+        service.install("updates/cliptera.tar.gz".into());
+        assert_eq!(
+            next(),
+            Some(ServiceEvent::Update(UpdateEvent::Installed(Ok(
+                "updates/cliptera".into()
+            ))))
+        );
     }
 
     #[test]
     fn the_pending_installer_is_taken_once() {
         let pending = PendingInstall::default();
-        let update = Pending {
+        let update = Pending::Installer {
             installer: "setup.exe".into(),
             restart: false,
         };

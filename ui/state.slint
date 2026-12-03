@@ -151,8 +151,9 @@ export struct NoticeView {
     in-edit: bool,
 }
 
-// How far an update of Cliptera itself has got.
-export enum UpdateStage { none, available, downloading, ready, failed }
+// How far an update of Cliptera itself has got. Installing and installed
+// are Linux's: there it is installed before Cliptera restarts.
+export enum UpdateStage { none, available, downloading, ready, installing, installed, failed }
 
 // An update of Cliptera: the card in the window and the About section.
 export struct UpdateView {
@@ -161,10 +162,14 @@ export struct UpdateView {
     stage: UpdateStage,
     title: string,
     detail: string,
-    // 0 to 1 while downloading; below 0 while the size isn't known.
+    // 0 to 1 while downloading; below 0 while the size isn't known, and
+    // while installing.
     progress: float,
-    // Update installs it here (Windows); elsewhere it opens the release page.
+    // Update installs it from inside the app; where it can't (a build from
+    // source), it opens the release page.
     installs: bool,
+    // What putting the card away means.
+    later: string,
     // Settings > About.
     status: string,
     checking: bool,

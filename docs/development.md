@@ -115,12 +115,24 @@ packaged on Linux and still needs testing on real Windows.
 **Updates.** Cliptera looks for a newer
 [GitHub release](https://github.com/methuos/cliptera/releases) when it starts,
 at most once a day (Settings → About switches this off), and offers it in a
-card. On Windows, **Update** downloads the installer and checks it against the
-SHA-256 GitHub publishes for it; it installs silently as Cliptera closes
-(`setup.exe /S /UPDATE`, plus `/RESTART` after **Restart to update**), keeping
-settings, tools and shortcuts. On other systems the card opens the release
-page. To publish a version: raise `version` in `Cargo.toml`, commit and push,
-then run `bash packaging/release.sh [notes.md]`. It builds the installer,
+card. **Update** downloads the release's file for the way this Cliptera was
+installed (`app_update::installation`) and checks it against the SHA-256
+GitHub publishes for it:
+
+| Installed with | File | Installed by |
+| --- | --- | --- |
+| The Windows installer | `Cliptera-<version>-windows-x64-setup.exe` | Itself, silently, as Cliptera closes (`setup.exe /S /UPDATE`, plus `/RESTART` after **Restart to update**) |
+| The `.deb` (dpkg lists the running `/usr/bin/cliptera`) | `cliptera_<version>_amd64.deb` | **Restart to update**: `pkexec apt-get install` asks for the password, then the new program starts |
+| The `.tar.gz` (a `.cliptera-archive` file beside `bin/`, in a folder the user can write) | `cliptera-<version>-linux-x86_64.tar.gz` | **Restart to update**: unpacked inside the folder and moved over it file by file, the program last; then it starts |
+
+Settings, tools and shortcuts are kept, and the new program starts without the
+environment the old one added for its tools. Anywhere else (a build from
+source, a folder the user can't write to, a Linux without pkexec) the card
+opens the release page instead. A Linux update that fails to install stays
+downloaded, and a notice says why.
+
+**Releases.** To publish a version: raise `version` in `Cargo.toml`, commit and
+push, then run `bash packaging/release.sh [notes.md]`. It builds the installer,
 waits for GitHub's Linux build and tests of the same commit, and creates the
 release (a pre-release for betas) with the installer and the Linux `.deb` and
 `.tar.gz` attached.

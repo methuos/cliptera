@@ -34,7 +34,7 @@ use cliptera::services::render::RenderService;
 use cliptera::services::settings::{MemorySettingsStore, SettingsService, SettingsStore};
 use cliptera::services::source::SourceService;
 use cliptera::services::tools::ToolService;
-use cliptera::services::update::{PendingInstall, UpdateService};
+use cliptera::services::update::{Pending, PendingInstall, UpdateService};
 use cliptera::ui::setup::Setup;
 use cliptera::{ui, AppError, AppResult};
 
@@ -165,13 +165,18 @@ fn run() -> AppResult<()> {
         MpvPlayer::new(background.sink()).map(|player| Box::new(player) as Box<dyn PlaybackBackend>)
     };
 
-    // Newer versions of Cliptera, from its GitHub releases. Installers left
-    // by an earlier update go first.
+    // Newer versions of Cliptera, from its GitHub releases. Files left by
+    // an earlier update go first.
     let pending_install = PendingInstall::default();
     let updates = app_update::updates_dir().map(|dir| {
         app_update::clean_up(&dir);
+        let installation = app_update::installation();
+        match &installation {
+            Some(installation) => tracing::info!("Updates install themselves: {installation:?}"),
+            None => tracing::info!("Updates open their release page: not an installed Cliptera"),
+        }
         UpdateService::new(
-            Arc::new(GitHubUpdater::new(dir)),
+            Arc::new(GitHubUpdater::new(dir, installation)),
             background.clone(),
             pending_install.clone(),
         )
@@ -207,13 +212,22 @@ fn run() -> AppResult<()> {
     // Child processes are spawned with kill-on-drop, so shutting the
     // runtime down also stops any ffprobe or yt-dlp still running.
     runtime.shutdown_timeout(Duration::from_secs(2));
-    // A downloaded update replaces Cliptera now that it has closed, and then
-    // starts the new version.
-    if let Some(update) = pending_install.take() {
-        tracing::info!("Starting the update: {}", update.installer.display());
-        if let Err(error) = app_update::start_installer(&update.installer, update.restart) {
-            tracing::error!("Could not start the update: {error}");
+    // A downloaded Windows installer replaces Cliptera now that it has
+    // closed; a new Cliptera installed already (Linux) starts.
+    match pending_install.take() {
+        Some(Pending::Installer { installer, restart }) => {
+            tracing::info!("Starting the update: {}", installer.display());
+            if let Err(error) = app_update::start_installer(&installer, restart) {
+                tracing::error!("Could not start the update: {error}");
+            }
         }
+        Some(Pending::Restart { program }) => {
+            tracing::info!("Starting the new Cliptera: {}", program.display());
+            if let Err(error) = app_update::start_program(&program) {
+                tracing::error!("Could not start the new Cliptera: {error}");
+            }
+        }
+        None => {}
     }
     result
 }

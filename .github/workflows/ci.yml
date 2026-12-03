@@ -36,6 +36,23 @@ jobs:
         run: cargo +stable build --release --locked
       - name: Package Linux app
         run: bash packaging/build-linux.sh target/release/cliptera dist
+      - name: Check the Linux packages
+        run: |
+          # The archive updates its own folder; the .deb is updated through apt.
+          tar -tzf dist/cliptera-*-linux-x86_64.tar.gz > "$RUNNER_TEMP/archive.txt"
+          grep -q '/\.cliptera-archive$' "$RUNNER_TEMP/archive.txt"
+          dpkg-deb -c dist/cliptera_*_amd64.deb > "$RUNNER_TEMP/deb.txt"
+          if grep -q 'cliptera-archive' "$RUNNER_TEMP/deb.txt"; then
+            echo "::error::The .deb must not have the archive's mark"
+            exit 1
+          fi
+      - name: Install the .deb the way an update does
+        run: |
+          # Cliptera runs this through pkexec. Afterwards dpkg must list the
+          # program: that is how Cliptera knows it may update itself.
+          sudo /usr/bin/apt-get install --yes --no-install-recommends \
+            -o DPkg::Lock::Timeout=120 "$PWD"/dist/cliptera_*_amd64.deb
+          grep -qx /usr/bin/cliptera /var/lib/dpkg/info/cliptera.list
       - uses: actions/upload-artifact@v7
         with:
           name: cliptera-linux

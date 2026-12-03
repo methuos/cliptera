@@ -20,5 +20,5 @@ pub use generated::{
     AppModeKind, AppWindow, AutoOptionsView, CropSnapView, DockView, EditAssetView, EditChoice,
     EditClipProps, EditClipView, EditCommand, EditKind, EditMusicView, EditNumber, EditOverlayView,
     EditTextProps, EditTextView, EditUi, NoticeView, QuitView, SetupWindow, SubtitleCheck,
-    SubtitleLineView, Theme, ThemeMode, UiState,
+    SubtitleLineView, Theme, ThemeMode, UiState, UpdateStage, UpdateView,
 };

@@ -33,7 +33,7 @@ export component UpdateCard inherits Rectangle {
             width: 4px;
             background: root.tone;
         }
-        if root.stage == UpdateStage.downloading: ProgressLine {
+        if root.stage == UpdateStage.downloading || root.stage == UpdateStage.installing: ProgressLine {
             y: parent.height - self.height;
             progress: UiState.app-update.progress;
         }
@@ -47,7 +47,7 @@ export component UpdateCard inherits Rectangle {
             alignment: center;
             Icon {
                 source: root.stage == UpdateStage.failed ? Icons.alert
-                    : root.stage == UpdateStage.ready ? Icons.check
+                    : root.stage == UpdateStage.ready || root.stage == UpdateStage.installed ? Icons.check
                     : Icons.download;
                 tint: root.tone;
                 size: 18px;
@@ -100,6 +100,15 @@ export component UpdateCard inherits Rectangle {
                 clicked => { UiState.restart-to-update(); }
             }
         }
+        if root.stage == UpdateStage.installed: VerticalLayout {
+            alignment: center;
+            ToneButton {
+                text: "Restart";
+                icon: Icons.reset;
+                button-height: 30px;
+                clicked => { UiState.restart-to-update(); }
+            }
+        }
         if root.stage == UpdateStage.failed: VerticalLayout {
             alignment: center;
             ToneButton {
@@ -109,11 +118,12 @@ export component UpdateCard inherits Rectangle {
                 clicked => { UiState.check-for-updates(); }
             }
         }
-        VerticalLayout {
+        // While it installs, the password window may be up.
+        if root.stage != UpdateStage.installing: VerticalLayout {
             alignment: center;
             IconButton {
                 icon: Icons.close;
-                label: root.stage == UpdateStage.ready ? "Later: it installs when Cliptera closes" : "Later";
+                label: UiState.app-update.later;
                 size: 30px;
                 clicked => { UiState.dismiss-update(); }
             }

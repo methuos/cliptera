@@ -11,6 +11,9 @@ sudo apt install ./cliptera_0.1.0_amd64.deb
 cliptera
 ```
 
+Cliptera updates itself from inside the app: apt installs the new `.deb`
+after pkexec asks for the password (the package recommends `pkexec`).
+
 From a source tree, `bash packaging/install-user.sh` installs a build for the
 current user: the program in `~/.local/bin`, its entry in the applications menu and
 **Open with**, and its icon. `bash packaging/install-user.sh --remove` takes them away.
@@ -19,6 +22,9 @@ For the archive, extract it and launch `bin/cliptera`. Install libfontconfig1, l
 libxkbcommon-x11-0 and libwayland-client0 first. An XDG desktop portal or zenity
 provides native file dialogs. The `share/` directory contains the desktop entry
 and application icon for optional installation into `~/.local/share/`.
+Cliptera updates the folder it was unpacked to by itself, when the user may
+write to it. The `.cliptera-archive` file in it allows that; without it, an
+update opens the download page instead.
 
 To build packages locally, from the repository root:
 
@@ -74,5 +80,6 @@ the installer, the `.deb` and the `.tar.gz` attached, each with a `.sha256`.
 The Linux packages come from that CI run on Ubuntu 24.04 rather than from this
 machine, so they start on every system with glibc 2.39 or newer. The `.deb`
 writes a beta as `0.1.0~beta.1`, which Debian sorts before `0.1.0`. Running Cliptera finds the release through the
-GitHub API and offers it; the installer must keep its name
-`Cliptera-<version>-windows-x64-setup.exe` and GitHub's SHA-256 digest.
+GitHub API and offers it. The files must keep their names
+(`Cliptera-<version>-windows-x64-setup.exe`, `cliptera_<version>_amd64.deb`,
+`cliptera-<version>-linux-x86_64.tar.gz`) and GitHub's SHA-256 digests.

@@ -1,10 +1,11 @@
-//! Updates of Cliptera itself: look for a newer release, fetch its
-//! installer, and have it installed once Cliptera closes.
+//! Updates of Cliptera itself: look for a newer release, fetch the file that
+//! installs it, and install it. The Windows installer runs once Cliptera
+//! closes; a Linux package is installed before Cliptera restarts into it.
 
 use std::time::{SystemTime, UNIX_EPOCH};
 
 use super::*;
-use crate::domain::update::{self, UpdateStatus};
+use crate::domain::update::{self, Package, UpdateStatus};
 use crate::services::update::{Pending, UpdateEvent, UpdateService};
 
 /// The Cliptera that is running.
@@ -16,18 +17,26 @@ impl AppController {
         self.updates = Some(updates);
     }
 
+    /// Which file of a release installs an update from inside the app, or
+    /// `None` where an update is fetched from its release page.
+    pub fn update_package(&self) -> Option<Package> {
+        self.updates.as_ref().and_then(UpdateService::package)
+    }
+
     /// Whether an update is installed from inside the app, rather than
     /// fetched from its release page.
     pub fn updates_install_themselves(&self) -> bool {
-        self.updates
-            .as_ref()
-            .is_some_and(UpdateService::installs_itself)
+        self.update_package().is_some()
     }
 
     pub(super) fn check_for_updates(&mut self, automatic: bool) -> Update {
         let busy = matches!(
             self.state.app_update,
-            UpdateStatus::Checking | UpdateStatus::Downloading { .. } | UpdateStatus::Ready { .. }
+            UpdateStatus::Checking
+                | UpdateStatus::Downloading { .. }
+                | UpdateStatus::Ready { .. }
+                | UpdateStatus::Installing { .. }
+                | UpdateStatus::Installed { .. }
         );
         if self.updates.is_none() || busy {
             return Update::Nothing;
@@ -56,8 +65,7 @@ impl AppController {
                 }
                 self.state.app_update = match listed {
                     Ok(published) => {
-                        match update::newest(VERSION, &published, self.updates_install_themselves())
-                        {
+                        match update::newest(VERSION, &published, self.update_package()) {
                             Some(release) => {
                                 tracing::info!("Cliptera {} is available", release.version);
                                 self.state.update_dismissed = false;
@@ -86,18 +94,25 @@ impl AppController {
                     return Update::Nothing;
                 };
                 let release = release.clone();
+                let windows = self.update_package() == Some(Package::WindowsSetup);
                 self.state.app_update = match downloaded {
                     Ok(installer) => {
-                        tracing::info!(
-                            "Cliptera {} installs when Cliptera closes",
-                            release.version
-                        );
-                        // However Cliptera closes from now on.
-                        if let Some(updates) = &self.updates {
-                            updates.pending().set(Some(Pending {
-                                installer: installer.clone(),
-                                restart: false,
-                            }));
+                        if windows {
+                            tracing::info!(
+                                "Cliptera {} installs when Cliptera closes",
+                                release.version
+                            );
+                            // However Cliptera closes from now on.
+                            if let Some(updates) = &self.updates {
+                                updates.pending().set(Some(Pending::Installer {
+                                    installer: installer.clone(),
+                                    restart: false,
+                                }));
+                            }
+                        } else {
+                            // Installed by Restart to update, which may ask
+                            // for the password: never as a surprise.
+                            tracing::info!("Cliptera {} is ready to install", release.version);
                         }
                         UpdateStatus::Ready { release, installer }
                     }
@@ -107,6 +122,42 @@ impl AppController {
                         UpdateStatus::Failed(error)
                     }
                 };
+            }
+            UpdateEvent::Installed(installed) => {
+                let UpdateStatus::Installing { release, installer } = &self.state.app_update else {
+                    return Update::Nothing;
+                };
+                let (release, installer) = (release.clone(), installer.clone());
+                match installed {
+                    Ok(program) => {
+                        tracing::info!(
+                            "Cliptera {} is installed; restarting into it",
+                            release.version
+                        );
+                        if let Some(updates) = &self.updates {
+                            updates.pending().set(Some(Pending::Restart {
+                                program: program.clone(),
+                            }));
+                        }
+                        self.state.app_update = UpdateStatus::Installed { release, program };
+                        return Update::RestartForUpdate;
+                    }
+                    Err(error) => {
+                        // Still downloaded: Restart to update tries again.
+                        self.state.app_update = UpdateStatus::Ready {
+                            release: release.clone(),
+                            installer,
+                        };
+                        self.state.update_dismissed = false;
+                        self.problem(
+                            &format!(
+                                "Cliptera {} wasn't installed",
+                                crate::domain::feedback::version_label(&release.version)
+                            ),
+                            &error,
+                        );
+                    }
+                }
             }
         }
         Update::AppUpdate
@@ -134,19 +185,61 @@ impl AppController {
         }
     }
 
-    /// Makes sure `main` starts the installer once the window has closed;
-    /// the bridge then closes the window the usual way.
+    /// Restarts into the downloaded update. The Windows installer runs
+    /// once the window has closed; a Linux package is installed first, and
+    /// once it is, [`Update::RestartForUpdate`] has the window closed.
+    /// Either way `main` starts what [`Pending`] says after the window is
+    /// gone.
     pub(super) fn restart_to_update(&mut self) -> Update {
-        let UpdateStatus::Ready { installer, .. } = &self.state.app_update else {
+        let before_restart = self
+            .update_package()
+            .is_some_and(Package::installs_before_restart);
+        let Some(updates) = &mut self.updates else {
             return Update::Nothing;
         };
-        if let Some(updates) = &self.updates {
-            updates.pending().set(Some(Pending {
-                installer: installer.clone(),
-                restart: true,
-            }));
+        match &self.state.app_update {
+            UpdateStatus::Ready { release, installer } if before_restart => {
+                tracing::info!("Installing Cliptera {}", release.version);
+                updates.install(installer.clone());
+                self.state.app_update = UpdateStatus::Installing {
+                    release: release.clone(),
+                    installer: installer.clone(),
+                };
+            }
+            UpdateStatus::Ready { installer, .. } => {
+                updates.pending().set(Some(Pending::Installer {
+                    installer: installer.clone(),
+                    restart: true,
+                }));
+            }
+            UpdateStatus::Installed { program, .. } => {
+                updates.pending().set(Some(Pending::Restart {
+                    program: program.clone(),
+                }));
+            }
+            _ => return Update::Nothing,
         }
         Update::AppUpdate
+    }
+
+    /// The window stays open after all, so Cliptera doesn't restart. The
+    /// Windows installer still runs when it closes; a new Cliptera installed
+    /// already starts the next time.
+    pub(super) fn stay_without_restarting(&mut self) {
+        let Some(updates) = &self.updates else {
+            return;
+        };
+        match updates.pending().get() {
+            Some(Pending::Installer {
+                installer,
+                restart: true,
+            }) => updates.pending().set(Some(Pending::Installer {
+                installer,
+                restart: false,
+            })),
+            Some(Pending::Restart { .. }) => updates.pending().set(None),
+            _ => {}
+        }
     }
 
     pub(super) fn show_release_notes(&mut self) -> Update {
@@ -163,7 +256,8 @@ impl AppController {
         }
     }
 
-    /// Whether Cliptera will be updated when it closes.
+    /// Whether something is to happen once the window has closed: an
+    /// installer to run, or a new Cliptera to start.
     pub fn update_pending(&self) -> bool {
         self.updates
             .as_ref()

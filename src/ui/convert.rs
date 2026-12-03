@@ -898,9 +898,12 @@ pub fn notice_view(state: &AppState) -> ui::NoticeView {
 }
 
 /// An update of Cliptera, for its card and the About section.
-pub fn update_view(state: &AppState, installs: bool) -> ui::UpdateView {
+pub fn update_view(
+    state: &AppState,
+    package: Option<crate::domain::update::Package>,
+) -> ui::UpdateView {
     use crate::domain::feedback::version_label;
-    use crate::domain::update::UpdateStatus;
+    use crate::domain::update::{Package, UpdateStatus};
 
     let named = |version: &str| format!("Cliptera {}", version_label(version));
     let (stage, title, detail, progress, status) = match &state.app_update {
@@ -928,7 +931,7 @@ pub fn update_view(state: &AppState, installs: bool) -> ui::UpdateView {
         UpdateStatus::Available(release) => (
             ui::UpdateStage::Available,
             format!("{} is available", named(&release.version)),
-            if installs {
+            if package.is_some() {
                 "Update downloads it in the background; you keep working.".to_owned()
             } else {
                 "Get it from its release page.".to_owned()
@@ -953,10 +956,41 @@ pub fn update_view(state: &AppState, installs: bool) -> ui::UpdateView {
         UpdateStatus::Ready { release, .. } => (
             ui::UpdateStage::Ready,
             format!("{} is ready", named(&release.version)),
-            "Restart Cliptera to finish updating. Your settings are kept.".to_owned(),
+            match package {
+                Some(Package::Deb) => {
+                    "Restart Cliptera to install it. It asks for your password.".to_owned()
+                }
+                _ => "Restart Cliptera to finish updating. Your settings are kept.".to_owned(),
+            },
+            1.0,
+            match package {
+                Some(Package::Deb | Package::Archive) => format!(
+                    "{} is downloaded. Restart Cliptera to install it.",
+                    named(&release.version)
+                ),
+                _ => format!(
+                    "{} installs when Cliptera restarts.",
+                    named(&release.version)
+                ),
+            },
+        ),
+        UpdateStatus::Installing { release, .. } => (
+            ui::UpdateStage::Installing,
+            format!("Installing {}", named(&release.version)),
+            match package {
+                Some(Package::Deb) => "Enter your password in the window that opens.".to_owned(),
+                _ => "Cliptera restarts in a moment.".to_owned(),
+            },
+            -1.0,
+            format!("Installing {}…", named(&release.version)),
+        ),
+        UpdateStatus::Installed { release, .. } => (
+            ui::UpdateStage::Installed,
+            format!("{} is installed", named(&release.version)),
+            "Restart Cliptera to use it. Your settings are kept.".to_owned(),
             1.0,
             format!(
-                "{} installs when Cliptera restarts.",
+                "{} is installed. Restart Cliptera to use it.",
                 named(&release.version)
             ),
         ),
@@ -968,13 +1002,21 @@ pub fn update_view(state: &AppState, installs: bool) -> ui::UpdateView {
             format!("Couldn't update: {error}"),
         ),
     };
+    let later = match (&stage, package) {
+        (ui::UpdateStage::Ready, Some(Package::WindowsSetup)) => {
+            "Later: it installs when Cliptera closes"
+        }
+        (ui::UpdateStage::Installed, _) => "Later: the new version starts next time",
+        _ => "Later",
+    };
     ui::UpdateView {
         card: stage != ui::UpdateStage::None && !state.update_dismissed,
         stage,
         title: title.into(),
         detail: detail.into(),
         progress,
-        installs,
+        installs: package.is_some(),
+        later: later.into(),
         status: status.into(),
         checking: state.app_update == UpdateStatus::Checking,
         automatic: state.settings.updates.automatic,

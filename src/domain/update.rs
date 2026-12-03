@@ -1,5 +1,6 @@
 //! Updates of Cliptera itself: which published release is newer than the
-//! one running, and how far an update has got.
+//! one running, which of its files installs it here, and how far an update
+//! has got.
 
 use std::path::PathBuf;
 
@@ -29,16 +30,60 @@ pub struct PublishedAsset {
     pub digest: Option<String>,
 }
 
+/// The file of a release that updates this Cliptera from inside the app.
+/// Which one depends on how Cliptera was installed.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum Package {
+    /// The Windows installer. It runs once Cliptera has closed.
+    WindowsSetup,
+    /// The Debian package (Ubuntu, Debian, Linux Mint). apt installs it,
+    /// after asking for the password, before Cliptera restarts.
+    Deb,
+    /// The Linux archive. It is unpacked over the folder Cliptera runs from
+    /// before Cliptera restarts.
+    Archive,
+}
+
+impl Package {
+    /// The file's name for `version`, as the build scripts write it.
+    pub fn file_name(self, version: &str) -> String {
+        let arch = std::env::consts::ARCH;
+        match self {
+            Package::WindowsSetup => format!("Cliptera-{version}-windows-x64-setup.exe"),
+            Package::Deb => format!("cliptera_{version}_{}.deb", debian_arch(arch)),
+            Package::Archive => format!("cliptera-{version}-linux-{arch}.tar.gz"),
+        }
+    }
+
+    /// Whether it is installed while Cliptera is still open, just before it
+    /// restarts. The Windows installer can only replace Cliptera once it
+    /// has closed.
+    pub fn installs_before_restart(self) -> bool {
+        self != Package::WindowsSetup
+    }
+}
+
+/// Debian's name for a processor architecture.
+fn debian_arch(arch: &str) -> &str {
+    match arch {
+        "x86_64" => "amd64",
+        "aarch64" => "arm64",
+        other => other,
+    }
+}
+
 /// A newer Cliptera that can be offered.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct Release {
     /// `0.1.0-beta.2`.
     pub version: String,
     pub page: String,
-    /// The Windows installer, when the release has a usable one.
+    /// The file that installs it here, when the release has a usable one.
     pub installer: Option<Installer>,
 }
 
+/// A release's file that installs it: the Windows installer, the .deb or
+/// the archive.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct Installer {
     pub name: String,
@@ -60,10 +105,22 @@ pub enum UpdateStatus {
         /// 0.0 to 1.0, when the size is known.
         fraction: Option<f32>,
     },
-    /// Downloaded and checked: installs when Cliptera closes.
+    /// Downloaded and checked. The Windows installer runs when Cliptera
+    /// closes; a Linux package is installed by Restart to update.
     Ready {
         release: Release,
         installer: PathBuf,
+    },
+    /// A Linux package is being installed, before Cliptera restarts.
+    Installing {
+        release: Release,
+        installer: PathBuf,
+    },
+    /// Installed: `program` is the new Cliptera, started when this one
+    /// restarts.
+    Installed {
+        release: Release,
+        program: PathBuf,
     },
     Failed(String),
 }
@@ -74,21 +131,19 @@ impl UpdateStatus {
         match self {
             UpdateStatus::Available(release)
             | UpdateStatus::Downloading { release, .. }
-            | UpdateStatus::Ready { release, .. } => Some(release),
+            | UpdateStatus::Ready { release, .. }
+            | UpdateStatus::Installing { release, .. }
+            | UpdateStatus::Installed { release, .. } => Some(release),
             _ => None,
         }
     }
 }
 
-/// The Windows installer's name for `version`, as the build script writes it.
-pub fn installer_name(version: &str) -> String {
-    format!("Cliptera-{version}-windows-x64-setup.exe")
-}
-
 /// The newest release above `current`, or `None` if `current` is the newest.
-/// With `need_installer`, releases without a usable Windows installer are
-/// passed over: they can't be installed from inside the app.
-pub fn newest(current: &str, published: &[Published], need_installer: bool) -> Option<Release> {
+/// With a `package`, releases without a usable file of that kind are passed
+/// over: they can't be installed from inside the app. Without one, any newer
+/// release is offered, to open its page.
+pub fn newest(current: &str, published: &[Published], package: Option<Package>) -> Option<Release> {
     let current = Version::parse(current).ok()?;
     published
         .iter()
@@ -100,7 +155,8 @@ pub fn newest(current: &str, published: &[Published], need_installer: bool) -> O
         .filter(|(version, _)| *version > current)
         .map(|(version, release)| {
             let version_text = version.to_string();
-            let installer = installer_in(&version_text, &release.assets);
+            let installer =
+                package.and_then(|package| installer_in(package, &version_text, &release.assets));
             (
                 version,
                 Release {
@@ -110,15 +166,15 @@ pub fn newest(current: &str, published: &[Published], need_installer: bool) -> O
                 },
             )
         })
-        .filter(|(_, release)| !need_installer || release.installer.is_some())
+        .filter(|(_, release)| package.is_none() || release.installer.is_some())
         .max_by(|(a, _), (b, _)| a.cmp(b))
         .map(|(_, release)| release)
 }
 
-/// The release's Windows installer, if it is named, hosted and checksummed
-/// as Cliptera's own.
-fn installer_in(version: &str, assets: &[PublishedAsset]) -> Option<Installer> {
-    let name = installer_name(version);
+/// The release's file of the `package` kind, if it is named, hosted and
+/// checksummed as Cliptera's own.
+fn installer_in(package: Package, version: &str, assets: &[PublishedAsset]) -> Option<Installer> {
+    let name = package.file_name(version);
     let origin = format!("https://github.com/{REPOSITORY}/releases/download/");
     let asset = assets.iter().find(|asset| asset.name == name)?;
     let sha256 = asset.digest.as_deref()?.strip_prefix("sha256:")?;
@@ -142,21 +198,24 @@ mod tests {
 
     const SUM: &str = "0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef";
 
+    const WINDOWS: Option<Package> = Some(Package::WindowsSetup);
+
+    fn asset(tag: &str, package: Package) -> PublishedAsset {
+        let name = package.file_name(tag.trim_start_matches('v'));
+        PublishedAsset {
+            url: format!("https://github.com/methuos/cliptera/releases/download/{tag}/{name}"),
+            name,
+            digest: Some(format!("sha256:{SUM}")),
+        }
+    }
+
     fn release(tag: &str, with_installer: bool) -> Published {
-        let version = tag.trim_start_matches('v');
-        let name = installer_name(version);
         Published {
             tag: tag.into(),
             draft: false,
             page: format!("https://github.com/methuos/cliptera/releases/tag/{tag}"),
             assets: if with_installer {
-                vec![PublishedAsset {
-                    url: format!(
-                        "https://github.com/methuos/cliptera/releases/download/{tag}/{name}"
-                    ),
-                    name,
-                    digest: Some(format!("sha256:{SUM}")),
-                }]
+                vec![asset(tag, Package::WindowsSetup)]
             } else {
                 Vec::new()
             },
@@ -170,13 +229,13 @@ mod tests {
             release("v0.1.0-beta.10", true),
             release("v0.1.0-beta.2", true),
         ];
-        let offered = newest("0.1.0-beta.1", &list, true).unwrap();
+        let offered = newest("0.1.0-beta.1", &list, WINDOWS).unwrap();
         assert_eq!(offered.version, "0.1.0-beta.10");
         assert_eq!(offered.installer.unwrap().sha256, SUM);
         // A final release comes after its betas.
         let list = [release("v0.1.0-beta.3", true), release("v0.1.0", true)];
         assert_eq!(
-            newest("0.1.0-beta.2", &list, true).unwrap().version,
+            newest("0.1.0-beta.2", &list, WINDOWS).unwrap().version,
             "0.1.0"
         );
     }
@@ -184,9 +243,9 @@ mod tests {
     #[test]
     fn the_same_or_an_older_version_is_not_offered() {
         let list = [release("v0.1.0-beta.1", true), release("v0.0.9", true)];
-        assert_eq!(newest("0.1.0-beta.1", &list, true), None);
+        assert_eq!(newest("0.1.0-beta.1", &list, WINDOWS), None);
         assert_eq!(
-            newest("0.1.0", &[release("v0.1.0-beta.5", true)], true),
+            newest("0.1.0", &[release("v0.1.0-beta.5", true)], WINDOWS),
             None
         );
     }
@@ -201,7 +260,7 @@ mod tests {
             release("v0.1.0-beta.2", true),
         ];
         assert_eq!(
-            newest("0.1.0-beta.1", &list, true).unwrap().version,
+            newest("0.1.0-beta.1", &list, WINDOWS).unwrap().version,
             "0.1.0-beta.2"
         );
     }
@@ -210,11 +269,11 @@ mod tests {
     fn only_a_checksummed_installer_from_this_repository_is_used() {
         let bare = release("v0.1.0-beta.2", false);
         assert_eq!(
-            newest("0.1.0-beta.1", std::slice::from_ref(&bare), true),
+            newest("0.1.0-beta.1", std::slice::from_ref(&bare), WINDOWS),
             None
         );
         // Without an installer it can still be shown, to open its page.
-        let shown = newest("0.1.0-beta.1", &[bare], false).unwrap();
+        let shown = newest("0.1.0-beta.1", &[bare], None).unwrap();
         assert_eq!(shown.installer, None);
 
         let mut elsewhere = release("v0.1.0-beta.2", true);
@@ -224,8 +283,54 @@ mod tests {
         let mut renamed = release("v0.1.0-beta.2", true);
         renamed.assets[0].name = "setup.exe".into();
         for odd in [elsewhere, unsummed, renamed] {
-            assert_eq!(newest("0.1.0-beta.1", &[odd], true), None);
+            assert_eq!(newest("0.1.0-beta.1", &[odd], WINDOWS), None);
         }
+    }
+
+    #[test]
+    fn each_kind_of_installation_takes_its_own_file() {
+        let mut all = release("v0.1.0-beta.2", true);
+        all.assets.push(asset("v0.1.0-beta.2", Package::Deb));
+        all.assets.push(asset("v0.1.0-beta.2", Package::Archive));
+        for package in [Package::WindowsSetup, Package::Deb, Package::Archive] {
+            let offered = newest("0.1.0-beta.1", std::slice::from_ref(&all), Some(package));
+            let installer = offered.and_then(|release| release.installer).unwrap();
+            assert_eq!(installer.name, package.file_name("0.1.0-beta.2"));
+            assert!(installer.url.ends_with(&installer.name));
+        }
+        // A release with only the Windows installer can't update Linux.
+        let windows_only = release("v0.1.0-beta.2", true);
+        for package in [Package::Deb, Package::Archive] {
+            assert_eq!(
+                newest(
+                    "0.1.0-beta.1",
+                    std::slice::from_ref(&windows_only),
+                    Some(package)
+                ),
+                None
+            );
+        }
+        assert!(!Package::WindowsSetup.installs_before_restart());
+        assert!(Package::Deb.installs_before_restart());
+        assert!(Package::Archive.installs_before_restart());
+    }
+
+    #[test]
+    #[cfg(target_arch = "x86_64")]
+    fn package_names_match_the_build_scripts() {
+        assert_eq!(
+            Package::WindowsSetup.file_name("0.1.0-beta.2"),
+            "Cliptera-0.1.0-beta.2-windows-x64-setup.exe"
+        );
+        assert_eq!(
+            Package::Deb.file_name("0.1.0-beta.2"),
+            "cliptera_0.1.0-beta.2_amd64.deb"
+        );
+        assert_eq!(
+            Package::Archive.file_name("0.1.0-beta.2"),
+            "cliptera-0.1.0-beta.2-linux-x86_64.tar.gz"
+        );
+        assert_eq!(debian_arch("aarch64"), "arm64");
     }
 
     #[test]

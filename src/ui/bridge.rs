@@ -908,6 +908,10 @@ impl Bridge {
             // Synced below, by what changed.
             Update::Edit | Update::EditPosition | Update::Notice => {}
             Update::AppUpdate => self.sync_update(&window),
+            Update::RestartForUpdate => {
+                self.sync_update(&window);
+                self.ask_to_close();
+            }
             Update::Render => {
                 self.sync_render(&window);
                 self.sync_studio(&window);
@@ -985,7 +989,7 @@ impl Bridge {
             .global::<UiState>()
             .set_app_update(convert::update_view(
                 controller.state(),
-                controller.updates_install_themselves(),
+                controller.update_package(),
             ));
     }
 

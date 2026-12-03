@@ -59,7 +59,8 @@ Facebook** and many other sites, and with video files on your computer.
   saved the next time Cliptera starts.
 - **Private.** No account and no uploads. Even subtitles are made on your
   computer.
-- **Updates itself.** On Windows, new versions install from inside the app.
+- **Updates itself.** New versions install from inside the app, on Windows and
+  Linux.
 - **Your look.** Light, Dark and four colour themes.
 
 ## Install
@@ -132,14 +133,24 @@ game in a vertical video.
 
 ## Updates
 
-Cliptera checks for a new version when it starts, at most once a day.
+Cliptera checks for a new version when it starts, at most once a day. When one
+is out, a message appears in the window:
 
-- **Windows:** press **Update**. Cliptera downloads the new version, checks it,
-  and installs it when you restart. Your settings and tools are kept.
-- **Linux:** Cliptera tells you that a new version is out and opens its download
-  page. Install it the same way as the first time.
+1. Press **Update**. Cliptera downloads the new version and checks that it
+   arrived complete. You can keep working meanwhile.
+2. Press **Restart to update**. Cliptera installs the new version and starts
+   again. Your settings and tools are kept.
+
+On Ubuntu, Debian and Linux Mint, Cliptera asks for your password before it
+installs, because the `.deb` is installed for the whole computer. The
+`.tar.gz` version updates its own folder and needs no password.
 
 To check now, or to turn the automatic check off, open **Settings → About**.
+
+> [!TIP]
+> On Linux, version 0.1.0 Beta 1 can only open the download page. Install the
+> next version the same way as the first time; after that, Cliptera updates
+> itself.
 
 ## Privacy
 

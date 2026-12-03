@@ -659,6 +659,37 @@ fn has_filter(listing: &str, name: &str) -> bool {
         .lines()
         .any(|line| line.split_whitespace().nth(1) == Some(name))
 }
+
+/// Takes out of `command`'s environment what [`ManagedTools::launch_with_runtime`]
+/// and [`ManagedTools::activate`] added to this process's, so that the
+/// program starts as it would from the desktop: the new Cliptera after an
+/// update. It then sets up the tools itself.
+pub(crate) fn without_runtime(command: &mut std::process::Command) {
+    command.env_remove("CLIPTERA_MANAGED_CHILD");
+    let Ok(root) = tools_root() else {
+        return;
+    };
+    for key in ["PATH", "LD_LIBRARY_PATH", "CLIPTERA_MPV_LIBRARY"] {
+        if let Some(value) = std::env::var_os(key) {
+            match outside(&value, &root) {
+                Some(kept) => command.env(key, kept),
+                None => command.env_remove(key),
+            };
+        }
+    }
+}
+
+/// The paths of `list` that aren't inside `root`, or `None` if none is.
+fn outside(list: &std::ffi::OsStr, root: &Path) -> Option<std::ffi::OsString> {
+    let kept: Vec<PathBuf> = std::env::split_paths(list)
+        .filter(|path| !path.starts_with(root))
+        .collect();
+    if kept.is_empty() {
+        return None;
+    }
+    std::env::join_paths(kept).ok()
+}
+
 fn runtime_environment(
     command: &mut std::process::Command,
     bins: &[PathBuf],
@@ -920,6 +951,37 @@ fn replace_folder(new: &Path, target: &Path) -> Result<(), String> {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn a_restarted_cliptera_leaves_the_tools_runtime_out() {
+        let root = Path::new("/home/me/.local/share/cliptera/tools");
+        let path = std::env::join_paths([
+            "/home/me/.local/share/cliptera/tools/env/bin",
+            "/usr/local/bin",
+            "/usr/bin",
+        ])
+        .unwrap();
+        assert_eq!(
+            outside(&path, root),
+            Some(std::env::join_paths(["/usr/local/bin", "/usr/bin"]).unwrap())
+        );
+        assert_eq!(
+            outside(
+                std::ffi::OsStr::new("/home/me/.local/share/cliptera/tools/env/lib/libmpv.so.2"),
+                root
+            ),
+            None
+        );
+        // A folder that only starts with the same letters stays.
+        assert_eq!(
+            outside(
+                std::ffi::OsStr::new("/home/me/.local/share/cliptera/tools-old"),
+                root
+            ),
+            Some("/home/me/.local/share/cliptera/tools-old".into())
+        );
+    }
+
     #[test]
     fn the_newest_windows_ffmpeg_release_build_is_chosen() {
         let assets: Vec<Asset> = [

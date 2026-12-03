@@ -200,6 +200,9 @@ pub enum Update {
     Notice,
     /// Where an update of Cliptera stands.
     AppUpdate,
+    /// The new Cliptera is installed: close the window, asking first about
+    /// work that closing would interrupt, so that it starts.
+    RestartForUpdate,
     /// One event was appended; `evicted` is true if the oldest was dropped.
     LogAppended {
         evicted: bool,

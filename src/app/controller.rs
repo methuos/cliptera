@@ -486,6 +486,7 @@ impl AppController {
             }
             Action::StayOpen => {
                 self.state.quit_when_saved = false;
+                self.stay_without_restarting();
                 Update::Source
             }
             Action::RetryPreview => self.retry_preview(),
@@ -3707,9 +3708,12 @@ mod tests {
     }
 
     /// Never answers by itself: each test sends the updater's events.
-    struct SilentUpdater;
+    struct SilentUpdater(Option<crate::domain::update::Package>);
 
     impl crate::services::update::Updater for SilentUpdater {
+        fn package(&self) -> Option<crate::domain::update::Package> {
+            self.0
+        }
         fn releases(
             &self,
         ) -> crate::services::background::BoxFuture<
@@ -3724,10 +3728,19 @@ mod tests {
         ) -> crate::services::background::BoxFuture<Result<PathBuf, String>> {
             Box::pin(std::future::pending())
         }
+        fn install(
+            &self,
+            _file: PathBuf,
+        ) -> crate::services::background::BoxFuture<Result<PathBuf, String>> {
+            Box::pin(std::future::pending())
+        }
     }
 
+    const WINDOWS: Option<crate::domain::update::Package> =
+        Some(crate::domain::update::Package::WindowsSetup);
+
     fn update_harness(
-        installs: bool,
+        package: Option<crate::domain::update::Package>,
     ) -> (
         Harness,
         crate::services::update::PendingInstall,
@@ -3737,10 +3750,11 @@ mod tests {
         let mut h = online_harness(FakeBackend::returning(Ok(sample_info())));
         let (runtime, bg, _events) = background();
         let pending = PendingInstall::default();
-        h.controller.set_updates(
-            UpdateService::new(Arc::new(SilentUpdater), bg, pending.clone())
-                .installing_itself(installs),
-        );
+        h.controller.set_updates(UpdateService::new(
+            Arc::new(SilentUpdater(package)),
+            bg,
+            pending.clone(),
+        ));
         (h, pending, runtime)
     }
 
@@ -3749,24 +3763,28 @@ mod tests {
             .dispatch(Action::Service(ServiceEvent::Update(event)))
     }
 
+    /// Releases with the files for every kind of installation.
     fn listed(h: &mut Harness, tags: &[&str]) -> Update {
-        use crate::domain::update::{installer_name, Published, PublishedAsset};
+        use crate::domain::update::{Package, Published, PublishedAsset};
         let published = tags
             .iter()
-            .map(|tag| {
-                let name = installer_name(tag.trim_start_matches('v'));
-                Published {
-                    tag: (*tag).into(),
-                    draft: false,
-                    page: format!("https://github.com/methuos/cliptera/releases/tag/{tag}"),
-                    assets: vec![PublishedAsset {
-                        url: format!(
-                            "https://github.com/methuos/cliptera/releases/download/{tag}/{name}"
-                        ),
-                        name,
-                        digest: Some(format!("sha256:{}", "ab".repeat(32))),
-                    }],
-                }
+            .map(|tag| Published {
+                tag: (*tag).into(),
+                draft: false,
+                page: format!("https://github.com/methuos/cliptera/releases/tag/{tag}"),
+                assets: [Package::WindowsSetup, Package::Deb, Package::Archive]
+                    .into_iter()
+                    .map(|package| {
+                        let name = package.file_name(tag.trim_start_matches('v'));
+                        PublishedAsset {
+                            url: format!(
+                                "https://github.com/methuos/cliptera/releases/download/{tag}/{name}"
+                            ),
+                            name,
+                            digest: Some(format!("sha256:{}", "ab".repeat(32))),
+                        }
+                    })
+                    .collect(),
             })
             .collect();
         update_event(
@@ -3779,7 +3797,7 @@ mod tests {
     fn a_newer_cliptera_is_fetched_and_installs_when_it_closes() {
         use crate::domain::update::UpdateStatus;
         use crate::services::update::UpdateEvent;
-        let (mut h, pending, _runtime) = update_harness(true);
+        let (mut h, pending, _runtime) = update_harness(WINDOWS);
         assert_eq!(
             h.controller
                 .dispatch(Action::CheckForUpdates { automatic: false }),
@@ -3793,6 +3811,10 @@ mod tests {
             panic!("{:?}", h.controller.state().app_update);
         };
         assert_eq!(release.version, "9.0.0");
+        assert!(release
+            .installer
+            .as_ref()
+            .is_some_and(|file| file.name.ends_with("-setup.exe")));
 
         assert_eq!(
             h.controller.dispatch(Action::InstallUpdate),
@@ -3812,7 +3834,7 @@ mod tests {
         ));
         // Put away or not, it installs once Cliptera closes.
         let installs = |restart| {
-            Some(crate::services::update::Pending {
+            Some(crate::services::update::Pending::Installer {
                 installer: "setup.exe".into(),
                 restart,
             })
@@ -3835,12 +3857,118 @@ mod tests {
                 .dispatch(Action::CheckForUpdates { automatic: false }),
             Update::Nothing
         );
+        // Kept open after all (work was running): it still installs when
+        // Cliptera closes, but doesn't start it again.
+        h.controller.dispatch(Action::StayOpen);
+        assert_eq!(pending.get(), installs(false));
+    }
+
+    #[test]
+    fn on_linux_the_update_is_installed_before_cliptera_restarts() {
+        use crate::domain::update::{Package, UpdateStatus};
+        use crate::services::update::{Pending, UpdateEvent};
+        let (mut h, pending, _runtime) = update_harness(Some(Package::Deb));
+        h.controller
+            .dispatch(Action::CheckForUpdates { automatic: false });
+        listed(&mut h, &["v9.0.0"]);
+        let UpdateStatus::Available(release) = &h.controller.state().app_update else {
+            panic!("{:?}", h.controller.state().app_update);
+        };
+        assert_eq!(
+            release.installer.as_ref().map(|file| file.name.as_str()),
+            Some(Package::Deb.file_name("9.0.0").as_str())
+        );
+        h.controller.dispatch(Action::InstallUpdate);
+        update_event(&mut h, UpdateEvent::Downloaded(Ok("cliptera.deb".into())));
+        assert!(matches!(
+            h.controller.state().app_update,
+            UpdateStatus::Ready { .. }
+        ));
+        // Closing doesn't install it: that may ask for the password.
+        assert_eq!(pending.get(), None);
+
+        assert_eq!(
+            h.controller.dispatch(Action::RestartToUpdate),
+            Update::AppUpdate
+        );
+        assert!(matches!(
+            h.controller.state().app_update,
+            UpdateStatus::Installing { .. }
+        ));
+        assert!(!h.controller.update_pending(), "not before it is installed");
+        assert_eq!(
+            h.controller
+                .dispatch(Action::CheckForUpdates { automatic: false }),
+            Update::Nothing
+        );
+
+        assert_eq!(
+            update_event(
+                &mut h,
+                UpdateEvent::Installed(Ok("/usr/bin/cliptera".into()))
+            ),
+            Update::RestartForUpdate
+        );
+        let restart = Some(Pending::Restart {
+            program: "/usr/bin/cliptera".into(),
+        });
+        assert_eq!(pending.get(), restart);
+        assert!(matches!(
+            h.controller.state().app_update,
+            UpdateStatus::Installed { .. }
+        ));
+        // Kept open after all: no restart when it closes later; Restart
+        // asks again.
+        h.controller.dispatch(Action::StayOpen);
+        assert_eq!(pending.get(), None);
+        assert_eq!(
+            h.controller.dispatch(Action::RestartToUpdate),
+            Update::AppUpdate
+        );
+        assert_eq!(pending.get(), restart);
+    }
+
+    #[test]
+    fn a_linux_update_that_is_not_installed_says_why_and_can_be_tried_again() {
+        use crate::domain::update::{Package, UpdateStatus};
+        use crate::services::update::UpdateEvent;
+        let (mut h, pending, _runtime) = update_harness(Some(Package::Archive));
+        h.controller
+            .dispatch(Action::CheckForUpdates { automatic: false });
+        listed(&mut h, &["v9.0.0-beta.2"]);
+        h.controller.dispatch(Action::InstallUpdate);
+        update_event(
+            &mut h,
+            UpdateEvent::Downloaded(Ok("cliptera.tar.gz".into())),
+        );
+        h.controller.dispatch(Action::DismissUpdate);
+        h.controller.dispatch(Action::RestartToUpdate);
+        let why = "Couldn't replace /opt/cliptera/bin/cliptera: Permission denied";
+        assert_eq!(
+            update_event(&mut h, UpdateEvent::Installed(Err(why.into()))),
+            Update::AppUpdate
+        );
+        let UpdateStatus::Ready { installer, .. } = &h.controller.state().app_update else {
+            panic!("{:?}", h.controller.state().app_update);
+        };
+        assert_eq!(installer, &PathBuf::from("cliptera.tar.gz"));
+        assert!(!h.controller.state().update_dismissed, "the card is back");
+        let notice = h.controller.state().notice.clone().unwrap();
+        assert_eq!(notice.kind, NoticeKind::Problem);
+        assert_eq!(notice.title, "Cliptera 9.0.0 Beta 2 wasn't installed");
+        assert_eq!(notice.detail, why);
+        assert_eq!(pending.get(), None);
+        h.controller.dispatch(Action::RestartToUpdate);
+        assert!(matches!(
+            h.controller.state().app_update,
+            UpdateStatus::Installing { .. }
+        ));
     }
 
     #[test]
     fn the_newest_cliptera_is_not_offered_anything() {
         use crate::domain::update::UpdateStatus;
-        let (mut h, pending, _runtime) = update_harness(true);
+        let (mut h, pending, _runtime) = update_harness(WINDOWS);
         h.controller
             .dispatch(Action::CheckForUpdates { automatic: false });
         listed(
@@ -3861,7 +3989,7 @@ mod tests {
 
     #[test]
     fn where_cliptera_cannot_install_itself_the_release_page_opens() {
-        let (mut h, pending, _runtime) = update_harness(false);
+        let (mut h, pending, _runtime) = update_harness(None);
         h.controller
             .dispatch(Action::CheckForUpdates { automatic: false });
         listed(&mut h, &["v9.0.0"]);
@@ -3882,7 +4010,7 @@ mod tests {
     fn automatic_checks_are_daily_quiet_and_can_be_switched_off() {
         use crate::domain::update::UpdateStatus;
         use crate::services::update::UpdateEvent;
-        let (mut h, _pending, _runtime) = update_harness(true);
+        let (mut h, _pending, _runtime) = update_harness(WINDOWS);
         let automatic = Action::CheckForUpdates { automatic: true };
         assert_eq!(h.controller.dispatch(automatic.clone()), Update::AppUpdate);
         // Offline at start: nothing to tell.
@@ -3906,7 +4034,7 @@ mod tests {
         assert!(!h.controller.state().settings.updates.automatic);
 
         // Switched off, a start never looks, even the first one.
-        let (mut h, _pending, _runtime) = update_harness(true);
+        let (mut h, _pending, _runtime) = update_harness(WINDOWS);
         h.controller.dispatch(Action::SetAutomaticUpdates(false));
         assert_eq!(h.controller.state().settings.updates.last_check, None);
         assert_eq!(h.controller.dispatch(automatic), Update::Nothing);
