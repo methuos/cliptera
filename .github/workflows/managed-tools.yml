@@ -30,8 +30,10 @@ jobs:
       - name: Linux GUI build dependencies
         if: runner.os == 'Linux'
         run: |
-          sudo apt-get update
-          sudo apt-get install -y pkg-config libfontconfig-dev libfreetype-dev libxkbcommon-dev libxkbcommon-x11-0 libwayland-dev libx11-dev libxcb-shape0-dev libxcb-xfixes0-dev
+          # A stalled mirror connection is dropped and tried again.
+          apt="-o Acquire::Retries=5 -o Acquire::http::Timeout=30"
+          sudo apt-get $apt update
+          sudo apt-get $apt install -y pkg-config libfontconfig-dev libfreetype-dev libxkbcommon-dev libxkbcommon-x11-0 libwayland-dev libx11-dev libxcb-shape0-dev libxcb-xfixes0-dev
       - name: Rust
         run: rustup toolchain install stable --profile minimal
       - name: Build native app
