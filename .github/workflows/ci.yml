@@ -28,7 +28,7 @@ jobs:
       - name: Clippy
         run: cargo +stable clippy --locked --all-targets -- -D warnings
       - name: Unit, media and UI tests
-        run: cargo +stable test --locked
+        run: cargo +stable test --locked --no-fail-fast
       - name: Release build
         run: cargo +stable build --release --locked
       - name: Package Linux app

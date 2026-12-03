@@ -61,7 +61,7 @@ jobs:
           if os.name != 'nt':
               key = 'DYLD_LIBRARY_PATH' if env['RUNNER_OS'] == 'macOS' else 'LD_LIBRARY_PATH'
               env[key] = str(Path(env['CLIPTERA_TOOLS_DIR'])/'env/lib')
-          subprocess.run(['cargo', '+stable', 'test', '--locked'], env=env, check=True)
+          subprocess.run(['cargo', '+stable', 'test', '--locked', '--no-fail-fast'], env=env, check=True)
       - name: Offline startup reuses current installation
         shell: bash
         env:
