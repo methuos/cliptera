@@ -627,7 +627,7 @@ fn loading_interactions(window: &AppWindow, modes: &RefCell<Vec<AppModeKind>>) {
     let ui = window.global::<UiState>();
     let screen = || ElementHandle::find_by_element_id(window, "AppWindow::loading").count();
     assert_eq!(screen(), 0, "only while Cliptera starts");
-    ui.set_version("0.1.0 Beta 1.2".into());
+    ui.set_version("0.1.0".into());
     ui.set_loading(LoadingView {
         shown: true,
         leaving: false,
@@ -644,7 +644,7 @@ fn loading_interactions(window: &AppWindow, modes: &RefCell<Vec<AppModeKind>>) {
         AccessibleRole::ProgressIndicator,
     );
     assert_eq!(bar.accessible_value().as_deref(), Some("40"));
-    for text in ["Starting Cliptera…", "0.1.0 Beta 1.2"] {
+    for text in ["Starting Cliptera…", "0.1.0"] {
         assert!(
             !find_all(window, text, AccessibleRole::Text).is_empty(),
             "{text}"

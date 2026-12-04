@@ -3735,12 +3735,12 @@ mod tests {
         assert_eq!(asked.len(), 1, "{asked:?}");
         assert!(
             asked[0].starts_with(
-                "open https://github.com/methuos/cliptera/issues/new?template=beta-feedback.yml"
+                "open https://github.com/methuos/cliptera/issues/new?template=bug-report.yml"
             ),
             "{asked:?}"
         );
-        let version = format!("({})", env!("CARGO_PKG_VERSION"));
-        assert!(asked[0].contains(&version.replace('(', "%28").replace(')', "%29")));
+        let version = format!("&version={}&", env!("CARGO_PKG_VERSION"));
+        assert!(asked[0].contains(&version), "{asked:?}");
     }
 
     /// Never answers by itself: each test sends the updater's events.
@@ -3971,7 +3971,7 @@ mod tests {
         let (mut h, pending, _runtime) = update_harness(Some(Package::Archive));
         h.controller
             .dispatch(Action::CheckForUpdates { automatic: false });
-        listed(&mut h, &["v9.0.0-beta.2"]);
+        listed(&mut h, &["v9.0.0"]);
         h.controller.dispatch(Action::InstallUpdate);
         update_event(
             &mut h,
@@ -3991,7 +3991,7 @@ mod tests {
         assert!(!h.controller.state().update_dismissed, "the card is back");
         let notice = h.controller.state().notice.clone().unwrap();
         assert_eq!(notice.kind, NoticeKind::Problem);
-        assert_eq!(notice.title, "Cliptera 9.0.0 Beta 2 wasn't installed");
+        assert_eq!(notice.title, "Cliptera 9.0.0 wasn't installed");
         assert_eq!(notice.detail, why);
         assert_eq!(pending.get(), None);
         h.controller.dispatch(Action::RestartToUpdate);

@@ -431,25 +431,24 @@ mod tests {
     #[test]
     fn github_release_lists_are_read() {
         let json = r#"[
-          {"tag_name":"v0.1.0-beta.2","draft":false,"prerelease":true,
-           "html_url":"https://github.com/methuos/cliptera/releases/tag/v0.1.0-beta.2",
-           "assets":[{"name":"Cliptera-0.1.0-beta.2-windows-x64-setup.exe",
-             "browser_download_url":"https://github.com/methuos/cliptera/releases/download/v0.1.0-beta.2/Cliptera-0.1.0-beta.2-windows-x64-setup.exe",
+          {"tag_name":"v0.2.0","draft":false,"prerelease":false,
+           "html_url":"https://github.com/methuos/cliptera/releases/tag/v0.2.0",
+           "assets":[{"name":"Cliptera-0.2.0-windows-x64-setup.exe",
+             "browser_download_url":"https://github.com/methuos/cliptera/releases/download/v0.2.0/Cliptera-0.2.0-windows-x64-setup.exe",
              "digest":"sha256:0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef","size":9200000}]},
-          {"tag_name":"v0.1.0-beta.1","html_url":"https://github.com/methuos/cliptera/releases/tag/v0.1.0-beta.1"}
+          {"tag_name":"v0.1.0","html_url":"https://github.com/methuos/cliptera/releases/tag/v0.1.0"}
         ]"#;
         let releases = parse_releases(json).unwrap();
         assert_eq!(releases.len(), 2);
-        assert_eq!(releases[0].tag, "v0.1.0-beta.2");
+        assert_eq!(releases[0].tag, "v0.2.0");
         assert_eq!(
             releases[0].assets[0].digest.as_deref().map(str::len),
             Some(71)
         );
         assert!(releases[1].assets.is_empty());
         let offered =
-            crate::domain::update::newest("0.1.0-beta.1", &releases, Some(Package::WindowsSetup))
-                .unwrap();
-        assert_eq!(offered.version, "0.1.0-beta.2");
+            crate::domain::update::newest("0.1.0", &releases, Some(Package::WindowsSetup)).unwrap();
+        assert_eq!(offered.version, "0.2.0");
         assert!(parse_releases("{\"message\":\"Not Found\"}").is_err());
     }
 
@@ -457,9 +456,9 @@ mod tests {
     fn only_old_updates_and_a_stale_mark_are_cleaned_up() {
         let dir = tempfile::tempdir().unwrap();
         for name in [
-            "Cliptera-0.1.0-beta.1-windows-x64-setup.exe",
-            "cliptera_0.1.0-beta.1_amd64.deb",
-            "cliptera-0.1.0-beta.1-linux-x86_64.tar.gz",
+            "Cliptera-0.1.0-windows-x64-setup.exe",
+            "cliptera_0.1.0_amd64.deb",
+            "cliptera-0.1.0-linux-x86_64.tar.gz",
             INSTALLING,
             "notes.txt",
         ] {

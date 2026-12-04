@@ -147,7 +147,7 @@ pub enum Action {
     DismissNotice,
     /// Shows a saved file in the file manager.
     ShowInFolder(PathBuf),
-    /// Opens the beta feedback form in the browser.
+    /// Opens the feedback form in the browser.
     SendFeedback,
     /// Looks for a newer Cliptera. `automatic` checks run only when due and
     /// switched on; asked for, it always looks.

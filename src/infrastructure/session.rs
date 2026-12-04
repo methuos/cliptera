@@ -84,7 +84,7 @@ impl Places {
             state: dirs.data_local_dir().to_path_buf(),
             edit_media: dirs.data_local_dir().join("edit_media"),
             online_cache: cache.join("live"),
-            // Edit's project, kept until Beta 1.1.
+            // Edit's project, which earlier versions kept between starts.
             stale: vec![dirs.config_dir().join("edit_project.json")],
             temp: std::env::temp_dir(),
             outputs,

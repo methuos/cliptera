@@ -1,0 +1,21 @@
+name: Feature request
+description: Suggest something Cliptera should do.
+labels: ["enhancement"]
+body:
+  - type: textarea
+    id: goal
+    attributes:
+      label: What you want to do
+      description: What are you trying to make, and what gets in the way today?
+    validations:
+      required: true
+  - type: textarea
+    id: idea
+    attributes:
+      label: How it could work
+      description: Which page, which button, what the result looks like.
+  - type: textarea
+    id: alternatives
+    attributes:
+      label: What you do instead now
+      description: Another app, a workaround, or nothing yet.

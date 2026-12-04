@@ -150,10 +150,7 @@ impl AppController {
                         };
                         self.state.update_dismissed = false;
                         self.problem(
-                            &format!(
-                                "Cliptera {} wasn't installed",
-                                crate::domain::feedback::version_label(&release.version)
-                            ),
+                            &format!("Cliptera {} wasn't installed", release.version),
                             &error,
                         );
                     }

@@ -14,7 +14,7 @@ pub const CHECK_EVERY_SECS: u64 = 24 * 60 * 60;
 /// A release as GitHub lists it.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct Published {
-    /// `v0.1.0-beta.2`.
+    /// `v0.1.0`.
     pub tag: String,
     pub draft: bool,
     /// The release page, for "What's new".
@@ -75,7 +75,7 @@ fn debian_arch(arch: &str) -> &str {
 /// A newer Cliptera that can be offered.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct Release {
-    /// `0.1.0-beta.2`.
+    /// `0.1.0`.
     pub version: String,
     pub page: String,
     /// The file that installs it here, when the release has a usable one.
@@ -225,100 +225,86 @@ mod tests {
     #[test]
     fn the_highest_newer_version_is_offered() {
         let list = [
-            release("v0.1.0-beta.1", true),
-            release("v0.1.0-beta.10", true),
-            release("v0.1.0-beta.2", true),
+            release("v0.1.0", true),
+            release("v0.10.0", true),
+            release("v0.2.0", true),
         ];
-        let offered = newest("0.1.0-beta.1", &list, WINDOWS).unwrap();
-        assert_eq!(offered.version, "0.1.0-beta.10");
+        let offered = newest("0.1.0", &list, WINDOWS).unwrap();
+        assert_eq!(offered.version, "0.10.0");
         assert_eq!(offered.installer.unwrap().sha256, SUM);
-        // An update of a beta comes after it, and before the next beta.
-        let list = [release("v0.1.0-beta.1.1", true)];
-        let offered = newest("0.1.0-beta.1", &list, WINDOWS).unwrap();
-        assert_eq!(offered.version, "0.1.0-beta.1.1");
-        let list = [release("v0.1.0-beta.1.1", true)];
-        assert_eq!(newest("0.1.0-beta.2", &list, WINDOWS), None);
+        // An update of a pre-release comes after it, and before the next one.
+        let list = [release("v0.2.0-rc.1.1", true)];
+        let offered = newest("0.2.0-rc.1", &list, WINDOWS).unwrap();
+        assert_eq!(offered.version, "0.2.0-rc.1.1");
+        let list = [release("v0.2.0-rc.1.1", true)];
+        assert_eq!(newest("0.2.0-rc.2", &list, WINDOWS), None);
         let list = [
-            release("v0.1.0-beta.1.1", true),
-            release("v0.1.0-beta.1.2", true),
+            release("v0.2.0-rc.1.1", true),
+            release("v0.2.0-rc.1.2", true),
         ];
-        let offered = newest("0.1.0-beta.1.1", &list, WINDOWS).unwrap();
-        assert_eq!(offered.version, "0.1.0-beta.1.2");
-        // A final release comes after its betas.
-        let list = [release("v0.1.0-beta.3", true), release("v0.1.0", true)];
+        let offered = newest("0.2.0-rc.1.1", &list, WINDOWS).unwrap();
+        assert_eq!(offered.version, "0.2.0-rc.1.2");
+        // A final release comes after its pre-releases.
+        let list = [release("v0.2.0-rc.3", true), release("v0.2.0", true)];
         assert_eq!(
-            newest("0.1.0-beta.2", &list, WINDOWS).unwrap().version,
-            "0.1.0"
+            newest("0.2.0-rc.2", &list, WINDOWS).unwrap().version,
+            "0.2.0"
         );
     }
 
     #[test]
     fn the_same_or_an_older_version_is_not_offered() {
-        let list = [release("v0.1.0-beta.1", true), release("v0.0.9", true)];
-        assert_eq!(newest("0.1.0-beta.1", &list, WINDOWS), None);
+        let list = [release("v0.1.0", true), release("v0.0.9", true)];
+        assert_eq!(newest("0.1.0", &list, WINDOWS), None);
         assert_eq!(
-            newest("0.1.0", &[release("v0.1.0-beta.5", true)], WINDOWS),
+            newest("0.2.0", &[release("v0.2.0-rc.5", true)], WINDOWS),
             None
         );
     }
 
     #[test]
     fn drafts_and_odd_tags_are_passed_over() {
-        let mut draft = release("v0.2.0", true);
+        let mut draft = release("v0.3.0", true);
         draft.draft = true;
-        let list = [
-            draft,
-            release("nightly", true),
-            release("v0.1.0-beta.2", true),
-        ];
-        assert_eq!(
-            newest("0.1.0-beta.1", &list, WINDOWS).unwrap().version,
-            "0.1.0-beta.2"
-        );
+        let list = [draft, release("nightly", true), release("v0.2.0", true)];
+        assert_eq!(newest("0.1.0", &list, WINDOWS).unwrap().version, "0.2.0");
     }
 
     #[test]
     fn only_a_checksummed_installer_from_this_repository_is_used() {
-        let bare = release("v0.1.0-beta.2", false);
-        assert_eq!(
-            newest("0.1.0-beta.1", std::slice::from_ref(&bare), WINDOWS),
-            None
-        );
+        let bare = release("v0.2.0", false);
+        assert_eq!(newest("0.1.0", std::slice::from_ref(&bare), WINDOWS), None);
         // Without an installer it can still be shown, to open its page.
-        let shown = newest("0.1.0-beta.1", &[bare], None).unwrap();
+        let shown = newest("0.1.0", &[bare], None).unwrap();
         assert_eq!(shown.installer, None);
 
-        let mut elsewhere = release("v0.1.0-beta.2", true);
+        let mut elsewhere = release("v0.2.0", true);
         elsewhere.assets[0].url = "https://example.com/setup.exe".into();
-        let mut unsummed = release("v0.1.0-beta.2", true);
+        let mut unsummed = release("v0.2.0", true);
         unsummed.assets[0].digest = None;
-        let mut renamed = release("v0.1.0-beta.2", true);
+        let mut renamed = release("v0.2.0", true);
         renamed.assets[0].name = "setup.exe".into();
         for odd in [elsewhere, unsummed, renamed] {
-            assert_eq!(newest("0.1.0-beta.1", &[odd], WINDOWS), None);
+            assert_eq!(newest("0.1.0", &[odd], WINDOWS), None);
         }
     }
 
     #[test]
     fn each_kind_of_installation_takes_its_own_file() {
-        let mut all = release("v0.1.0-beta.2", true);
-        all.assets.push(asset("v0.1.0-beta.2", Package::Deb));
-        all.assets.push(asset("v0.1.0-beta.2", Package::Archive));
+        let mut all = release("v0.2.0", true);
+        all.assets.push(asset("v0.2.0", Package::Deb));
+        all.assets.push(asset("v0.2.0", Package::Archive));
         for package in [Package::WindowsSetup, Package::Deb, Package::Archive] {
-            let offered = newest("0.1.0-beta.1", std::slice::from_ref(&all), Some(package));
+            let offered = newest("0.1.0", std::slice::from_ref(&all), Some(package));
             let installer = offered.and_then(|release| release.installer).unwrap();
-            assert_eq!(installer.name, package.file_name("0.1.0-beta.2"));
+            assert_eq!(installer.name, package.file_name("0.2.0"));
             assert!(installer.url.ends_with(&installer.name));
         }
         // A release with only the Windows installer can't update Linux.
-        let windows_only = release("v0.1.0-beta.2", true);
+        let windows_only = release("v0.2.0", true);
         for package in [Package::Deb, Package::Archive] {
             assert_eq!(
-                newest(
-                    "0.1.0-beta.1",
-                    std::slice::from_ref(&windows_only),
-                    Some(package)
-                ),
+                newest("0.1.0", std::slice::from_ref(&windows_only), Some(package)),
                 None
             );
         }
@@ -331,16 +317,19 @@ mod tests {
     #[cfg(target_arch = "x86_64")]
     fn package_names_match_the_build_scripts() {
         assert_eq!(
-            Package::WindowsSetup.file_name("0.1.0-beta.2"),
-            "Cliptera-0.1.0-beta.2-windows-x64-setup.exe"
+            Package::WindowsSetup.file_name("0.2.0"),
+            "Cliptera-0.2.0-windows-x64-setup.exe"
         );
+        assert_eq!(Package::Deb.file_name("0.2.0"), "cliptera_0.2.0_amd64.deb");
         assert_eq!(
-            Package::Deb.file_name("0.1.0-beta.2"),
-            "cliptera_0.1.0-beta.2_amd64.deb"
+            Package::Archive.file_name("0.2.0"),
+            "cliptera-0.2.0-linux-x86_64.tar.gz"
         );
+        // A pre-release keeps its hyphen in the file name; only the .deb's
+        // own Version field spells it with a tilde (build-linux.sh).
         assert_eq!(
-            Package::Archive.file_name("0.1.0-beta.2"),
-            "cliptera-0.1.0-beta.2-linux-x86_64.tar.gz"
+            Package::Deb.file_name("0.2.0-rc.1"),
+            "cliptera_0.2.0-rc.1_amd64.deb"
         );
         assert_eq!(debian_arch("aarch64"), "arm64");
     }

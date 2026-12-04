@@ -879,10 +879,9 @@ pub fn update_view(
     state: &AppState,
     package: Option<crate::domain::update::Package>,
 ) -> ui::UpdateView {
-    use crate::domain::feedback::version_label;
     use crate::domain::update::{Package, UpdateStatus};
 
-    let named = |version: &str| format!("Cliptera {}", version_label(version));
+    let named = |version: &str| format!("Cliptera {version}");
     let (stage, title, detail, progress, status) = match &state.app_update {
         UpdateStatus::Idle => (
             ui::UpdateStage::None,

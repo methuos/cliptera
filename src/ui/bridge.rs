@@ -159,7 +159,7 @@ fn connect(window: &AppWindow, controller: AppController) -> Rc<Bridge> {
     });
 
     let state = window.global::<UiState>();
-    state.set_version(crate::domain::feedback::version_label(env!("CARGO_PKG_VERSION")).into());
+    state.set_version(env!("CARGO_PKG_VERSION").into());
     state.set_feedback_address(crate::domain::feedback::ADDRESS.into());
     state.set_settings_location(bridge.controller.borrow().settings_location().into());
     state.set_auto_lines(ModelRc::from(bridge.subtitle_lines.clone()));

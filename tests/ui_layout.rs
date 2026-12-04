@@ -415,27 +415,19 @@ fn layout_fits_any_window_size() {
     for (stage, title, action) in [
         (
             UpdateStage::Available,
-            "Cliptera 0.1.0 Beta 2 is available",
+            "Cliptera 0.2.0 is available",
             Some("Update"),
         ),
-        (
-            UpdateStage::Downloading,
-            "Downloading Cliptera 0.1.0 Beta 2",
-            None,
-        ),
+        (UpdateStage::Downloading, "Downloading Cliptera 0.2.0", None),
         (
             UpdateStage::Ready,
-            "Cliptera 0.1.0 Beta 2 is ready",
+            "Cliptera 0.2.0 is ready",
             Some("Restart to update"),
         ),
-        (
-            UpdateStage::Installing,
-            "Installing Cliptera 0.1.0 Beta 2",
-            None,
-        ),
+        (UpdateStage::Installing, "Installing Cliptera 0.2.0", None),
         (
             UpdateStage::Installed,
-            "Cliptera 0.1.0 Beta 2 is installed",
+            "Cliptera 0.2.0 is installed",
             Some("Restart"),
         ),
         (
