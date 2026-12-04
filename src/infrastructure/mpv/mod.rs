@@ -90,6 +90,15 @@ const OPTIONS: &[(&str, &str)] = &[
     // corrupt instead of feeding them into the decoder.
     ("demuxer-lavf-o", LAVF),
     ("framedrop", "vo"),
+    // The preview frames are small (see MAX_FRAME). mpv's default scaler,
+    // Lanczos with full chroma interpolation, made shrinking each frame of a
+    // 1080p60 live stream cost a third of a CPU core, more than any other
+    // part but decoding. A plain bilinear scaler looks the same at this size
+    // and costs about 70 % less. zimg takes these over where mpv has it.
+    ("sws-scaler", "bilinear"),
+    ("sws-fast", "yes"),
+    ("zimg-scaler", "bilinear"),
+    ("zimg-fast", "yes"),
     // The A-B points are only used to ask what a cache dump copies.
     ("ab-loop-count", "0"),
     ("config", "no"),
