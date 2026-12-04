@@ -189,10 +189,15 @@ jobs:
           $said = (Get-Content version.txt -Raw).Trim()
           if ($run.ExitCode -ne 0 -or $said -ne "cliptera $version") { throw "cliptera --version said '$said' ($($run.ExitCode))" }
 
-          # The installer set up the media tools, and the player library loads.
+          # The installer set up the media tools, and the player library loads
+          # as Cliptera loads it: with the tool folders first in PATH (layout
+          # in managed_tools.rs). They hold the vulkan-1.dll that libmpv
+          # needs, which only some graphics drivers install.
           foreach ($file in "ffmpeg\bin\ffmpeg.exe", "mpv\libmpv-2.dll") {
             if (-not (Test-Path "$tools\$file")) { throw "the media tools have no $file" }
           }
+          $dirs = 'ffmpeg\bin', 'env\Library\bin', 'env\Scripts', 'env', 'mpv' | ForEach-Object { Join-Path $tools $_ }
+          $env:PATH = ($dirs + $env:PATH) -join ';'
           $env:CLIPTERA_MPV_LIBRARY = "$tools\mpv\libmpv-2.dll"
           $run = Start-Process -FilePath "$dir\cliptera.exe" -ArgumentList '--verify-managed-library' -Wait -PassThru -NoNewWindow
           if ($run.ExitCode -ne 0) { throw "the installed mpv library doesn't load ($($run.ExitCode))" }
