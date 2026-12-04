@@ -441,15 +441,24 @@ mod tests {
         fs::write(path, b"x").unwrap();
     }
 
-    /// Makes `path` look untouched for longer than [`IDLE`].
+    /// Makes `path`, a file or a folder, look untouched for longer than
+    /// [`IDLE`].
     fn age(path: &Path) {
         let old = SystemTime::now() - IDLE - Duration::from_secs(60);
-        let file = File::options()
-            .write(true)
-            .open(path)
-            .or_else(|_| File::open(path))
-            .unwrap();
-        file.set_modified(old).unwrap();
+        let mut options = File::options();
+        options.read(true);
+        // Windows opens a folder only when asked to, and sets dates only
+        // through a handle opened to change them.
+        #[cfg(windows)]
+        {
+            use std::os::windows::fs::OpenOptionsExt;
+            const FILE_WRITE_ATTRIBUTES: u32 = 0x0100;
+            const FILE_FLAG_BACKUP_SEMANTICS: u32 = 0x0200_0000;
+            options
+                .access_mode(FILE_WRITE_ATTRIBUTES)
+                .custom_flags(FILE_FLAG_BACKUP_SEMANTICS);
+        }
+        options.open(path).unwrap().set_modified(old).unwrap();
     }
 
     #[test]
