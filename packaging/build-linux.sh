@@ -1,4 +1,9 @@
 #!/usr/bin/env bash
+# Packs a release build of Cliptera into the Linux archive (.tar.gz) and,
+# where dpkg-deb exists, a .deb. Needs cargo-about for the third-party
+# licenses (packaging/third-party-licenses.sh).
+#
+# Usage: bash packaging/build-linux.sh [program, default target/release/cliptera] [destination, default dist]
 set -euo pipefail
 binary=${1:-target/release/cliptera}
 destination=${2:-dist}
@@ -13,8 +18,9 @@ install -Dm755 "$binary" "$package/bin/cliptera"
 install -Dm644 packaging/cliptera.desktop "$package/share/applications/cliptera.desktop"
 install -Dm644 assets/icon.svg "$package/share/icons/hicolor/scalable/apps/cliptera.svg"
 install -m644 LICENSE README.md "$package/"
-# The subtitle font is built into the program.
+# The subtitle font is built into the program, and so are the Rust crates.
 install -Dm644 assets/fonts/OFL.txt "$package/licenses/Almarai-OFL.txt"
+bash packaging/third-party-licenses.sh "$package/licenses/THIRD-PARTY-LICENSES.txt"
 sed 's#../docs/automatic-tools.md#docs/automatic-tools.md#g' packaging/README.md > "$package/INSTALL.md"
 install -Dm644 docs/automatic-tools.md "$package/docs/automatic-tools.md"
 # Lets Cliptera update this folder in place (src/infrastructure/app_update.rs).
@@ -26,13 +32,15 @@ tar -C "$staging" -czf "$destination/$name.tar.gz" "$name"
 if command -v dpkg-deb >/dev/null && [[ "$arch" == x86_64 || "$arch" == aarch64 ]]; then
     debarch=amd64
     [[ "$arch" != aarch64 ]] || debarch=arm64
-    # Debian sorts 0.1.0~beta.1 before 0.1.0; with a hyphen it would come after.
+    # Debian sorts a pre-release such as 0.2.0~rc.1 before 0.2.0; with a
+    # hyphen it would come after.
     debversion=${version/-/\~}
     deb="$staging/deb"
     mkdir -p "$deb/DEBIAN" "$deb/usr" "$deb/usr/share/doc/cliptera"
     cp -a "$package/bin" "$package/share" "$deb/usr/"
     cp LICENSE README.md "$deb/usr/share/doc/cliptera/"
     cp assets/fonts/OFL.txt "$deb/usr/share/doc/cliptera/Almarai-OFL.txt"
+    cp "$package/licenses/THIRD-PARTY-LICENSES.txt" "$deb/usr/share/doc/cliptera/"
     cp -a "$package/docs" "$deb/usr/share/doc/cliptera/"
     cat > "$deb/DEBIAN/control" <<EOF
 Package: cliptera

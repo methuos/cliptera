@@ -59,15 +59,18 @@ need a manual check on a clean desktop before a public release.
 
 See [automatic media tools](../docs/automatic-tools.md) for sources, updates and offline behavior.
 
-# Windows installer (beta)
+# Windows installer
 
 `packaging/windows/build-windows.sh` cross-compiles Cliptera for 64-bit
 Windows with MinGW (`x86_64-pc-windows-gnu`) and packs it with NSIS into
-`dist/Cliptera-<version>-windows-x64-setup.exe`, plus a `.sha256` file. Once:
+`dist/Cliptera-<version>-windows-x64-setup.exe`, plus a `.sha256` file. GitHub
+Actions builds it the same way on Ubuntu for every push. Once, to build it
+here:
 
 ```sh
-sudo dnf install mingw64-gcc mingw64-winpthreads-static mingw32-nsis
+sudo dnf install mingw64-gcc mingw64-winpthreads-static mingw32-nsis   # Ubuntu: gcc-mingw-w64-x86-64 nsis
 rustup target add x86_64-pc-windows-gnu
+cargo install --locked cargo-about --features cli
 ```
 
 The script stops if `cliptera.exe` needs MinGW DLLs or lacks its icon. The
@@ -86,20 +89,29 @@ asks nothing, waits until Cliptera has closed, keeps the desktop shortcut
 choice, and with `/RESTART` starts the new version afterwards.
 
 The uninstaller removes all of this and asks, defaulting to No, whether to
-delete the downloaded media tools too. `packaging/windows/BETA-NOTES.txt` is
-installed beside the program for testers. The installer isn't code-signed yet.
+delete the downloaded media tools too. `LICENSE.txt` and
+`THIRD-PARTY-LICENSES.txt` (written by `packaging/third-party-licenses.sh`)
+are installed beside the program. The installer isn't code-signed yet.
 
 ## Releasing an update
 
-`bash packaging/release.sh [notes.md]` publishes the version in `Cargo.toml`:
-it checks that everything is committed and pushed and that the tag is new,
-builds the installer, waits for the "Linux build and tests" run of the same
-commit and downloads its packages, and creates the GitHub release
-`v<version>` (a pre-release when the version has a `-beta`-style suffix) with
-the installer, the `.deb` and the `.tar.gz` attached, each with a `.sha256`.
-The Linux packages come from that CI run on Ubuntu 24.04 rather than from this
-machine, so they start on every system with glibc 2.39 or newer. The `.deb`
-writes a beta as `0.1.0~beta.1`, which Debian sorts before `0.1.0`. Running Cliptera finds the release through the
-GitHub API and offers it. The files must keep their names
-(`Cliptera-<version>-windows-x64-setup.exe`, `cliptera_<version>_amd64.deb`,
-`cliptera-<version>-linux-x86_64.tar.gz`) and GitHub's SHA-256 digests.
+`bash packaging/release.sh` prepares the version in `Cargo.toml` as a draft
+release. It checks that everything is committed and pushed, that the tag is
+new and that [CHANGELOG.md](../CHANGELOG.md) has a dated section for the
+version. Then it waits for the "Build and tests" run of the same commit, which
+must pass as a whole: the Linux build and tests, the Windows installer and its
+install test on Windows, and the dependency check. It downloads the installer,
+the `.deb` and the `.tar.gz` that run built, checks each against its build
+attestation, writes a `.sha256` for each, and creates the draft release
+`v<version>` with the changelog section as its notes. Nothing is built on this
+machine: the Linux packages come from Ubuntu 24.04, so they start on every
+system with glibc 2.39 or newer.
+
+Cliptera passes over drafts. Once the draft's files are tried,
+`bash packaging/release.sh --publish` publishes it, as the latest release, or
+as a pre-release when the version has a suffix such as `-rc.1`. The `.deb`
+writes such a version as `0.2.0~rc.1`, which Debian sorts before `0.2.0`.
+Running Cliptera finds the release through the GitHub API and offers it. The
+files must keep their names (`Cliptera-<version>-windows-x64-setup.exe`,
+`cliptera_<version>_amd64.deb`, `cliptera-<version>-linux-x86_64.tar.gz`) and
+GitHub's SHA-256 digests.

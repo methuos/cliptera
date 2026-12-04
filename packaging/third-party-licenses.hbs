@@ -1,0 +1,28 @@
+Third-party licenses
+====================
+
+Cliptera is free software under the GNU General Public License 3.0 or later
+(see LICENSE). It is built with the Rust crates listed below, each used under
+the license shown with it, and it includes the Almarai font, whose license
+is at the end.
+
+FFmpeg, yt-dlp, the mpv player library and the speech recognition that
+Cliptera downloads when it first needs them are separate programs, not part
+of Cliptera, and come under their own licenses.
+
+Licenses used, with the number of crates under each:
+{{#each overview}}
+  - {{{name}}}: {{count}}
+{{/each}}
+{{#each licenses}}
+
+================================================================================
+{{{name}}}
+
+Used by:
+{{#each used_by}}
+  {{crate.name}} {{crate.version}}
+{{/each}}
+
+{{{text}}}
+{{/each}}

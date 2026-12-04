@@ -1,26 +1,23 @@
 #!/usr/bin/env bash
-# Publishes the version in Cargo.toml as a GitHub release with its Windows
-# installer and Linux packages. Cliptera finds it there and offers it inside
-# the app.
+# Releases the version in Cargo.toml in two steps.
 #
-# Before: change `version` in Cargo.toml, commit and push.
-# Usage:  bash packaging/release.sh [notes.md]
-#         Without a notes file, GitHub lists the changes since the last release.
+#   bash packaging/release.sh            creates a draft GitHub release from the
+#                                        files GitHub Actions built and tested
+#                                        for the pushed commit
+#   bash packaging/release.sh --publish  publishes that draft
+#
+# Cliptera passes over drafts, so a draft can be downloaded and tried before
+# anyone is offered it. Once published, every Cliptera on an older version
+# offers it inside the app.
+#
+# Before: raise `version` in Cargo.toml, add its dated section to
+# CHANGELOG.md, commit and push.
 set -euo pipefail
 
 cd "$(dirname "$0")/.."
-notes=${1:-}
-
+repository=methuos/cliptera
 version=$(sed -n 's/^version = "\([^"]*\)"/\1/p' Cargo.toml | head -1)
 tag="v$version"
-number=${version%%-*}
-label=$number
-if [[ $version == *-* ]]; then
-    stage=${version#*-}
-    name=${stage%%.*}
-    label="$label ${name^}"
-    [[ $stage == *.* ]] && label="$label ${stage#*.}"
-fi
 
 fail() {
     echo "release: $*" >&2
@@ -29,57 +26,113 @@ fail() {
 
 command -v gh >/dev/null || fail "needs the GitHub CLI (gh)"
 gh auth status >/dev/null 2>&1 || fail "not logged in: run gh auth login"
-[[ -z $notes || -f $notes ]] || fail "no notes file at $notes"
+
+if [[ ${1:-} == --publish ]]; then
+    draft=$(gh release view "$tag" --json isDraft --jq .isDraft 2>/dev/null) ||
+        fail "there is no draft of $tag: run bash packaging/release.sh first"
+    [[ $draft == true ]] || fail "$tag is already published"
+    options=(--draft=false)
+    # A version with a suffix (0.2.0-rc.1) stays a pre-release.
+    [[ $version == *-* ]] || options+=(--latest)
+    gh release edit "$tag" "${options[@]}" >/dev/null
+    git fetch --quiet --tags origin
+    echo "Published: $(gh release view "$tag" --json url --jq .url)"
+    echo "Cliptera $version is offered to everyone on an older version the next time they start Cliptera."
+    exit 0
+fi
+[[ $# -eq 0 ]] || fail "usage: bash packaging/release.sh [--publish]"
+
 [[ -z $(git status --porcelain) ]] || fail "commit or put away your changes first"
 git fetch --quiet origin
 [[ $(git rev-parse HEAD) == $(git rev-parse '@{upstream}') ]] ||
     fail "push your commits first (git push)"
 if gh release view "$tag" >/dev/null 2>&1; then
-    fail "$tag is already released: raise the version in Cargo.toml"
+    fail "$tag already exists, as a draft or a release: raise the version in Cargo.toml"
 fi
 
-# The Linux packages are GitHub's build of this very commit, on Ubuntu 24.04:
-# a program built on a newer system would not start on most others. The
-# build a push starts, or one started by hand when a push started none
-# (gh workflow run ci.yml --ref main).
+# The changelog's section for this version is the heart of the notes.
+heading=$(grep -m1 -E "^## \[${version//./\\.}\] - [0-9]{4}-[0-9]{2}-[0-9]{2}\$" CHANGELOG.md) ||
+    fail "CHANGELOG.md has no dated section \"## [$version] - YYYY-MM-DD\""
+changes=$(awk -v heading="$heading" '
+    $0 == heading { found = 1; next }
+    found && (/^## \[/ || /^\[[^]]*\]: /) { exit }
+    found { print }
+' CHANGELOG.md)
+[[ -n ${changes//[[:space:]]/} ]] || fail "the CHANGELOG.md section for $version is empty"
+
+# The files are GitHub's build of this very commit: the Linux packages on
+# Ubuntu 24.04 (a program built on a newer system would not start on most
+# others), the Windows installer cross-compiled there and installed on
+# Windows by the same run. The run a push starts, or one started by hand when
+# a push started none (gh workflow run ci.yml --ref main).
 commit=$(git rev-parse HEAD)
-linux_run() {
+ci_run() {
     gh run list --workflow ci.yml --commit "$commit" --json databaseId,event \
         --jq '[.[] | select(.event == "push" or .event == "workflow_dispatch")][0].databaseId // empty'
 }
-run=$(linux_run)
+run=$(ci_run)
 for _ in {1..12}; do
     [[ -n $run ]] && break
     sleep 10
-    run=$(linux_run)
+    run=$(ci_run)
 done
-[[ -n $run ]] || fail "GitHub has not started the Linux build of $commit"
+[[ -n $run ]] || fail "GitHub has not started the build of $commit"
 
-echo "Releasing Cliptera $label ($tag)..."
-bash packaging/windows/build-windows.sh dist
-installer="dist/Cliptera-$version-windows-x64-setup.exe"
-
-echo "Waiting for GitHub's Linux build and tests of this commit..."
+echo "Preparing Cliptera $version ($tag)."
+echo "Waiting for GitHub's build and tests of $commit..."
 gh run watch "$run" --exit-status >/dev/null ||
-    fail "the Linux build or tests failed: gh run view $run --log-failed"
-linux=$(mktemp -d)
-trap 'rm -f "$linux"/*; rmdir "$linux"' EXIT
-gh run download "$run" --name cliptera-linux --dir "$linux"
-packages=("$linux/cliptera-$version-linux-x86_64.tar.gz" "$linux/cliptera_${version}_amd64.deb")
-for package in "${packages[@]}"; do
-    [[ -f $package ]] || fail "the Linux build has no $(basename "$package")"
-    (cd "$linux" && sha256sum "$(basename "$package")" > "$(basename "$package").sha256")
-    packages+=("$package.sha256")
+    fail "the build or tests failed: gh run view $run --log-failed"
+
+files=$(mktemp -d)
+trap 'rm -f "$files"/*; rmdir "$files"' EXIT
+gh run download "$run" --name cliptera-linux --dir "$files"
+gh run download "$run" --name cliptera-windows --dir "$files"
+assets=()
+for name in "Cliptera-$version-windows-x64-setup.exe" \
+    "cliptera_${version}_amd64.deb" \
+    "cliptera-$version-linux-x86_64.tar.gz"; do
+    [[ -f $files/$name ]] || fail "the build has no $name"
+    gh attestation verify "$files/$name" --repo "$repository" >/dev/null ||
+        fail "$name doesn't match its build attestation"
+    (cd "$files" && sha256sum "$name" >"$name.sha256")
+    assets+=("$files/$name" "$files/$name.sha256")
 done
 
-options=(--target "$(git rev-parse HEAD)" --title "Cliptera $label")
+notes="$files/notes.md"
+{
+    printf '%s\n' "$changes" | sed '/./,$!d'
+    cat <<EOF
+
+## Download
+
+| System | File |
+| --- | --- |
+| Windows 10 and 11 (64-bit) | \`Cliptera-$version-windows-x64-setup.exe\` |
+| Ubuntu, Debian and Linux Mint | \`cliptera_${version}_amd64.deb\` |
+| Fedora, Arch, openSUSE and other Linux | \`cliptera-$version-linux-x86_64.tar.gz\` |
+
+The [README](https://github.com/$repository#install) has the install steps.
+Already using Cliptera? It offers this version by itself: **Settings → About →
+Check for updates**.
+
+The Windows installer isn't code-signed yet, so Windows may say "Windows
+protected your PC": click **More info**, then **Run anyway**.
+
+## Verify
+
+Every file has a \`.sha256\` file beside it, and was built by GitHub Actions
+from this release's source code:
+
+\`\`\`sh
+sha256sum -c cliptera_${version}_amd64.deb.sha256
+gh attestation verify cliptera_${version}_amd64.deb --repo $repository
+\`\`\`
+EOF
+} >"$notes"
+
+options=(--draft --target "$commit" --title "Cliptera $version" --notes-file "$notes")
 [[ $version == *-* ]] && options+=(--prerelease)
-if [[ -n $notes ]]; then
-    options+=(--notes-file "$notes")
-else
-    options+=(--generate-notes)
-fi
-gh release create "$tag" "${options[@]}" "$installer" "$installer.sha256" "${packages[@]}"
-git fetch --quiet --tags origin
-echo "Released: $(gh release view "$tag" --json url --jq .url)"
-echo "Cliptera $label is offered to everyone on an older version the next time they start Cliptera."
+gh release create "$tag" "${options[@]}" "${assets[@]}" >/dev/null
+echo "Draft: $(gh release view "$tag" --json url --jq .url)"
+echo "Try its files (gh release download $tag --dir <folder>), then publish it:"
+echo "  bash packaging/release.sh --publish"

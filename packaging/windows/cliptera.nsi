@@ -3,9 +3,9 @@
 ; tool setup. Built on Linux by packaging/windows/build-windows.sh.
 ;
 ; Defines (all given by the build script):
-;   VERSION  0.1.0-beta.1      LABEL  0.1.0 Beta 1     NUMERIC  0.1.0.0
+;   VERSION  0.1.0             NUMERIC  0.1.0.0
 ;   EXE      the cliptera.exe to install
-;   STAGE    folder with LICENSE.txt and BETA-NOTES.txt (Windows line ends)
+;   STAGE    folder with LICENSE.txt and THIRD-PARTY-LICENSES.txt (Windows line ends)
 ;   ROOT     the repository, for the icon
 ;   OUTFILE  the installer to write
 
@@ -20,17 +20,17 @@ RequestExecutionLevel user
 ; Where Cliptera keeps its media tools (directories::ProjectDirs, data_local_dir).
 !define TOOLS "$LOCALAPPDATA\Cliptera\Cliptera\data\tools"
 
-Name "${APP} ${LABEL}"
+Name "${APP} ${VERSION}"
 OutFile "${OUTFILE}"
 InstallDir "$LOCALAPPDATA\Programs\Cliptera"
 InstallDirRegKey HKCU "${UNINSTALL_KEY}" "InstallLocation"
-BrandingText "${APP} ${LABEL}"
+BrandingText "${APP} ${VERSION}"
 ShowInstDetails show
 ShowUninstDetails show
 
 VIProductVersion "${NUMERIC}"
 VIAddVersionKey "ProductName" "${APP}"
-VIAddVersionKey "FileDescription" "${APP} ${LABEL} Setup"
+VIAddVersionKey "FileDescription" "${APP} ${VERSION} Setup"
 VIAddVersionKey "ProductVersion" "${VERSION}"
 VIAddVersionKey "FileVersion" "${VERSION}"
 VIAddVersionKey "LegalCopyright" "GNU GPL 3.0 or later"
@@ -43,8 +43,8 @@ VIAddVersionKey "LegalCopyright" "GNU GPL 3.0 or later"
 !define MUI_UNICON "${ROOT}/assets/icon.ico"
 !define MUI_ABORTWARNING
 
-!define MUI_WELCOMEPAGE_TITLE "${APP} ${LABEL}"
-!define MUI_WELCOMEPAGE_TEXT "This installs ${APP}, a beta for testing. Thank you for trying it!$\r$\n$\r$\nDuring the installation ${APP} also downloads its media tools: FFmpeg, ffprobe, yt-dlp and the mpv player library, a few hundred MB. Please keep the internet connected; this can take several minutes.$\r$\n$\r$\nNo administrator rights are needed: ${APP} is installed for you only."
+!define MUI_WELCOMEPAGE_TITLE "${APP} ${VERSION}"
+!define MUI_WELCOMEPAGE_TEXT "This installs ${APP} ${VERSION}.$\r$\n$\r$\nDuring the installation ${APP} also downloads its media tools: FFmpeg, ffprobe, yt-dlp and the mpv player library, a few hundred MB. Please keep the internet connected; this can take several minutes.$\r$\n$\r$\nNo administrator rights are needed: ${APP} is installed for you only."
 !insertmacro MUI_PAGE_WELCOME
 !insertmacro MUI_PAGE_LICENSE "${STAGE}/LICENSE.txt"
 !insertmacro MUI_PAGE_COMPONENTS
@@ -52,8 +52,6 @@ VIAddVersionKey "LegalCopyright" "GNU GPL 3.0 or later"
 !insertmacro MUI_PAGE_INSTFILES
 !define MUI_FINISHPAGE_RUN "$INSTDIR\cliptera.exe"
 !define MUI_FINISHPAGE_RUN_TEXT "Start ${APP}"
-!define MUI_FINISHPAGE_SHOWREADME "$INSTDIR\BETA-NOTES.txt"
-!define MUI_FINISHPAGE_SHOWREADME_TEXT "Show the beta notes (how to send feedback)"
 !insertmacro MUI_PAGE_FINISH
 
 !insertmacro MUI_UNPAGE_CONFIRM
@@ -140,7 +138,9 @@ Section "${APP}" SecApp
   SetOutPath "$INSTDIR"
   File "/oname=cliptera.exe" "${EXE}"
   File "/oname=LICENSE.txt" "${STAGE}/LICENSE.txt"
-  File "/oname=BETA-NOTES.txt" "${STAGE}/BETA-NOTES.txt"
+  File "/oname=THIRD-PARTY-LICENSES.txt" "${STAGE}/THIRD-PARTY-LICENSES.txt"
+  ; A notes file that versions before 0.1.0 installed here.
+  Delete "$INSTDIR\BETA-NOTES.txt"
   WriteUninstaller "$INSTDIR\uninstall.exe"
   CreateShortcut "$SMPROGRAMS\${APP}.lnk" "$INSTDIR\cliptera.exe"
 
@@ -199,7 +199,7 @@ LangString DESC_Desktop ${LANG_ENGLISH} "A shortcut to ${APP} on the desktop."
 Section "Uninstall"
   Delete "$INSTDIR\cliptera.exe"
   Delete "$INSTDIR\LICENSE.txt"
-  Delete "$INSTDIR\BETA-NOTES.txt"
+  Delete "$INSTDIR\THIRD-PARTY-LICENSES.txt"
   Delete "$INSTDIR\uninstall.exe"
   ; Only if nothing else was put there.
   RMDir "$INSTDIR"

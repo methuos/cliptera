@@ -96,11 +96,14 @@ set `CLIPTERA_MPV_LIBRARY` to its `lib/libmpv.so.2`.
 
 ## Windows installer
 
-Cliptera 0.1.0 Beta 1 has a Windows installer, built on Linux:
+The Windows installer is cross-compiled on Linux with MinGW and packed with
+NSIS. GitHub Actions builds it for every push (the `windows-installer` job in
+`ci.yml`), and releases use that build. To build it here:
 
 ```sh
-sudo dnf install mingw64-gcc mingw64-winpthreads-static mingw32-nsis   # once
+sudo dnf install mingw64-gcc mingw64-winpthreads-static mingw32-nsis   # once; Ubuntu: gcc-mingw-w64-x86-64 nsis
 rustup target add x86_64-pc-windows-gnu                                # once
+cargo install --locked cargo-about --features cli                      # once, for the third-party licenses
 bash packaging/windows/build-windows.sh                                # writes dist/
 ```
 
@@ -108,13 +111,14 @@ bash packaging/windows/build-windows.sh                                # writes 
 current user, without administrator rights, into
 `%LOCALAPPDATA%\Programs\Cliptera`. It adds Cliptera to the Start menu and to
 **Open with** for videos, and runs `cliptera --prepare-tools`, so FFmpeg,
-ffprobe, yt-dlp and libmpv are downloaded during the installation. The
-installer is unsigned, so SmartScreen asks once. Testers find the install
-steps, how to send feedback and the known limits in
-`packaging/windows/BETA-NOTES.txt`; **Settings → About → Send feedback** opens
-the [beta feedback form](../.github/ISSUE_TEMPLATE/beta-feedback.yml) with the
-version filled in. Windows 10/11 x64 only. The Windows build is compiled and
-packaged on Linux and still needs testing on real Windows.
+ffprobe, yt-dlp and libmpv are downloaded during the installation. Beside the
+program it puts `LICENSE.txt` and `THIRD-PARTY-LICENSES.txt`. The installer is
+unsigned, so SmartScreen asks once. **Settings → About → Send feedback** opens
+the [bug report form](../.github/ISSUE_TEMPLATE/bug-report.yml) with the
+version filled in. Windows 10/11 x64 only. Every CI run installs the newest
+published release on a Windows runner, updates it with the new installer the
+way Cliptera updates itself (`/S /UPDATE`), checks the result and uninstalls
+it.
 
 ## Updates and releases
 
@@ -137,21 +141,42 @@ source, a folder the user can't write to, a Linux without pkexec) the card
 opens the release page instead. A Linux update that fails to install stays
 downloaded, and a notice says why.
 
-**Releases.** To publish a version: raise `version` in `Cargo.toml`, commit and
-push, then run `bash packaging/release.sh [notes.md]`. It builds the installer,
-waits for GitHub's Linux build and tests of the same commit, and creates the
-release (a pre-release for betas) with the installer and the Linux `.deb` and
-`.tar.gz` attached.
+**Releases.** To publish a version:
+
+1. Raise `version` in `Cargo.toml` and add its dated section to
+   [CHANGELOG.md](../CHANGELOG.md). Commit and push.
+2. Run `bash packaging/release.sh`. It waits for the CI run of that commit
+   (Linux build and tests, the Windows installer and its install test, the
+   dependency check), downloads the installer and the Linux `.deb` and
+   `.tar.gz` it built, checks their build attestations, and creates a **draft**
+   release with the changelog section as its notes. Cliptera passes over
+   drafts, so nobody is offered it yet.
+3. Try the draft's files (`gh release download v<version>`), then run
+   `bash packaging/release.sh --publish`. From then on every Cliptera on an
+   older version offers the update.
+
+A version with a suffix, such as `0.2.0-rc.1`, is published as a pre-release.
 
 See [packaging/README.md](../packaging/README.md) for the Linux packages and the
 installer in detail.
 
 ## Continuous integration
 
-GitHub Actions checks formatting, runs unit and integration tests with required
-media tools, builds a release binary, and uploads Linux `.tar.gz` and `.deb`
-packages. A separate native matrix builds on Linux and Windows, installs
-the managed tools, exercises real playback/export, and checks offline reuse.
+`ci.yml` ("Build and tests") runs on every push:
+
+- **linux:** formatting, Clippy, the unit, integration and UI tests with the
+  media tools required, a release build, the `.tar.gz` and `.deb`, an install
+  of the `.deb` over the newest published one, and build attestations.
+- **windows-installer:** the Windows program, cross-compiled with MinGW, and
+  its NSIS installer, attested.
+- **windows-install-test:** on Windows Server 2022, the newest published
+  release is installed, updated with the new installer, checked and
+  uninstalled.
+- **dependencies:** `cargo deny` ([deny.toml](../deny.toml)) fails on known
+  vulnerabilities and on licenses that can't be combined with GPL-3.0-or-later.
+
+`managed-tools.yml` builds natively on Linux and Windows, installs the managed
+tools, exercises real playback/export, and checks offline reuse.
 See [packaging/README.md](../packaging/README.md) for install/build steps.
 
 Before a public release, manually check current YouTube/Twitch/Kick sources,

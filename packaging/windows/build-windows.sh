@@ -2,9 +2,11 @@
 # Builds the Windows installer on Linux: Cliptera for 64-bit Windows with
 # MinGW, then an NSIS installer that also sets up the media tools.
 #
-# Needs, once (Fedora):
-#   sudo dnf install mingw64-gcc mingw64-winpthreads-static mingw32-nsis
-#   rustup target add x86_64-pc-windows-gnu
+# Needs, once:
+#   Fedora:  sudo dnf install mingw64-gcc mingw64-winpthreads-static mingw32-nsis
+#   Ubuntu:  sudo apt-get install gcc-mingw-w64-x86-64 nsis
+#   both:    rustup target add x86_64-pc-windows-gnu
+#            cargo install --locked cargo-about --features cli   (packaging/third-party-licenses.sh)
 #
 # Usage: bash packaging/windows/build-windows.sh [destination folder, default dist]
 set -euo pipefail
@@ -21,16 +23,9 @@ for tool in x86_64-w64-mingw32-gcc x86_64-w64-mingw32-objdump makensis; do
 done
 
 version=$(sed -n 's/^version = "\([^"]*\)"/\1/p' Cargo.toml | head -1)
+# Windows' own version numbers have four parts and no pre-release name.
 number=${version%%-*}
 numeric="$number.0"
-# 0.1.0-beta.1 reads "0.1.0 Beta 1", as in the app (domain/feedback.rs).
-label=$number
-if [[ $version == *-* ]]; then
-    stage=${version#*-}
-    name=${stage%%.*}
-    label="$label ${name^}"
-    [[ $stage == *.* ]] && label="$label ${stage#*.}"
-fi
 
 echo "Building Cliptera $version for Windows..."
 cargo build --release --locked --target "$target"
@@ -56,14 +51,18 @@ fi
 # are overwritten one by one; nothing is deleted.
 staging=target/windows-installer
 mkdir -p "$staging" "$destination"
+destination=$(cd "$destination" && pwd)
 sed 's/\r$//; s/$/\r/' LICENSE >"$staging/LICENSE.txt"
-sed 's/\r$//; s/$/\r/' packaging/windows/BETA-NOTES.txt >"$staging/BETA-NOTES.txt"
+# NSIS matches file names whatever their case, so the generated file must not
+# be called like the one the installer takes.
+bash packaging/third-party-licenses.sh "$staging/licenses-generated.txt"
+sed 's/\r$//; s/$/\r/' "$staging/licenses-generated.txt" >"$staging/THIRD-PARTY-LICENSES.txt"
 
 installer="$destination/Cliptera-$version-windows-x64-setup.exe"
 makensis -V2 -INPUTCHARSET UTF8 \
-    "-DVERSION=$version" "-DLABEL=$label" "-DNUMERIC=$numeric" \
+    "-DVERSION=$version" "-DNUMERIC=$numeric" \
     "-DEXE=$PWD/$exe" "-DSTAGE=$PWD/$staging" "-DROOT=$PWD" \
-    "-DOUTFILE=$PWD/$installer" \
+    "-DOUTFILE=$installer" \
     packaging/windows/cliptera.nsi
 (cd "$destination" && sha256sum "$(basename "$installer")" >"$(basename "$installer").sha256")
 echo "Installer: $installer ($(du -h "$installer" | cut -f1))"
