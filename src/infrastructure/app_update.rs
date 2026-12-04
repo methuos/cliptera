@@ -525,6 +525,7 @@ mod tests {
     }
 
     /// An archive as the build script makes it, with `program` as Cliptera.
+    #[cfg(target_os = "linux")]
     fn archive(dir: &Path, program: &str) -> PathBuf {
         let folder = dir.join("pack/cliptera-9.0.0-linux-x86_64");
         for (file, text) in [
@@ -642,6 +643,7 @@ mod tests {
     /// it was asked and answers `code`, saying `said` on stderr. (A script
     /// started directly could still be open for writing in another test's
     /// child process.)
+    #[cfg(unix)]
     fn fake_apt(dir: &Path, code: i32, said: &str) -> PathBuf {
         let script = dir.join(format!("apt-get-{code}"));
         std::fs::write(
