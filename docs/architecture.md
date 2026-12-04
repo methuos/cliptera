@@ -156,6 +156,7 @@ src/
               process.rs    ProcessSpec + async run (timeout, kill-on-drop)
               tool_locator.rs tool_verifier.rs settings_store.rs logging.rs
               desktop.rs    file manager and notifications; signals.rs
+              desktop_entry.rs  Linux archive's applications-menu entry
               ffmpeg/ mpv/
   ui/         bridge.rs     callbacks ↔ actions, event pump, drag and drop
               convert.rs    AppState → view structs (unit tested)

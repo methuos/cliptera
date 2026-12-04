@@ -37,6 +37,7 @@ impl<T: Send + 'static> Dialog<T> {
     /// Starts the work; the window isn't shown yet.
     pub fn new(work: impl Fn() -> Result<T, String> + Send + Sync + 'static) -> AppResult<Self> {
         let window = SetupWindow::new().map_err(|err| AppError::Ui(err.to_string()))?;
+        super::name_windows();
         let outcome = Rc::new(RefCell::new(Setup::Cancelled));
         let work = Arc::new(work);
         let (sender, results) = mpsc::channel();

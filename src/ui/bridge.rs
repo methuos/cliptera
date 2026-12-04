@@ -123,10 +123,8 @@ impl App {
         logs: LogReceiver,
         events: ServiceEvents,
     ) -> AppResult<Self> {
-        // Ties the window to its entry in the applications menu. There is no
-        // such thing on every platform.
-        let _ = slint::set_xdg_app_id("cliptera");
         let window = AppWindow::new().map_err(|err| AppError::Ui(err.to_string()))?;
+        super::name_windows();
         let bridge = connect(&window, controller);
         let pump = Timer::default();
         pump.start(TimerMode::Repeated, PUMP_INTERVAL, {

@@ -270,8 +270,12 @@ The media tools are kept in Cliptera's own data folder
   fallback. Saved files are shown through the file manager's D-Bus interface,
   with `xdg-open` as the fallback; notifications need `notify-send`.
 - `cliptera FILE` and `cliptera LINK` open a video or a link.
-  `bash packaging/install-user.sh` puts Cliptera into the applications menu and
-  **Open with**, for the current user only (`--remove` takes it out again).
+- **Applications menu.** The `.deb` installs Cliptera's menu entry. The
+  `.tar.gz` adds its own on its first start
+  (`~/.local/share/applications/cliptera.desktop`, also used for **Open
+  with**), so the dock shows Cliptera's name and icon. From a source tree,
+  `bash packaging/install-user.sh` does the same for a build, for the current
+  user only (`--remove` takes it out again).
 
 ## Known limitations
 

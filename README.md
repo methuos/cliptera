@@ -93,10 +93,26 @@ No administrator rights are needed. Later versions install from inside the app.
 3. Start Cliptera from your applications menu. The first time, it downloads its
    media tools, so keep the internet connected for a few minutes.
 
-### Other Linux (Fedora, Arch, openSUSE and others)
+### Fedora, Arch, openSUSE and other Linux
 
-Download `cliptera-<version>-linux-x86_64.tar.gz`, unpack it and run
-`bin/cliptera`. The `INSTALL.md` file inside lists the system libraries it needs.
+1. Download `cliptera-<version>-linux-x86_64.tar.gz`.
+2. Open a terminal and run these three commands (change `~/Downloads` if you
+   saved the file somewhere else):
+
+   ```sh
+   mkdir -p ~/Applications/cliptera
+   tar -xzf ~/Downloads/cliptera-*-linux-x86_64.tar.gz -C ~/Applications/cliptera --strip-components=1
+   ~/Applications/cliptera/bin/cliptera
+   ```
+
+3. Cliptera opens and adds itself to your applications menu with its name and
+   icon. From now on, start it from the menu. The first time, it downloads its
+   media tools, so keep the internet connected for a few minutes.
+
+Keep only one `cliptera-*-linux-x86_64.tar.gz` in `~/Downloads`, or `tar`
+stops with "Not found in archive". To remove Cliptera, delete the
+`~/Applications/cliptera` folder and the file
+`~/.local/share/applications/cliptera.desktop`.
 
 Each download has a `.sha256` file next to it, so you can check that the file
 arrived complete and unchanged.

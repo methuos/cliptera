@@ -18,13 +18,33 @@ From a source tree, `bash packaging/install-user.sh` installs a build for the
 current user: the program in `~/.local/bin`, its entry in the applications menu and
 **Open with**, and its icon. `bash packaging/install-user.sh --remove` takes them away.
 
-For the archive, extract it and launch `bin/cliptera`. Install libfontconfig1, libfreetype6, libxkbcommon0,
-libxkbcommon-x11-0 and libwayland-client0 first. An XDG desktop portal or zenity
-provides native file dialogs. The `share/` directory contains the desktop entry
-and application icon for optional installation into `~/.local/share/`.
+For the archive, unpack it into a folder of its own and start `bin/cliptera`:
+
+```sh
+mkdir -p ~/Applications/cliptera
+tar -xzf cliptera-*-linux-x86_64.tar.gz -C ~/Applications/cliptera --strip-components=1
+~/Applications/cliptera/bin/cliptera
+```
+
+It needs fontconfig, FreeType, libxkbcommon (with its X11 part) and the Wayland
+client library, which desktop systems have already (Debian and Ubuntu:
+libfontconfig1, libfreetype6, libxkbcommon0, libxkbcommon-x11-0,
+libwayland-client0; Fedora: fontconfig, freetype, libxkbcommon,
+libxkbcommon-x11, libwayland-client). An XDG desktop portal or zenity provides
+native file dialogs.
+
+On its first start, Cliptera adds itself to the applications menu and
+**Open with**: it writes `~/.local/share/applications/cliptera.desktop`, which
+starts this folder's program and uses its icon. The dock and the window
+switcher then show Cliptera's name and icon. The entry moves along when the
+folder moves; an entry written by hand is kept as long as the program it
+starts is there. Deleting the folder hides the entry; to remove it as well,
+delete that file.
+
 Cliptera updates the folder it was unpacked to by itself, when the user may
-write to it. The `.cliptera-archive` file in it allows that; without it, an
-update opens the download page instead.
+write to it. The `.cliptera-archive` file in it marks the folder as unpacked
+from the archive: without it, an update opens the download page instead and
+no menu entry is made.
 
 To build packages locally, from the repository root:
 

@@ -22,3 +22,19 @@ pub use generated::{
     EditTextProps, EditTextView, EditUi, NoticeView, QuitView, SetupWindow, SubtitleCheck,
     SubtitleLineView, Theme, ThemeMode, UiState, UpdateStage, UpdateView,
 };
+
+/// The name Linux desktops know Cliptera's windows by (the Wayland app ID,
+/// the X11 window class). The dock and the window switcher show the name and
+/// icon of the applications-menu entry of the same name, `cliptera.desktop`.
+/// A window without it shows as "Unknown" with a blank icon.
+pub const APP_ID: &str = "cliptera";
+
+/// Gives Cliptera's windows [`APP_ID`]. Call it after creating the first
+/// window and before showing it: Slint drops the name while its platform
+/// isn't set up (creating a window sets it up), and a window takes the name
+/// when it is shown.
+fn name_windows() {
+    if let Err(error) = slint::set_xdg_app_id(APP_ID) {
+        tracing::warn!("The desktop may not show Cliptera's name and icon: {error}");
+    }
+}

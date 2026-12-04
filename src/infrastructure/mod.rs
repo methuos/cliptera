@@ -21,4 +21,6 @@ pub mod job_process;
 pub mod output;
 
 pub mod app_update;
+#[cfg(target_os = "linux")]
+pub mod desktop_entry;
 pub mod managed_tools;

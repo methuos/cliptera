@@ -105,6 +105,12 @@ fn run() -> AppResult<()> {
 
     let force = std::env::args().any(|arg| arg == "--update-tools");
     let prepare_only = force || std::env::args().any(|arg| arg == "--prepare-tools");
+    // Before any window opens: the desktop looks up the name and icon
+    // to show for it then.
+    #[cfg(target_os = "linux")]
+    if !prepare_only {
+        cliptera::infrastructure::desktop_entry::register();
+    }
     let _managed_tools = if std::env::var_os("CLIPTERA_SYSTEM_TOOLS").is_some() {
         None
     } else {
