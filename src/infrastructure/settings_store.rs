@@ -75,6 +75,7 @@ mod tests {
     use super::*;
     use crate::domain::settings::OutputSettings;
     use crate::domain::{RenderMode, ThemeMode};
+    use crate::services::settings::SettingsService;
 
     #[test]
     fn missing_file_loads_as_none() {
@@ -84,19 +85,47 @@ mod tests {
     }
 
     #[test]
-    fn save_then_load_round_trips() {
+    fn save_then_load_keeps_what_the_settings_page_sets() {
         let dir = tempfile::tempdir().unwrap();
         let store = JsonSettingsStore::new(dir.path().join("sub/settings.json"));
         let settings = Settings {
-            theme: ThemeMode::Dark,
+            theme: ThemeMode::Light,
             output: OutputSettings {
+                directory: Some("/v".into()),
                 default_mode: RenderMode::Accurate,
-                ..OutputSettings::default()
             },
             ..Settings::default()
         };
         store.save(&settings).unwrap();
-        assert_eq!(store.load().unwrap(), Some(settings));
+        assert_eq!(store.load().unwrap(), Some(settings.kept()));
+    }
+
+    #[test]
+    fn a_file_from_an_older_version_is_rewritten_once_without_what_isnt_kept() {
+        let dir = tempfile::tempdir().unwrap();
+        let path = dir.path().join("settings.json");
+        fs::write(
+            &path,
+            r#"{"schema_version": 3, "theme": "light",
+                "window": {"size": [900.0, 600.0]},
+                "recent": [{"target": "https://kick.com/a", "title": "A"}]}"#,
+        )
+        .unwrap();
+        let service = SettingsService::new(Box::new(JsonSettingsStore::new(path.clone())));
+        let loaded = service.load_or_default();
+        assert_eq!(loaded.theme, ThemeMode::Light);
+        assert!(loaded.recent.is_empty());
+        let written = fs::read_to_string(&path).unwrap();
+        assert!(
+            !written.contains("window") && !written.contains("kick.com"),
+            "{written}"
+        );
+        assert!(written.contains(&format!("\"schema_version\": {}", Settings::SCHEMA_VERSION)));
+        // Up to date now: loading again writes nothing.
+        let modified = fs::metadata(&path).unwrap().modified().unwrap();
+        std::thread::sleep(std::time::Duration::from_millis(20));
+        assert_eq!(service.load_or_default(), loaded);
+        assert_eq!(fs::metadata(&path).unwrap().modified().unwrap(), modified);
     }
 
     #[test]

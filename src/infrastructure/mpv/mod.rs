@@ -25,6 +25,7 @@ use std::sync::{Arc, Condvar, Mutex, MutexGuard};
 use std::thread::JoinHandle;
 use std::time::{Duration, Instant};
 
+use super::session;
 use crate::domain::{TimeRange, Timecode, VideoQuality};
 use crate::services::background::{EventSink, ServiceEvent};
 use crate::services::playback::{
@@ -76,11 +77,12 @@ const LAVF_WHOLE_PLAYLIST: &str = "fflags=+discardcorrupt,live_start_index=-10";
 /// controls or key bindings. Some names differ between mpv versions, so an
 /// option mpv doesn't know is skipped.
 const OPTIONS: &[(&str, &str)] = &[
-    // Reliability first for embedded live playback. Twitch ad transitions
-    // can introduce discontinuities/corrupt H.264 packets; keeping decoding
-    // in software avoids driver/hardware-decoder crashes taking down the
-    // whole Cliptera process. The UI renderer is only 512x288.
+    // Decoding starts on the processor; Settings' choice of the graphics
+    // card is applied with `set_hardware_decoding`. A card's decoder that
+    // fails on a frame, as damaged live segments around Twitch's ad breaks
+    // can make one, hands the video back to the processor after a few.
     ("hwdec", "no"),
+    ("hwdec-software-fallback", "3"),
     // Do not ask libavcodec to surface frames it already recognises as
     // corrupt around HLS/ad discontinuities.
     ("vd-lavc-show-all", "no"),
@@ -151,6 +153,7 @@ const PROPERTIES: &[(u64, &str, c_int)] = &[
     (8, "dheight", ffi::FORMAT_INT64),
     (9, "current-ao", ffi::FORMAT_STRING),
     (10, "demuxer-cache-state", ffi::FORMAT_NODE),
+    (11, "hwdec-current", ffi::FORMAT_STRING),
 ];
 
 /// The mpv instance. libmpv's client API is thread-safe; the render context
@@ -219,6 +222,23 @@ struct Frames {
     capture: Mutex<Option<CaptureSink>>,
     video_width: AtomicI64,
     video_height: AtomicI64,
+    card: CardMark,
+}
+
+/// Whether this player counts towards the session's mark that video is
+/// decoded on the graphics card: from loading a video with the card's
+/// decoder allowed until it is closed or decoded on the processor.
+#[derive(Default)]
+struct CardMark(Mutex<bool>);
+
+impl CardMark {
+    fn set(&self, on: bool) {
+        let mut marked = lock(&self.0);
+        if *marked != on {
+            *marked = on;
+            session::card_decoding(on);
+        }
+    }
 }
 
 impl Frames {
@@ -243,6 +263,8 @@ pub struct MpvPlayer {
     event_thread: Option<JoinHandle<()>>,
     render_thread: Option<JoinHandle<()>>,
     pending_dump: Arc<Mutex<Option<PathBuf>>>,
+    /// mpv's `hwdec`: which decoders it may use.
+    decoder: String,
 }
 
 impl MpvPlayer {
@@ -336,6 +358,7 @@ impl MpvPlayer {
             event_thread: Some(event_thread),
             render_thread: Some(render_thread),
             pending_dump,
+            decoder: "no".into(),
         })
     }
 
@@ -548,15 +571,28 @@ impl PlaybackBackend for MpvPlayer {
         self.set_string_list(c"http-header-fields", &[])?;
         self.set_string_list(c"audio-files", &[])?;
         self.set_flag(c"pause", true)?;
-        // Hardware decoding stays off by default: corrupted live segments
-        // crashed drivers in earlier versions. `CLIPTERA_HWDEC` opts in for
-        // local files only (e.g. `auto-copy-safe`, which copies frames back
-        // for the software preview); mpv falls back to CPU decoding when the
-        // GPU path cannot initialise.
-        let hwdec = local_hwdec();
-        self.command(&[b"set", b"hwdec", hwdec.as_bytes()])?;
         self.keep_on_disk(false);
-        self.command(&[b"loadfile", &path_bytes(path)])
+        self.open(&path_bytes(path))
+    }
+
+    fn set_hardware_decoding(&mut self, on: bool) {
+        let decoder = decoder(on);
+        if decoder == self.decoder {
+            return;
+        }
+        // mpv changes the decoder of what is playing in place.
+        match self.command(&[b"set", b"hwdec", decoder.as_bytes()]) {
+            Ok(()) => {
+                if decoder == "no" {
+                    self.frames.card.set(false);
+                }
+                self.decoder = decoder;
+            }
+            Err(error) => tracing::warn!(
+                target: "cliptera::playback",
+                "This mpv cannot decode with {decoder}, so the processor decodes: {error}"
+            ),
+        }
     }
 
     fn set_online_quality(
@@ -687,6 +723,7 @@ impl PlaybackBackend for MpvPlayer {
     }
     fn stop(&mut self) -> Result<(), PlaybackError> {
         *lock(&self.frames.capture) = None;
+        self.frames.card.set(false);
         self.command(&[b"stop"])
     }
 
@@ -763,11 +800,16 @@ impl MpvPlayer {
     fn open_url(&self, url: &str, lavf: &str) -> Result<(), PlaybackError> {
         *lock(&self.frames.capture) = None;
         self.set_flag(c"pause", true)?;
-        // Online (possibly live) media always decodes in software.
-        self.command(&[b"set", b"hwdec", b"no"])?;
         self.command(&[b"set", b"demuxer-lavf-o", lavf.as_bytes()])?;
         self.keep_on_disk(true);
-        self.command(&[b"loadfile", url.as_bytes()])
+        self.open(url.as_bytes())
+    }
+
+    /// Opens `media` with the options already set.
+    fn open(&self, media: &[u8]) -> Result<(), PlaybackError> {
+        // Starting a card's decoder is when a driver is likeliest to fail.
+        self.frames.card.set(self.decoder != "no");
+        self.command(&[b"loadfile", media])
     }
 
     /// Online media is kept on disk, in a file mpv deletes when playback
@@ -803,14 +845,13 @@ impl MpvPlayer {
     fn load_at(&self, media: &[u8], start: f64) -> Result<(), PlaybackError> {
         *lock(&self.frames.capture) = None;
         self.set_flag(c"pause", true)?;
-        self.command(&[b"set", b"hwdec", local_hwdec().as_bytes()])?;
         self.keep_on_disk(false);
         self.command(&[
             b"set",
             b"start",
             format!("{:.6}", start.max(0.0)).as_bytes(),
         ])?;
-        self.command(&[b"loadfile", media])
+        self.open(media)
     }
 }
 
@@ -846,6 +887,7 @@ impl Drop for MpvPlayer {
         }
         // SAFETY: both threads have stopped and the render context is gone.
         unsafe { (self.core.api.terminate_destroy)(self.core.handle) };
+        self.frames.card.set(false);
         tracing::debug!(target: "cliptera::playback", "Player released");
     }
 }
@@ -1024,9 +1066,14 @@ fn audio_output() -> Option<String> {
         .filter(|name| name.bytes().all(|b| b.is_ascii_alphanumeric() || b == b'_'))
 }
 
-/// The opt-in hardware decoder for local files (`CLIPTERA_HWDEC`), limited
-/// to mpv's copy-back modes that work with the software render API.
-fn local_hwdec() -> String {
+/// mpv's `hwdec` for decoding on the graphics card (`card`) or the
+/// processor. On the card only through decoders that copy each frame back,
+/// as the software preview needs, and among those only the ones mpv knows
+/// to be safe: NVDEC, VA-API, D3D11VA, DXVA2. Where none can decode a video
+/// (no card that can, or a codec it can't, like AV1 on older cards), the
+/// processor does. `CLIPTERA_HWDEC` chooses for testing, e.g. `no` or
+/// `vaapi-copy`.
+fn decoder(card: bool) -> String {
     const ALLOWED: &[&str] = &[
         "no",
         "auto-copy-safe",
@@ -1040,7 +1087,7 @@ fn local_hwdec() -> String {
     std::env::var("CLIPTERA_HWDEC")
         .ok()
         .filter(|value| ALLOWED.contains(&value.as_str()))
-        .unwrap_or_else(|| "no".to_owned())
+        .unwrap_or_else(|| if card { "auto-copy-safe" } else { "no" }.to_owned())
 }
 
 /// Copies `height` rows of `row` bytes out of a strided "rgb0" surface in a
@@ -1186,6 +1233,7 @@ fn event_loop(
     let mut corrupt_packets = CorruptPacketSummary::new(Instant::now());
     let mut aligned_start = None;
     let mut aligned_end = None;
+    let mut decoded_by: Option<String> = None;
 
     loop {
         // SAFETY: valid handle; the event stays valid until the next call.
@@ -1250,6 +1298,18 @@ fn event_loop(
                     (8, value) => frames.resize(&frames.video_height, value.int()),
                     (9, PropertyValue::Text(name)) => send(PlaybackEvent::AudioOutput(Some(name))),
                     (9, PropertyValue::None) => send(PlaybackEvent::AudioOutput(None)),
+                    // Which decoder the video got: "no" is the processor.
+                    (11, PropertyValue::Text(name)) => {
+                        if decoded_by.as_deref() != Some(name.as_str()) {
+                            if name == "no" {
+                                tracing::info!(target: "cliptera::playback", "Video is decoded on the processor");
+                            } else {
+                                tracing::info!(target: "cliptera::playback", "Video is decoded on the graphics card ({name})");
+                            }
+                        }
+                        frames.card.set(name != "no");
+                        decoded_by = Some(name);
+                    }
                     _ => {}
                 }
             }

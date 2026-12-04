@@ -7,9 +7,7 @@
 use std::path::PathBuf;
 
 use super::editor::EditAction;
-use crate::domain::{
-    AutoEditSettings, LogEvent, RenderMode, ThemeMode, Timecode, VideoQuality, WindowSettings,
-};
+use crate::domain::{AutoEditSettings, LogEvent, RenderMode, ThemeMode, Timecode, VideoQuality};
 use crate::services::background::ServiceEvent;
 
 use super::state::AppMode;
@@ -75,6 +73,8 @@ pub enum Action {
     SaveStudioClip,
     /// Where rendered clips are saved; `None` means next to the source.
     SetOutputDirectory(Option<PathBuf>),
+    /// Video is decoded on the graphics card where it can be (`true`).
+    SetHardwareDecoding(bool),
     /// The optional output file name changed.
     OutputNameEdited(String),
     /// Plays, or pauses if playing. Restarts from the beginning at the end.
@@ -164,8 +164,6 @@ pub enum Action {
     /// Opens the newer release's page.
     ShowReleaseNotes,
     SetAutomaticUpdates(bool),
-    /// The window is about to close, like this.
-    RememberWindow(WindowSettings),
     /// Close Cliptera once the running recording is saved.
     SaveAndQuit,
     /// The user decided to keep Cliptera open after all.

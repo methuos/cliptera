@@ -5,6 +5,7 @@
 #![cfg_attr(windows, windows_subsystem = "windows")]
 
 use std::ffi::OsString;
+use std::path::PathBuf;
 use std::process::ExitCode;
 use std::sync::Arc;
 use std::time::Duration;
@@ -14,11 +15,12 @@ use cliptera::app::{AppController, EditPlayers, EditorParts};
 use cliptera::infrastructure::app_update::{self, GitHubUpdater};
 use cliptera::infrastructure::auto_edit::AutoEdit;
 use cliptera::infrastructure::desktop::SystemDesktop;
-use cliptera::infrastructure::editor::{Editor, JsonProjectStore};
+use cliptera::infrastructure::editor::{Editor, LinkFolder};
 use cliptera::infrastructure::ffmpeg::FfmpegRenderer;
 use cliptera::infrastructure::ffprobe::FfprobeProbe;
 use cliptera::infrastructure::managed_tools::{self, ManagedTools};
 use cliptera::infrastructure::mpv::MpvPlayer;
+use cliptera::infrastructure::session::{Places, Session};
 use cliptera::infrastructure::signals;
 use cliptera::infrastructure::ytdlp::YtDlpBackend;
 use cliptera::infrastructure::{
@@ -27,7 +29,7 @@ use cliptera::infrastructure::{
 };
 use cliptera::services::auto_edit::AutoEditService;
 use cliptera::services::background::Background;
-use cliptera::services::editor::{EditorService, MemoryProjectStore, ProjectStore};
+use cliptera::services::editor::{EditorService, KeepNothing, MediaKeeper};
 use cliptera::services::media::MediaService;
 use cliptera::services::playback::PlaybackBackend;
 use cliptera::services::render::RenderService;
@@ -150,6 +152,17 @@ fn run() -> AppResult<()> {
         }
     }
 
+    // Every start is clean: what earlier sessions left goes first.
+    let settings = settings_store();
+    let output = settings
+        .load()
+        .ok()
+        .flatten()
+        .and_then(|saved| saved.output.directory);
+    let places = Places::for_user(output.as_deref());
+    let edit_links = places.as_ref().map(|places| places.edit_media.clone());
+    let session = places.map(Session::start);
+
     // Background work (ffprobe, yt-dlp, tool checks) runs here, never on the UI
     // thread. Two workers are plenty: jobs are process-bound, not CPU-bound.
     let runtime = tokio::runtime::Builder::new_multi_thread()
@@ -189,7 +202,7 @@ fn run() -> AppResult<()> {
     });
 
     let mut controller = AppController::new(
-        SettingsService::new(settings_store()),
+        SettingsService::new(settings),
         ToolService::new(
             Box::new(PathLocator::from_env()),
             Arc::new(ProcessToolVerifier),
@@ -200,9 +213,12 @@ fn run() -> AppResult<()> {
         player,
         RenderService::new(Arc::new(FfmpegRenderer), background.clone()),
         AutoEditService::new(Arc::new(AutoEdit), background.clone()),
-        editor_parts(background),
+        editor_parts(background, edit_links),
         Box::new(SystemDesktop::default()),
     );
+    if session.as_ref().is_some_and(Session::decoder_crashed) {
+        controller.decoder_crashed();
+    }
     if let Some(updates) = updates {
         controller.set_updates(updates);
     }
@@ -218,6 +234,10 @@ fn run() -> AppResult<()> {
     // Child processes are spawned with kill-on-drop, so shutting the
     // runtime down also stops any ffprobe or yt-dlp still running.
     runtime.shutdown_timeout(Duration::from_secs(2));
+    // Nothing the session used outlives it.
+    if let Some(session) = session {
+        session.end();
+    }
     // A downloaded Windows installer replaces Cliptera now that it has
     // closed; a new Cliptera installed already (Linux) starts.
     match pending_install.take() {
@@ -300,15 +320,16 @@ fn opening_actions(args: impl Iterator<Item = OsString>) -> Vec<Action> {
     )]
 }
 
-fn editor_parts(background: Background) -> EditorParts {
-    let store: Box<dyn ProjectStore> = match JsonProjectStore::default_location() {
-        Some(store) => Box::new(store),
-        None => Box::new(MemoryProjectStore),
+/// Edit, which links to the files on its timeline in `links`.
+fn editor_parts(background: Background, links: Option<PathBuf>) -> EditorParts {
+    let keeper: Box<dyn MediaKeeper> = match links {
+        Some(folder) => Box::new(LinkFolder::new(folder)),
+        None => Box::new(KeepNothing),
     };
     let sink = background.sink();
     EditorParts::new(
         EditorService::new(Arc::new(Editor), background),
-        store,
+        keeper,
         Box::new(move || {
             if std::env::var_os("CLIPTERA_DISABLE_MPV").is_some() {
                 return Err(cliptera::services::playback::PlaybackError::Unavailable(

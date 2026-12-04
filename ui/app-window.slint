@@ -210,6 +210,8 @@ export component AppWindow inherits Window {
     changed mode => {
         // A field that had the keyboard is gone with its page.
         shortcuts.focus();
+        // Every page opens at its top, not where the last one was scrolled.
+        scroll.content-y = 0px;
         if (self.mode != AppModeKind.settings) {
             self.page-before-settings = self.mode;
         }

@@ -21,7 +21,7 @@ use crate::domain::source::{RemoteMediaSource, SourcePlatform};
 use crate::domain::studio::clean_username;
 use crate::domain::{
     Clip, JobId, Media, MediaSource, Playback, PlaybackStatus, Recent, Settings, StudioComposition,
-    StudioCrop, TimeRange, Timecode, WindowSettings,
+    StudioCrop, TimeRange, Timecode,
 };
 use crate::services::auto_edit::AutoEditService;
 use crate::services::background::ServiceEvent;
@@ -99,15 +99,8 @@ impl AppController {
         editor: EditorParts,
         desktop: Box<dyn Desktop>,
     ) -> Self {
-        let mut loaded = settings.load_or_default();
-        // The file may have been edited by hand.
-        let crop = loaded.studio_crop;
-        loaded.studio_crop = StudioCrop::new(crop.x, crop.y, crop.width, crop.height);
-        loaded.window = loaded.window.checked();
-        loaded.recent.retain(Recent::is_link);
-        let volume = loaded.window.volume;
-        let mut state = AppState::new(loaded);
-        state.edit = editor::editor_state(&editor);
+        let mut state = AppState::new(settings.load_or_default());
+        state.edit = editor::editor_state();
         let player = match player {
             Ok(player) => Some(player),
             Err(err) => {
@@ -140,10 +133,32 @@ impl AppController {
         };
         controller.refresh_tools();
         controller.refresh_speech();
-        if volume != 1.0 {
-            controller.with_player("set the volume", |p| p.set_volume(volume));
-        }
+        controller.apply_hardware_decoding();
         controller
+    }
+
+    /// Cliptera stopped while the graphics card decoded video last time.
+    /// Its decoder may be what took Cliptera down, so the processor decodes
+    /// from now on, until the user switches the card back on.
+    pub fn decoder_crashed(&mut self) {
+        if !self.state.settings.hardware_decoding {
+            return;
+        }
+        self.update_settings(|s| s.hardware_decoding = false);
+        self.apply_hardware_decoding();
+        self.problem(
+            "Cliptera closed unexpectedly last time",
+            "It happened while the graphics card was decoding video, so the processor decodes it now. You can switch the graphics card back on in Settings.",
+        );
+    }
+
+    /// Settings' choice of decoder, for every player that shows video.
+    fn apply_hardware_decoding(&mut self) {
+        let on = self.state.settings.hardware_decoding;
+        if let Some(player) = &mut self.player {
+            player.set_hardware_decoding(on);
+        }
+        self.editor.set_hardware_decoding(on);
     }
 
     /// Where the player sends decoded video frames.
@@ -475,6 +490,11 @@ impl AppController {
             Action::RestartToUpdate => self.restart_to_update(),
             Action::ShowReleaseNotes => self.show_release_notes(),
             Action::SetAutomaticUpdates(on) => self.set_automatic_updates(on),
+            Action::SetHardwareDecoding(on) => {
+                let update = self.update_settings(|s| s.hardware_decoding = on);
+                self.apply_hardware_decoding();
+                update
+            }
             Action::SaveAndQuit => {
                 self.state.quit_when_saved = true;
                 if self.state.recording.is_running() && !self.state.recording_stopping {
@@ -490,13 +510,6 @@ impl AppController {
                 Update::Source
             }
             Action::RetryPreview => self.retry_preview(),
-            Action::RememberWindow(window) => {
-                if !self.settings.unreadable() {
-                    let volume = self.state.playback.volume;
-                    self.update_settings(|s| s.window = WindowSettings { volume, ..window });
-                }
-                Update::Nothing
-            }
             Action::MarkSelectionStart => {
                 if !self.state.playback.has_media() {
                     return Update::Nothing;
@@ -2405,11 +2418,15 @@ impl AppController {
         if next == self.state.settings {
             return Update::Nothing;
         }
+        // The other pages' choices are kept only while Cliptera runs.
+        let saved = next.kept() != self.state.settings.kept();
         self.state.settings = next;
-        match self.settings.save(&self.state.settings) {
-            Ok(()) => tracing::debug!(target: "cliptera::settings", "Settings saved"),
-            Err(err) => {
-                tracing::error!(target: "cliptera::settings", "Could not save settings: {err}")
+        if saved {
+            match self.settings.save(&self.state.settings) {
+                Ok(()) => tracing::debug!(target: "cliptera::settings", "Settings saved"),
+                Err(err) => {
+                    tracing::error!(target: "cliptera::settings", "Could not save settings: {err}")
+                }
             }
         }
         Update::Settings
@@ -2712,7 +2729,7 @@ mod tests {
     use crate::services::background::tests::background;
     use crate::services::background::{Background, ServiceEvents};
     use crate::services::editor::tests::FakeEditor;
-    use crate::services::editor::{EditorService, MemoryProjectStore};
+    use crate::services::editor::{EditorService, KeepNothing};
     use crate::services::media::tests::FakeProbe;
     use crate::services::media::ProbeError;
     use crate::services::playback::tests::FakePlayer;
@@ -2879,7 +2896,7 @@ mod tests {
         let player = player.clone();
         EditorParts::new(
             EditorService::new(Arc::new(FakeEditor), bg),
-            Box::new(MemoryProjectStore),
+            Box::new(KeepNothing),
             Box::new(move || {
                 Ok(EditPlayers {
                     preview: Box::new(player.clone()),
@@ -2901,6 +2918,32 @@ mod tests {
         let path = dir.path().join(name);
         std::fs::write(&path, b"not really a video; the probe is faked").unwrap();
         path
+    }
+
+    #[test]
+    fn the_graphics_card_decodes_until_a_crash_or_settings_say_otherwise() {
+        let player = FakePlayer::default();
+        let card = player.1.clone();
+        let mut h = Harness::with_player(Ok(bare_media("ignored", 20_000)), player);
+        assert_eq!(card.get(), Some(true), "on from the start");
+
+        h.controller.decoder_crashed();
+        assert_eq!(card.get(), Some(false));
+        assert!(!h.controller.state.settings.hardware_decoding);
+        let notice = h.controller.state.notice.clone().unwrap();
+        assert_eq!(notice.kind, NoticeKind::Problem);
+        assert!(notice.detail.contains("Settings"), "{notice:?}");
+        // Already off: nothing new to tell.
+        let told = h.controller.state.notice_count;
+        h.controller.decoder_crashed();
+        assert_eq!(h.controller.state.notice_count, told);
+
+        assert_eq!(
+            h.controller.dispatch(Action::SetHardwareDecoding(true)),
+            Update::Settings
+        );
+        assert_eq!(card.get(), Some(true));
+        assert!(h.controller.state.settings.hardware_decoding);
     }
 
     #[test]

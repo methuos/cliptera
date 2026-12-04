@@ -232,6 +232,12 @@ mod tests {
         let offered = newest("0.1.0-beta.1", &list, WINDOWS).unwrap();
         assert_eq!(offered.version, "0.1.0-beta.10");
         assert_eq!(offered.installer.unwrap().sha256, SUM);
+        // An update of a beta comes after it, and before the next beta.
+        let list = [release("v0.1.0-beta.1.1", true)];
+        let offered = newest("0.1.0-beta.1", &list, WINDOWS).unwrap();
+        assert_eq!(offered.version, "0.1.0-beta.1.1");
+        let list = [release("v0.1.0-beta.1.1", true)];
+        assert_eq!(newest("0.1.0-beta.2", &list, WINDOWS), None);
         // A final release comes after its betas.
         let list = [release("v0.1.0-beta.3", true), release("v0.1.0", true)];
         assert_eq!(

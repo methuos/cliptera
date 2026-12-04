@@ -24,13 +24,11 @@ use slint::{
     Timer, TimerMode, VecModel,
 };
 
-use super::generated::{
-    AppModeKind, AppWindow, EditUi, LogRow, Metrics, SubtitleLineView, Theme, UiState,
-};
+use super::generated::{AppModeKind, AppWindow, EditUi, LogRow, SubtitleLineView, Theme, UiState};
 use super::{convert, dialogs};
 use crate::app::state::{RemoteStatus, Typed, STUDIO_RANGE_SECONDS};
 use crate::app::{Action, AppController, Update};
-use crate::domain::{Timecode, WindowSettings};
+use crate::domain::Timecode;
 use crate::error::{AppError, AppResult};
 use crate::infrastructure::logging::LogReceiver;
 use crate::services::background::ServiceEvents;
@@ -183,7 +181,6 @@ fn connect(window: &AppWindow, controller: AppController) -> Rc<Bridge> {
     bridge.sync_shell(window);
     bridge.connect_callbacks(window);
     bridge.connect_shell(window);
-    bridge.restore_window(window);
     bridge.connect_edit(window);
     bridge.sync_edit(window, true);
     bridge.connect_file_drops(window);
@@ -395,6 +392,9 @@ impl Bridge {
         state.on_set_automatic_updates(move |on| bridge.dispatch(Action::SetAutomaticUpdates(on)));
 
         let bridge = self.clone();
+        state.on_set_hardware_decoding(move |on| bridge.dispatch(Action::SetHardwareDecoding(on)));
+
+        let bridge = self.clone();
         state.on_toggle_play(move || bridge.dispatch(Action::TogglePlay));
 
         let bridge = self.clone();
@@ -601,7 +601,6 @@ impl Bridge {
         window.window().on_close_requested(move || {
             let unfinished = bridge.controller.borrow().state().unfinished().is_some();
             if !unfinished {
-                bridge.remember_window();
                 return CloseRequestResponse::HideWindow;
             }
             bridge.quit_asked.set(true);
@@ -625,49 +624,7 @@ impl Bridge {
         }
     }
 
-    /// Keeps how the window looks for the next time.
-    fn remember_window(&self) {
-        let Some(window) = self.window.upgrade() else {
-            return;
-        };
-        let metrics = window.global::<Metrics>();
-        let shown = window.window();
-        let free = !shown.is_maximized() && !shown.is_fullscreen() && !shown.is_minimized();
-        let kept = self.controller.borrow().state().settings.window;
-        let size = shown.size().to_logical(shown.scale_factor());
-        let remembered = WindowSettings {
-            size: match free {
-                true => Some((size.width, size.height)),
-                false => kept.size,
-            },
-            maximized: shown.is_maximized(),
-            terminal: metrics.get_terminal_open(),
-            terminal_height: metrics.get_terminal_size(),
-            ..kept
-        };
-        self.controller
-            .borrow_mut()
-            .dispatch(Action::RememberWindow(remembered));
-    }
-
-    /// Brings back how the window looked the last time.
-    fn restore_window(&self, window: &AppWindow) {
-        let kept = self.controller.borrow().state().settings.window;
-        let metrics = window.global::<Metrics>();
-        metrics.set_terminal_open(kept.terminal);
-        metrics.set_terminal_size(kept.terminal_height);
-        if let Some((width, height)) = kept.size {
-            window
-                .window()
-                .set_size(slint::LogicalSize::new(width, height));
-        }
-        if kept.maximized {
-            window.window().set_maximized(true);
-        }
-    }
-
     fn close_window(&self) {
-        self.remember_window();
         if let Some(window) = self.window.upgrade() {
             if let Err(error) = window.hide() {
                 tracing::error!("Could not close the window: {error}");
@@ -1004,6 +961,7 @@ impl Bridge {
         state.set_video_quality_index(convert::video_quality_index(settings.download.quality));
         state.set_audio_only(settings.download.audio_only);
         state.set_vertical_output(settings.download.vertical);
+        state.set_hardware_decoding(settings.hardware_decoding);
         state.set_output_directory(
             settings
                 .output

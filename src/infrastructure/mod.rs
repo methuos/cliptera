@@ -10,6 +10,7 @@ pub mod ffprobe;
 pub mod logging;
 pub mod mpv;
 pub mod process;
+pub mod session;
 pub mod settings_store;
 pub mod signals;
 pub mod speech;

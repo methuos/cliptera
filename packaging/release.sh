@@ -39,11 +39,13 @@ if gh release view "$tag" >/dev/null 2>&1; then
 fi
 
 # The Linux packages are GitHub's build of this very commit, on Ubuntu 24.04:
-# a program built on a newer system would not start on most others.
+# a program built on a newer system would not start on most others. The
+# build a push starts, or one started by hand when a push started none
+# (gh workflow run ci.yml --ref main).
 commit=$(git rev-parse HEAD)
 linux_run() {
-    gh run list --workflow ci.yml --commit "$commit" --event push \
-        --json databaseId --jq '.[0].databaseId // empty'
+    gh run list --workflow ci.yml --commit "$commit" --json databaseId,event \
+        --jq '[.[] | select(.event == "push" or .event == "workflow_dispatch")][0].databaseId // empty'
 }
 run=$(linux_run)
 for _ in {1..12}; do

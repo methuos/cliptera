@@ -134,6 +134,9 @@ pub trait PlaybackBackend {
         output: &Path,
     ) -> Result<(), PlaybackError>;
     fn cancel_cached_range(&mut self) -> Result<(), PlaybackError>;
+    /// Decodes video on the graphics card where it can (`true`), which
+    /// leaves the processor mostly free, or always on the processor.
+    fn set_hardware_decoding(&mut self, _on: bool) {}
     /// Unloads the current file.
     fn stop(&mut self) -> Result<(), PlaybackError>;
     fn play(&mut self) -> Result<(), PlaybackError>;
@@ -170,14 +173,15 @@ fn unsupported() -> PlaybackError {
 
 #[cfg(test)]
 pub(crate) mod tests {
-    use std::cell::RefCell;
+    use std::cell::{Cell, RefCell};
     use std::rc::Rc;
 
     use super::*;
 
-    /// Records every command it receives.
+    /// Records every command it receives, and apart from them whether it
+    /// was last told to decode on the graphics card.
     #[derive(Default, Clone)]
-    pub(crate) struct FakePlayer(pub Rc<RefCell<Vec<String>>>);
+    pub(crate) struct FakePlayer(pub Rc<RefCell<Vec<String>>>, pub Rc<Cell<Option<bool>>>);
 
     impl FakePlayer {
         fn record(&self, command: String) -> Result<(), PlaybackError> {
@@ -194,6 +198,9 @@ pub(crate) mod tests {
             }
         }
         fn set_frame_sink(&mut self, _sink: FrameSink) {}
+        fn set_hardware_decoding(&mut self, on: bool) {
+            self.1.set(Some(on));
+        }
         fn load(&mut self, path: &Path) -> Result<(), PlaybackError> {
             self.record(format!(
                 "load {}",

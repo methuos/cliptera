@@ -10,14 +10,14 @@ use tokio::process::Command;
 use super::auto_edit::{execute, filter_path, rendered_seconds};
 use super::output::{self, OutputWorkspace};
 use super::process::{self, ProcessSpec};
+use super::session;
 use crate::domain::editor::{texts_ass, Asset, EditClip, EditProject, MIN_LENGTH, MUSIC_FADE};
 use crate::domain::media::{file_name_lossy, Rational};
 use crate::services::background::BoxFuture;
 use crate::services::editor::{
-    EditorBackend, ExportReporter, ExportRequest, ImportRequest, ProjectStore, ThumbsRequest,
+    EditorBackend, ExportReporter, ExportRequest, ImportRequest, MediaKeeper, ThumbsRequest,
 };
 use crate::services::playback::VideoFrame;
-use crate::utils::fs::atomic_write;
 
 const THUMB: (u32, u32) = (128, 72);
 /// Every clip of a part is an open decoder.
@@ -229,7 +229,7 @@ pub async fn export(
     let work = OutputWorkspace::new(request.output.parent().unwrap_or(Path::new(".")))?;
     // Outside the output folder, whose name is the user's and goes nowhere
     // near a filter graph.
-    let scratch = tempfile::tempdir().map_err(|e| e.to_string())?;
+    let scratch = session::scratch().map_err(|e| e.to_string())?;
     let mut list = String::from("ffconcat version 1.0\n");
     let mut done = 0u64;
     for (n, part) in pieces.chunks(CLIPS_PER_PART).enumerate() {
@@ -431,47 +431,22 @@ fn ffmpeg(program: &Path) -> ProcessSpec {
     ProcessSpec::new(program).args(["-hide_banner", "-nostdin", "-loglevel", "error", "-y"])
 }
 
-/// The project as a JSON file next to the settings.
+/// Links to the files on Edit's timeline, in a folder of their own that the
+/// session empties when Cliptera closes.
 #[derive(Debug, Clone)]
-pub struct JsonProjectStore {
-    path: PathBuf,
-    /// Holds the links to files on the timeline.
-    media: PathBuf,
+pub struct LinkFolder {
+    folder: PathBuf,
 }
 
-impl JsonProjectStore {
-    pub fn new(path: PathBuf, media: PathBuf) -> Self {
-        Self { path, media }
-    }
-
-    pub fn default_location() -> Option<Self> {
-        directories::ProjectDirs::from("app", "Cliptera", "Cliptera").map(|dirs| {
-            Self::new(
-                dirs.config_dir().join("edit_project.json"),
-                dirs.data_local_dir().join("edit_media"),
-            )
-        })
+impl LinkFolder {
+    pub fn new(folder: PathBuf) -> Self {
+        Self { folder }
     }
 }
 
-impl ProjectStore for JsonProjectStore {
-    fn load(&self) -> Result<Option<EditProject>, String> {
-        match std::fs::read(&self.path) {
-            Ok(bytes) => serde_json::from_slice(&bytes)
-                .map(Some)
-                .map_err(|e| format!("{} is invalid: {e}", self.path.display())),
-            Err(e) if e.kind() == std::io::ErrorKind::NotFound => Ok(None),
-            Err(e) => Err(format!("{}: {e}", self.path.display())),
-        }
-    }
-
-    fn save(&self, project: &EditProject) -> Result<(), String> {
-        let json = serde_json::to_vec(project).map_err(|e| e.to_string())?;
-        atomic_write(&self.path, &json).map_err(|e| format!("{}: {e}", self.path.display()))
-    }
-
+impl MediaKeeper for LinkFolder {
     fn keep(&self, file: &Path) -> Option<PathBuf> {
-        std::fs::create_dir_all(&self.media).ok()?;
+        std::fs::create_dir_all(&self.folder).ok()?;
         let extension = file.extension().map(|e| e.to_string_lossy().into_owned());
         let stamp = std::time::SystemTime::now()
             .duration_since(std::time::UNIX_EPOCH)
@@ -479,7 +454,7 @@ impl ProjectStore for JsonProjectStore {
             .as_nanos();
         // A hard link takes no space; it needs the same drive.
         let kept = self
-            .media
+            .folder
             .join(format!("{stamp}.{}", extension.as_deref().unwrap_or("mp4")));
         match std::fs::hard_link(file, &kept) {
             Ok(()) => Some(kept),
@@ -492,7 +467,7 @@ impl ProjectStore for JsonProjectStore {
 
     fn release(&self, kept: &Path) {
         // Only ever one of our own links.
-        if kept.parent() == Some(self.media.as_path()) {
+        if kept.parent() == Some(self.folder.as_path()) {
             if let Err(error) = std::fs::remove_file(kept) {
                 tracing::debug!("{} was not removed: {error}", kept.display());
             }
@@ -513,25 +488,9 @@ mod tests {
     }
 
     #[test]
-    fn projects_survive_a_restart_and_broken_files_are_reported() {
-        let dir = tempfile::tempdir().unwrap();
-        let store =
-            JsonProjectStore::new(dir.path().join("sub/edit.json"), dir.path().join("media"));
-        assert_eq!(store.load(), Ok(None));
-        let project = EditProject {
-            next_id: 7,
-            ..Default::default()
-        };
-        store.save(&project).unwrap();
-        assert_eq!(store.load(), Ok(Some(project)));
-        std::fs::write(dir.path().join("sub/edit.json"), b"{").unwrap();
-        assert!(store.load().is_err());
-    }
-
-    #[test]
     fn kept_files_outlive_their_deletion_and_only_own_links_are_released() {
         let dir = tempfile::tempdir().unwrap();
-        let store = JsonProjectStore::new(dir.path().join("e.json"), dir.path().join("media"));
+        let store = LinkFolder::new(dir.path().join("media"));
         let file = dir.path().join("clip.mp4");
         std::fs::write(&file, b"video").unwrap();
         let kept = store.keep(&file).unwrap();

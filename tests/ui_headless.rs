@@ -704,6 +704,26 @@ fn settings_interactions(window: &AppWindow, modes: &RefCell<Vec<AppModeKind>>) 
     ui.set_output_directory("~/Videos".into());
     find(window, "Reset output folder", AccessibleRole::Button);
     ui.set_output_directory("".into());
+    // The rest is below the fold of a window of the first size: scroll to it.
+    window
+        .window()
+        .dispatch_event(WindowEvent::PointerScrolled {
+            position: slint::LogicalPosition::new(700.0, 400.0),
+            delta_x: 0.0,
+            delta_y: -300.0,
+        });
+    let decoding = Rc::new(RefCell::new(Vec::new()));
+    let decode = decoding.clone();
+    ui.on_set_hardware_decoding(move |on| decode.borrow_mut().push(on));
+    let card = find(
+        window,
+        "Decode video on the graphics card",
+        AccessibleRole::Checkbox,
+    );
+    assert_eq!(card.accessible_checked(), Some(true), "on by default");
+    card.mock_single_click(PointerEventButton::Left);
+    assert_eq!(*decoding.borrow(), [false]);
+    ui.set_hardware_decoding(true);
     find(window, "Keyboard shortcuts", AccessibleRole::Button)
         .mock_single_click(PointerEventButton::Left);
     assert!(ui.get_shortcuts_open());

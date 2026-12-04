@@ -457,6 +457,16 @@ export component SettingsPage inherits VerticalLayout {
         }
 
         Setting {
+            title: "Graphics card";
+            text: "Videos play with far less work for the processor when the graphics card decodes them. Switch it off if a video shows glitches.";
+            CheckRow {
+                label: "Decode video on the graphics card";
+                checked: UiState.hardware-decoding;
+                toggled(on) => { UiState.set-hardware-decoding(on); }
+            }
+        }
+
+        Setting {
             title: "Keyboard shortcuts";
             text: "Every shortcut in one list. F1 shows it from any page.";
             HorizontalLayout {

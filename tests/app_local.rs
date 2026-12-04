@@ -11,8 +11,10 @@ use std::time::Duration;
 use cliptera::app::state::{AppMode, LiveClipState, NoticeKind, RenderState, Typed};
 use cliptera::app::{Action, AppState};
 use cliptera::domain::{AutoEditSettings, PlaybackStatus, RenderMode, TimeRange, Timecode};
+use cliptera::ui::Metrics;
 use i_slint_backend_testing::AccessibleRole;
 use rig::{facts, video, Rig};
+use slint::ComponentHandle;
 
 fn rendered(state: &AppState) -> bool {
     !matches!(
@@ -210,20 +212,22 @@ fn local_files_are_clipped_made_vertical_and_cut() {
         .find_all("Open My stream, part 1.mp4", AccessibleRole::Button)
         .is_empty());
 
-    // Nothing left to lose: it closes, and keeps how it looked. Clip has no
-    // Live Terminal, so Ctrl+J does nothing there; on Download it hides it.
+    // Clip has no Live Terminal, so Ctrl+J does nothing there; on Download
+    // it hides it.
     assert_eq!(rig.errors(), [] as [String; 0]);
+    let terminal = || rig.app.window().global::<Metrics>().get_terminal_open();
     rig.ctrl("j");
+    assert!(terminal(), "Clip ignores Ctrl+J");
     rig.tab("Download");
     rig.ctrl("j");
+    assert!(!terminal(), "Download hides it");
+
+    // Nothing left to lose: it closes, and keeps nothing of this session,
+    // neither how the window was left nor what was opened.
     rig.resize(1111.0, 777.0);
     assert!(rig.close());
-    let saved = std::fs::read_to_string(rig.path("settings.json")).unwrap();
-    let saved: cliptera::domain::Settings = serde_json::from_str(&saved).unwrap();
-    assert_eq!(saved.window.size, Some((1111.0, 777.0)));
-    assert!(
-        !saved.window.terminal,
-        "hidden once: Clip ignores Ctrl+J, Download hides it"
-    );
-    assert!(saved.recent.iter().all(|recent| recent.is_link()));
+    let saved = std::fs::read_to_string(rig.path("settings.json")).unwrap_or_default();
+    for gone in ["window", "recent", "terminal", "My stream", "1111"] {
+        assert!(!saved.contains(gone), "{gone} was kept: {saved}");
+    }
 }

@@ -14,6 +14,7 @@ use std::time::Duration;
 
 use super::managed_tools::{self, tools_root, BigFile};
 use super::process::ProcessSpec;
+use super::session;
 use crate::services::auto_edit::{PreciseTools, SpeechTools};
 
 /// Pinned to commits so the content behind the URLs can't change.
@@ -128,7 +129,7 @@ fn run_within(
     command: &mut std::process::Command,
     limit: Duration,
 ) -> Option<(bool, String, String)> {
-    let dir = tempfile::tempdir().ok()?;
+    let dir = session::scratch().ok()?;
     let (out, err) = (dir.path().join("out"), dir.path().join("err"));
     let mut child = command
         .stdin(std::process::Stdio::null())
@@ -349,7 +350,7 @@ fn card_check(home: &Path) -> CardCheck {
     let Some(tools) = with_card(home) else {
         return CardCheck::Fails;
     };
-    let Ok(dir) = tempfile::tempdir() else {
+    let Ok(dir) = session::scratch() else {
         return CardCheck::Busy;
     };
     let wav = dir.path().join("silence.wav");

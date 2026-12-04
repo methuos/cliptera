@@ -210,30 +210,26 @@ impl EditorService {
     }
 }
 
-/// Where the project is kept between sessions.
-pub trait ProjectStore {
-    fn load(&self) -> Result<Option<EditProject>, String>;
-    fn save(&self, project: &EditProject) -> Result<(), String>;
+/// Keeps the files on Edit's timeline readable while Cliptera runs, even
+/// when they are deleted meanwhile. Edit itself is never saved: every start
+/// is clean.
+pub trait MediaKeeper {
     /// Links to `file` so that it outlives its deletion, without copying it.
     /// `None` where that isn't possible.
+    fn keep(&self, file: &Path) -> Option<PathBuf>;
+    /// Gives up a link made by [`Self::keep`].
+    fn release(&self, kept: &Path);
+}
+
+/// Keeps nothing: a file deleted meanwhile is gone from Edit too.
+#[derive(Debug, Default)]
+pub struct KeepNothing;
+
+impl MediaKeeper for KeepNothing {
     fn keep(&self, _file: &Path) -> Option<PathBuf> {
         None
     }
-    /// Gives up a link made by [`Self::keep`].
     fn release(&self, _kept: &Path) {}
-}
-
-/// Nothing survives a restart.
-#[derive(Debug, Default)]
-pub struct MemoryProjectStore;
-
-impl ProjectStore for MemoryProjectStore {
-    fn load(&self) -> Result<Option<EditProject>, String> {
-        Ok(None)
-    }
-    fn save(&self, _project: &EditProject) -> Result<(), String> {
-        Ok(())
-    }
 }
 
 /// `my clip.mkv` → `my clip_edit.mp4`.

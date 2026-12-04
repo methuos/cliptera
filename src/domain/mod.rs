@@ -32,7 +32,7 @@ pub use media::Media;
 pub use playback::{Playback, PlaybackStatus};
 pub use settings::{
     AutoEditSettings, CutMode, DownloadSettings, Recent, Settings, SubtitleLanguage, ThemeMode,
-    VideoQuality, WindowSettings,
+    VideoQuality,
 };
 pub use source::{MediaSource, RemoteMediaInfo, RemoteMediaSource, SourcePlatform, SourceUrl};
 pub use studio::{SnappedEdges, StudioComposition, StudioCrop};

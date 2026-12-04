@@ -12,9 +12,14 @@ cargo test           # unit tests, integration tests, headless UI test
 ```
 
 `cargo run --release` compiles before launching and that compile is CPU heavy.
-After one build, start `target/release/cliptera` directly. Hardware decoding is
-off by default (live streams can carry corrupt segments); set
-`CLIPTERA_HWDEC=auto-copy-safe` to try GPU decoding for local files only. See
+After one build, start `target/release/cliptera` directly. Video is decoded on
+the graphics card where it can be (Settings → General, mpv's `auto-copy-safe`);
+`CLIPTERA_HWDEC` overrides the decoder for testing, e.g. `no`, `vaapi-copy` or
+`nvdec-copy`. The Live Terminal says which one each video got. While a card
+decodes, a mark in the data folder (`decoding-<pid>`, holding the boot and login,
+or the Windows sign-in) tells the next start whether Cliptera stopped without
+closing in the same run of the system; if so, the switch goes off
+(`infrastructure/session.rs`). See
 [performance measurements](performance-2026-09-30.md).
 
 Set `RUST_LOG` to change what goes to stderr. The default is

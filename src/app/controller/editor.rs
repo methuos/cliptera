@@ -12,7 +12,7 @@ use crate::domain::editor::{
 };
 use crate::domain::media::has_audio_extension;
 use crate::services::editor::{
-    export_name, EditorEvent, EditorService, ExportRequest, ImportRequest, ProjectStore,
+    export_name, EditorEvent, EditorService, ExportRequest, ImportRequest, MediaKeeper,
     ThumbsRequest, MAX_THUMBS,
 };
 use crate::services::playback::SequenceCut;
@@ -60,7 +60,7 @@ enum Tag {
 
 pub struct EditorParts {
     service: EditorService,
-    pub(super) store: Box<dyn ProjectStore>,
+    pub(super) keeper: Box<dyn MediaKeeper>,
     factory: EditPlayersFactory,
     /// Created when Edit is first opened.
     players: Option<EditPlayers>,
@@ -77,12 +77,12 @@ pub struct EditorParts {
 impl EditorParts {
     pub fn new(
         service: EditorService,
-        store: Box<dyn ProjectStore>,
+        keeper: Box<dyn MediaKeeper>,
         factory: EditPlayersFactory,
     ) -> Self {
         Self {
             service,
-            store,
+            keeper,
             factory,
             players: None,
             sink: None,
@@ -95,23 +95,16 @@ impl EditorParts {
         }
     }
 
-    pub(super) fn load_project(&self) -> EditProject {
-        match self.store.load() {
-            Ok(project) => {
-                let mut project = project.unwrap_or_default();
-                project.sanitize();
-                project
-            }
-            Err(error) => {
-                tracing::warn!("The saved edit could not be opened: {error}");
-                EditProject::default()
-            }
-        }
-    }
-
     pub(super) fn shutdown(&mut self) {
         self.service.shutdown();
         self.players = None;
+    }
+
+    /// For the preview, once it exists; it is given the choice when made.
+    pub(super) fn set_hardware_decoding(&mut self, on: bool) {
+        if let Some(players) = &mut self.players {
+            players.preview.set_hardware_decoding(on);
+        }
     }
 }
 
@@ -382,16 +375,9 @@ impl AppController {
         }
         self.keep_files();
         self.check_files();
-        self.save_project();
         self.request_thumbs();
         self.load_preview();
         self.edit_changed()
-    }
-
-    fn save_project(&self) {
-        if let Err(error) = self.editor.store.save(&self.state.edit.project) {
-            tracing::error!("The edit could not be saved: {error}");
-        }
     }
 
     fn edit_clip(&mut self, set: impl FnOnce(&mut EditClip)) -> Update {
@@ -663,9 +649,9 @@ impl AppController {
         for asset in &mut edit.project.assets {
             let needed = needed.contains(&asset.id);
             match &asset.kept {
-                None if needed => asset.kept = self.editor.store.keep(&asset.path),
+                None if needed => asset.kept = self.editor.keeper.keep(&asset.path),
                 Some(kept) if !needed && asset.path.is_file() => {
-                    self.editor.store.release(kept);
+                    self.editor.keeper.release(kept);
                     asset.kept = None;
                 }
                 // The link itself is gone: back to the original.
@@ -748,7 +734,7 @@ impl AppController {
         let edit = &mut self.state.edit;
         for asset in edit.project.assets.iter().filter(|a| gone(a.id)) {
             if let Some(kept) = &asset.kept {
-                self.editor.store.release(kept);
+                self.editor.keeper.release(kept);
             }
         }
         let before = edit.project.timeline.clone();
@@ -756,7 +742,6 @@ impl AppController {
         edit.thumbs.retain(|id, _| !gone(*id));
         edit.missing.retain(|id| !gone(*id));
         if edit.project.timeline == before {
-            self.save_project();
             return self.edit_changed();
         }
         // Its clips and music went with it, so the rest has to follow.
@@ -825,9 +810,7 @@ impl AppController {
                         if same.is_none() {
                             self.state.edit.project.assets.push(asset);
                         }
-                        if self.place(id, place) == Update::Nothing {
-                            self.save_project();
-                        }
+                        self.place(id, place);
                         self.request_thumbs();
                         self.edit_changed()
                     }
@@ -965,13 +948,15 @@ impl AppController {
         edit.revision += 1;
         self.keep_files();
         self.check_files();
-        self.save_project();
         if self.editor.players.is_none() {
             match (self.editor.factory)() {
                 Ok(mut players) => {
                     if let Some(sink) = self.editor.sink.take() {
                         players.preview.set_frame_sink(sink);
                     }
+                    players
+                        .preview
+                        .set_hardware_decoding(self.state.settings.hardware_decoding);
                     self.editor.players = Some(players);
                     self.state.edit.preview_error = None;
                 }
@@ -1286,6 +1271,7 @@ impl HasId for TextItem {
     }
 }
 
-pub(super) fn editor_state(parts: &EditorParts) -> EditorState {
-    EditorState::new(parts.load_project())
+/// Edit starts empty: nothing is kept from an earlier session.
+pub(super) fn editor_state() -> EditorState {
+    EditorState::new(EditProject::default())
 }

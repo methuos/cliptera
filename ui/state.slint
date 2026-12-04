@@ -324,6 +324,8 @@ export global UiState {
     in property <bool> audio-only: false;
     in property <bool> vertical-output: false;
     in property <string> output-directory: "";
+    // Video is decoded on the graphics card where it can be.
+    in property <bool> hardware-decoding: true;
     in property <string> settings-location: "";
     // Drawn on Studio exports. The prompt opens by itself on first launch.
     in property <string> username: "";
@@ -449,6 +451,7 @@ export global UiState {
     callback restart-to-update();
     callback show-release-notes();
     callback set-automatic-updates(bool);
+    callback set-hardware-decoding(bool);
     callback toggle-play();
     // Position / volume as a fraction in 0..1.
     callback seek(float);

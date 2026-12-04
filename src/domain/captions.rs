@@ -8,9 +8,7 @@ use super::auto_edit::Word;
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Default, Serialize, Deserialize)]
 #[serde(rename_all = "snake_case")]
 pub enum CaptionStyle {
-    // Subtitles off used to be a style in saved settings.
     #[default]
-    #[serde(alias = "off")]
     Clean,
     Bold,
     /// The word being spoken is coloured.
@@ -25,12 +23,9 @@ impl CaptionStyle {
 #[serde(rename_all = "snake_case")]
 pub enum ClipLayout {
     /// The source's own shape.
-    // Aliases are removed choices that saved settings may still name.
     #[default]
-    #[serde(alias = "square")]
     Original,
     /// 9:16, the whole frame over a blurred copy of itself.
-    #[serde(alias = "face_cam")]
     Blur,
     /// 9:16, centre crop.
     Fill,

@@ -4,8 +4,6 @@
 
 use std::path::{Path, PathBuf};
 
-use serde::{Deserialize, Serialize};
-
 use super::captions::{clean, stamp};
 use super::media::Rational;
 
@@ -20,7 +18,7 @@ const MAX_TEXT_CHARS: usize = 120;
 pub type Id = u32;
 
 /// A file that can be put on the timeline.
-#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+#[derive(Debug, Clone, PartialEq)]
 pub struct Asset {
     pub id: Id,
     pub path: PathBuf,
@@ -32,7 +30,6 @@ pub struct Asset {
     pub has_audio: bool,
     /// Edit's own link to the file while it is on the timeline, so that
     /// deleting the original doesn't break the edit.
-    #[serde(default)]
     pub kept: Option<PathBuf>,
 }
 
@@ -47,8 +44,7 @@ impl Asset {
     }
 }
 
-#[derive(Debug, Clone, Copy, PartialEq, Eq, Default, Serialize, Deserialize)]
-#[serde(rename_all = "snake_case")]
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
 pub enum Filter {
     #[default]
     None,
@@ -81,8 +77,7 @@ impl Filter {
     }
 }
 
-#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
-#[serde(default)]
+#[derive(Debug, Clone, PartialEq)]
 pub struct EditClip {
     pub id: Id,
     pub asset: Id,
@@ -210,8 +205,7 @@ impl EditClip {
     }
 }
 
-#[derive(Debug, Clone, Copy, PartialEq, Eq, Default, Serialize, Deserialize)]
-#[serde(rename_all = "snake_case")]
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
 pub enum TextStyle {
     #[default]
     Outline,
@@ -226,7 +220,7 @@ impl TextStyle {
 /// `0xRRGGBB`, offered as swatches.
 pub const TEXT_COLORS: [u32; 6] = [0xFFFFFF, 0x111111, 0xFFE52C, 0xFF4D4D, 0x3DDC84, 0x5AA9FF];
 
-#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+#[derive(Debug, Clone, PartialEq)]
 pub struct TextItem {
     pub id: Id,
     pub text: String,
@@ -260,7 +254,7 @@ impl TextItem {
 
 pub const TEXT_SIZE: (f64, f64) = (0.03, 0.25);
 
-#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+#[derive(Debug, Clone, PartialEq)]
 pub struct Music {
     pub asset: Id,
     pub volume: f64,
@@ -270,8 +264,7 @@ pub struct Music {
 /// Length of the music's fade at the end.
 pub const MUSIC_FADE: f64 = 2.0;
 
-#[derive(Debug, Clone, Copy, PartialEq, Eq, Default, Serialize, Deserialize)]
-#[serde(rename_all = "snake_case")]
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
 pub enum Aspect {
     /// The first clip's own shape.
     #[default]
@@ -293,8 +286,7 @@ impl Aspect {
 }
 
 /// How a clip of another shape is placed.
-#[derive(Debug, Clone, Copy, PartialEq, Eq, Default, Serialize, Deserialize)]
-#[serde(rename_all = "snake_case")]
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
 pub enum Fit {
     #[default]
     Bars,
@@ -306,8 +298,7 @@ impl Fit {
     pub const ALL: [Self; 3] = [Self::Bars, Self::Fill, Self::Blur];
 }
 
-#[derive(Debug, Clone, Copy, PartialEq, Eq, Default, Serialize, Deserialize)]
-#[serde(rename_all = "snake_case")]
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
 pub enum Quality {
     P720,
     #[default]
@@ -328,8 +319,7 @@ impl Quality {
 }
 
 /// Everything undo can bring back.
-#[derive(Debug, Clone, PartialEq, Default, Serialize, Deserialize)]
-#[serde(default)]
+#[derive(Debug, Clone, PartialEq, Default)]
 pub struct Timeline {
     pub clips: Vec<EditClip>,
     pub texts: Vec<TextItem>,
@@ -339,9 +329,9 @@ pub struct Timeline {
     pub quality: Quality,
 }
 
-/// What is saved between sessions.
-#[derive(Debug, Clone, PartialEq, Default, Serialize, Deserialize)]
-#[serde(default)]
+/// Edit's media and timeline. Like everything opened, it lasts only while
+/// Cliptera runs.
+#[derive(Debug, Clone, PartialEq, Default)]
 pub struct EditProject {
     pub assets: Vec<Asset>,
     pub timeline: Timeline,
@@ -534,61 +524,6 @@ impl EditProject {
         {
             self.timeline.music = None;
         }
-    }
-
-    /// Makes a file that may have been edited by hand safe to use.
-    pub fn sanitize(&mut self) {
-        let ok = |v: f64| v.is_finite() && v >= 0.0;
-        self.assets
-            .retain(|a| ok(a.duration) && a.duration >= MIN_LENGTH);
-        self.drop_orphans();
-        let durations: Vec<(Id, f64, bool)> = self
-            .assets
-            .iter()
-            .map(|a| (a.id, a.duration, a.has_video()))
-            .collect();
-        let unit = |v: f64, (low, high): (f64, f64), default: f64| {
-            if v.is_finite() {
-                v.clamp(low, high)
-            } else {
-                default
-            }
-        };
-        self.timeline.clips.retain_mut(|c| {
-            let Some((_, duration, video)) = durations.iter().find(|(id, ..)| *id == c.asset)
-            else {
-                return false;
-            };
-            c.speed = unit(c.speed, SPEED, 1.0);
-            c.volume = unit(c.volume, (0.0, MAX_VOLUME), 1.0);
-            for value in [&mut c.brightness, &mut c.contrast, &mut c.saturation] {
-                *value = unit(*value, (-1.0, 1.0), 0.0);
-            }
-            for value in [&mut c.fade_in, &mut c.fade_out] {
-                *value = unit(*value, (0.0, MAX_FADE), 0.0);
-            }
-            c.end = c.end.min(*duration);
-            *video && ok(c.start) && ok(c.end) && c.end - c.start >= 0.01
-        });
-        self.timeline.texts.retain_mut(|t| {
-            t.x = unit(t.x, (0.0, 1.0), 0.5);
-            t.y = unit(t.y, (0.0, 1.0), 0.8);
-            t.size = unit(t.size, TEXT_SIZE, 0.09);
-            t.text = clean_text(&t.text);
-            ok(t.start) && ok(t.end) && t.end > t.start
-        });
-        if let Some(music) = &mut self.timeline.music {
-            music.volume = unit(music.volume, (0.0, MAX_VOLUME), 1.0);
-        }
-        let used = self
-            .assets
-            .iter()
-            .map(|a| a.id)
-            .chain(self.timeline.clips.iter().map(|c| c.id))
-            .chain(self.timeline.texts.iter().map(|t| t.id))
-            .max()
-            .unwrap_or(0);
-        self.next_id = self.next_id.max(used);
     }
 }
 
@@ -947,30 +882,6 @@ pub(crate) mod tests {
         // Never past the last clip.
         p.add_text(15.0);
         assert_eq!(p.timeline.texts[3].end, 16.0);
-    }
-
-    #[test]
-    fn saved_projects_are_made_safe() {
-        let (mut p, ..) = project();
-        p.add_text(0.0);
-        p.next_id = 0;
-        p.timeline.clips[0].speed = 0.0;
-        p.timeline.clips[1].start = f64::NAN;
-        p.timeline.texts[0].size = 9.0;
-        p.timeline.music = Some(Music {
-            asset: 99,
-            volume: 1.0,
-            fade_out: true,
-        });
-        p.sanitize();
-        assert_eq!(p.timeline.clips.len(), 1);
-        assert_eq!(p.timeline.clips[0].speed, SPEED.0);
-        assert_eq!(p.timeline.texts[0].size, TEXT_SIZE.1);
-        assert_eq!(p.timeline.music, None);
-        let fresh = p.new_id();
-        assert!(p.clip(fresh).is_none() && p.text(fresh).is_none());
-        let json = serde_json::to_string(&p).unwrap();
-        assert_eq!(serde_json::from_str::<EditProject>(&json).unwrap(), p);
     }
 
     #[test]

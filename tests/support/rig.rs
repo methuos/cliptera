@@ -11,7 +11,7 @@ use cliptera::app::{AppController, AppState, EditPlayers, EditorParts};
 use cliptera::domain::settings::OutputSettings;
 use cliptera::domain::{LogLevel, Settings};
 use cliptera::infrastructure::auto_edit::AutoEdit;
-use cliptera::infrastructure::editor::{Editor, JsonProjectStore};
+use cliptera::infrastructure::editor::{Editor, LinkFolder};
 use cliptera::infrastructure::ffmpeg::FfmpegRenderer;
 use cliptera::infrastructure::ffprobe::FfprobeProbe;
 use cliptera::infrastructure::logging;
@@ -131,10 +131,7 @@ impl Rig {
             AutoEditService::new(Arc::new(AutoEdit), background.clone()),
             EditorParts::new(
                 EditorService::new(Arc::new(Editor), background),
-                Box::new(JsonProjectStore::new(
-                    dir.path().join("edit_project.json"),
-                    dir.path().join("edit_media"),
-                )),
+                Box::new(LinkFolder::new(dir.path().join("edit_media"))),
                 Box::new(move || {
                     Ok(EditPlayers {
                         preview: Box::new(MpvPlayer::for_editing(sink.clone())?),

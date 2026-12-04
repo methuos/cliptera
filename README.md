@@ -57,6 +57,10 @@ Facebook** and many other sites, and with video files on your computer.
   video on another.
 - **Recordings are not lost.** After a crash or a power cut, the footage is
   saved the next time Cliptera starts.
+- **Light on your computer.** Videos are decoded on the graphics card, which
+  leaves the processor mostly free.
+- **Starts fresh.** Every start is clean: nothing from last time is left open
+  or left behind on your disk. Only your Settings are kept.
 - **Private.** No account and no uploads. Even subtitles are made on your
   computer.
 - **Updates itself.** New versions install from inside the app, on Windows and

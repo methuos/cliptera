@@ -33,9 +33,27 @@ either shows what yt-dlp reported or the real error.
 | Vertical | Download, Record and live Clip; 9:16 always composes 9:16 |
 | Cut | Clips of local files: Auto (copies where that is exact, else encodes), Fast Copy, Accurate |
 
-Each of these is on the page it applies to. **Settings** (at the bottom of the
-sidebar, or Ctrl+,) holds the theme and what applies
-everywhere: the name on 9:16 clips and the output location.
+Each of these is on the page it applies to, and lasts until Cliptera closes.
+**Settings** (at the bottom of the sidebar, or Ctrl+,) holds the theme and what
+applies everywhere: the name on 9:16 clips, the output location, decoding on the
+graphics card and the update check. Only these are kept between starts.
+
+- **Every start is clean.** Cliptera opens as new: no video or link from last
+  time, an empty Edit, the pages' choices and the window as they first were.
+  What a session used (Edit's links to its files, the cache of online videos,
+  scratch folders) is removed when Cliptera closes, and what a crash left is
+  removed at the next start. A recording that was cut short is still saved to
+  the output folder first. With two Cliptera windows open, the one that closes
+  last clears.
+- **Graphics card.** Videos are decoded on the graphics card where it can
+  (NVIDIA, Intel, AMD; on Windows any card with Direct3D 11), which leaves the
+  processor mostly free: decoding a 1080p60 stream takes about a tenth of a
+  core instead of most of one. Where the card can't (no such card, or a codec
+  it doesn't know, like AV1 on older cards), the processor decodes, as it does
+  with **Decode video on the graphics card** switched off in Settings. If
+  Cliptera ever stops unexpectedly while the card decodes, the next start
+  switches to the processor and says so. A shutdown or a power cut doesn't
+  count.
 
 ## Saving, cancelling and working side by side
 
@@ -121,8 +139,8 @@ everywhere: the name on 9:16 clips and the output location.
   anywhere. A link that is still being checked is checked again when its page
   is back.
 - **Open again.** Without a source, a page that opens links lists the links opened
-  before (not files from this computer). They are kept in the settings file;
-  **Clear list** forgets them.
+  since Cliptera started (not files from this computer). **Clear list** forgets
+  them.
 - **Action bar.** A page's buttons, its progress and its last result stay in view at
   the bottom of the page, however small the window is.
 - **Preview slot.** The source card has a picture on its left; Clip's larger one
@@ -133,8 +151,7 @@ everywhere: the name on 9:16 clips and the output location.
 - **Layout.** The window resizes down to 480×360, so it can be tiled to half or
   a quarter of the screen. Below 1100 px wide the sidebar starts hidden; pages
   scroll when they don't fit. The Live Terminal's top edge can be dragged, and a
-  double-click lets it fit by itself again. Size, terminal and volume are
-  remembered.
+  double-click lets it fit by itself again.
 - **Shortcuts.** F1 lists them. Ctrl+1…6 switch pages, Ctrl+, opens Settings and Esc
   goes back from it, Ctrl+O opens or adds a video (from Settings, on Clip),
   Ctrl+B and Ctrl+J toggle the sidebar and the Live Terminal (not shown on Clip, 9:16,
@@ -147,14 +164,15 @@ everywhere: the name on 9:16 clips and the output location.
 
 On first launch Cliptera asks for your username (you can skip it). It is written vertically on the left of the facecam in 9:16 exports, with the Cliptera logo and name on the right. The facecam keeps its size; if it fills the width, the names are drawn over its edges. Without a username neither is drawn. Change or remove it with **Username** in Settings.
 
-9:16 works on the stream, online video or file open in Cliptera; it does not capture the user's webcam or desktop. Drag a crop box over the streamer's face-cam, move or resize it with the corner handles or press **Adjust webcam** for a frozen full-resolution picture with zoom, single-pixel arrow keys (Shift moves 10) and **Snap to edges**, which pulls each side onto the closest clear straight border. The last box is remembered. Of a live stream, step the range box (15s, 30s, 1m, 2m or 3m) and save the latest footage of that length; of a video, choose any part of it on the Clip Range. The result is a 1080×1920 MP4. FFmpeg preserves the complete selected webcam crop without stretching, fits it into the top quarter, places a centered gameplay crop below it, and keeps the stream's audio. Live previews also provide a reconnect button that reloads the current live edge. If the live playback clock stops changing for 30 seconds while playing, Cliptera automatically reconnects (three times at most, counted anew once it has played for a minute; after that the preview says so and offers to try again). Automatic recovery waits while paused or exporting. Reconnecting clears the old cache and selection; select a new range after playback resumes. This handles a stalled preview but cannot repair corrupt packets supplied by a stream.
+9:16 works on the stream, online video or file open in Cliptera; it does not capture the user's webcam or desktop. Drag a crop box over the streamer's face-cam, move or resize it with the corner handles or press **Adjust webcam** for a frozen full-resolution picture with zoom, single-pixel arrow keys (Shift moves 10) and **Snap to edges**, which pulls each side onto the closest clear straight border. The last box is used again until Cliptera closes. Of a live stream, step the range box (15s, 30s, 1m, 2m or 3m) and save the latest footage of that length; of a video, choose any part of it on the Clip Range. The result is a 1080×1920 MP4. FFmpeg preserves the complete selected webcam crop without stretching, fits it into the top quarter, places a centered gameplay crop below it, and keeps the stream's audio. Live previews also provide a reconnect button that reloads the current live edge. If the live playback clock stops changing for 30 seconds while playing, Cliptera automatically reconnects (three times at most, counted anew once it has played for a minute; after that the preview says so and offers to try again). Automatic recovery waits while paused or exporting. Reconnecting clears the old cache and selection; select a new range after playback resumes. This handles a stalled preview but cannot repair corrupt packets supplied by a stream.
 
 ## Edit
 
 A small editor. Every video saved in Cliptera (clips, downloads, recordings,
 9:16 and Auto Cut) appears in its media list by itself; **Add video** and dropping
 files add others. Nothing is moved or changed: edits are rendered to a new file,
-next to the first clip or in Output Location. The edit is kept between sessions.
+next to the first clip or in Output Location. The edit lasts until Cliptera
+closes.
 
 - Split, trim, reorder, duplicate, undo; speed, volume, filters, colours, fades,
   rotate and flip; texts (Arabic too) dragged on the video; music under it; 16:9,
@@ -163,8 +181,8 @@ next to the first clip or in Output Location. The edit is kept between sessions.
   deletes, arrows step a frame, Ctrl+Z / Ctrl+Shift+Z undo and redo, Ctrl+D copies,
   Ctrl+E exports.
 - A file on the timeline can be deleted from its folder without breaking the edit:
-  Edit holds a hard link to it (`edit_media` in the data folder), which takes no
-  space while the original exists. Removing the video from the media list lets go
+  Edit holds a hard link to it (`edit_media` in the data folder, emptied when
+  Cliptera closes), which takes no space while the original exists. Removing the video from the media list lets go
   of it and takes its clips off the timeline. On another drive no link is possible, and the file has to stay.
 - The preview uses its own player. A live stream open on the page left for Edit
   or Settings keeps running, muted, so its recent footage can still be clipped.
@@ -252,7 +270,8 @@ Settings saved when "System" was still a choice open in Dark.
 
 ## Where Cliptera keeps its files
 
-Settings are saved as JSON in the platform config directory:
+Settings are saved as JSON in the platform config directory. The file holds
+only what the Settings page sets:
 
 | OS | Path |
 | --- | --- |

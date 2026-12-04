@@ -61,6 +61,7 @@ impl SettingsService {
     pub fn load_or_default(&self) -> Settings {
         match self.store.load() {
             Ok(Some(mut settings)) => {
+                let outdated = settings.schema_version < Settings::SCHEMA_VERSION;
                 settings.migrate();
                 tracing::info!(target: "cliptera::settings", "Loaded settings from {}", self.store.describe());
                 // Older tool-path UI accepted source URLs. They cannot name
@@ -76,6 +77,19 @@ impl SettingsService {
                     }) {
                         tracing::warn!(target: "cliptera::settings", "Ignoring a URL saved as the {name} executable path; using PATH discovery");
                         *path = None;
+                    }
+                }
+                // What an older version saved and this one doesn't keep (the
+                // other pages' choices, the window, what was opened) leaves
+                // the file now rather than at the next change.
+                if outdated {
+                    match self.store.save(&settings) {
+                        Ok(()) => {
+                            tracing::info!(target: "cliptera::settings", "Settings brought up to date")
+                        }
+                        Err(err) => {
+                            tracing::warn!(target: "cliptera::settings", "Could not bring the settings up to date: {err}")
+                        }
                     }
                 }
                 settings
@@ -125,7 +139,8 @@ impl SettingsStore for MemorySettingsStore {
     }
 
     fn save(&self, settings: &Settings) -> Result<(), SettingsStoreError> {
-        *self.saved.borrow_mut() = Some(settings.clone());
+        // Like the settings file: the other pages' choices aren't kept.
+        *self.saved.borrow_mut() = Some(settings.kept());
         Ok(())
     }
 
@@ -151,7 +166,7 @@ mod tests {
         let loaded = service.load_or_default();
         assert!(loaded.tools.yt_dlp.is_none());
         assert_eq!(loaded.tools.ffmpeg, settings.tools.ffmpeg);
-        assert!(loaded.download.audio_only);
+        assert!(!loaded.download.audio_only, "a page's choice is not kept");
     }
 
     #[test]

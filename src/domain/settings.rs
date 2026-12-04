@@ -1,4 +1,11 @@
-//! Settings: user preferences persisted between sessions.
+//! Settings: what the Settings page sets, kept between sessions, and the
+//! other pages' last choices, kept only while Cliptera runs.
+//!
+//! Every start is clean: the file holds the theme, the username, the output
+//! folder and the graphics card and update choices, never what was opened, a
+//! page's last choices or how the window was left. Those fields are
+//! `#[serde(skip)]`: never written, and ignored in a file an older version
+//! wrote. [`Settings::kept`] is what the file holds.
 //!
 //! Every struct uses `#[serde(default)]` so that settings files written by an
 //! older version (missing fields) still load, and unknown fields written by a
@@ -108,22 +115,24 @@ impl VideoQuality {
     /// live capture this deliberately allows video+audio pairs. Each choice
     /// ends with an unrestricted fallback so playback does not fail merely
     /// because a particular resolution/fps combination is absent.
+    ///
+    /// H.264 comes first: at the same size, YouTube would otherwise pick
+    /// AV1, which only recent graphics cards decode and which costs the
+    /// processor several times more. Only the preview is affected: clips of
+    /// these videos are downloaded in their own quality.
     pub const fn mpv_vod_format(self) -> &'static str {
         match self {
-            Self::Best | Self::P2160p => {
-                "bestvideo[height<=1080]+bestaudio/best[height<=1080]/bestvideo+bestaudio/best"
+            Self::Best | Self::P2160p | Self::P1080p => {
+                "bestvideo[height<=1080][vcodec^=avc1]+bestaudio/bestvideo[height<=1080]+bestaudio/best[height<=1080]/bestvideo+bestaudio/best"
             }
             Self::P1080p60 => {
-                "bestvideo[height<=1080][fps<=60]+bestaudio/best[height<=1080][fps<=60]/bestvideo[height<=1080]+bestaudio/best[height<=1080]/bestvideo+bestaudio/best"
-            }
-            Self::P1080p => {
-                "bestvideo[height<=1080]+bestaudio/best[height<=1080]/bestvideo+bestaudio/best"
+                "bestvideo[height<=1080][fps<=60][vcodec^=avc1]+bestaudio/bestvideo[height<=1080][fps<=60]+bestaudio/best[height<=1080][fps<=60]/bestvideo[height<=1080]+bestaudio/best[height<=1080]/bestvideo+bestaudio/best"
             }
             Self::P720p => {
-                "bestvideo[height<=720]+bestaudio/best[height<=720]/bestvideo+bestaudio/best"
+                "bestvideo[height<=720][vcodec^=avc1]+bestaudio/bestvideo[height<=720]+bestaudio/best[height<=720]/bestvideo+bestaudio/best"
             }
             Self::P480p => {
-                "bestvideo[height<=480]+bestaudio/best[height<=480]/bestvideo+bestaudio/best"
+                "bestvideo[height<=480][vcodec^=avc1]+bestaudio/bestvideo[height<=480]+bestaudio/best[height<=480]/bestvideo+bestaudio/best"
             }
         }
     }
@@ -143,6 +152,8 @@ pub struct OutputSettings {
     /// Where rendered clips and online downloads go. `None` means use the
     /// source folder for local clips and the user's Downloads folder online.
     pub directory: Option<PathBuf>,
+    /// The Clip page's last choice. Not saved.
+    #[serde(skip)]
     pub default_mode: RenderMode,
 }
 
@@ -153,8 +164,6 @@ pub enum SubtitleLanguage {
     /// Arabic or English, decided from the speech.
     #[default]
     Auto,
-    // The alias is a removed choice that saved settings may still name.
-    #[serde(alias = "arabic_to_english")]
     Arabic,
     English,
 }
@@ -249,7 +258,7 @@ pub struct ToolPaths {
     pub yt_dlp: Option<PathBuf>,
 }
 
-/// A video or link opened before.
+/// A link opened before.
 #[derive(Debug, Clone, PartialEq, Eq, Default, Serialize, Deserialize)]
 #[serde(default)]
 pub struct Recent {
@@ -267,51 +276,6 @@ impl Recent {
     }
 }
 
-/// How the window was left. Sizes are in logical pixels.
-#[derive(Debug, Clone, Copy, PartialEq, Serialize, Deserialize)]
-#[serde(default)]
-pub struct WindowSettings {
-    /// `None` until it has been closed once.
-    pub size: Option<(f32, f32)>,
-    pub maximized: bool,
-    pub terminal: bool,
-    /// Dragged to this; 0 lets it fit by itself.
-    pub terminal_height: f32,
-    pub volume: f32,
-}
-
-impl Default for WindowSettings {
-    fn default() -> Self {
-        Self {
-            size: None,
-            maximized: false,
-            terminal: true,
-            terminal_height: 0.0,
-            volume: 1.0,
-        }
-    }
-}
-
-impl WindowSettings {
-    /// Within reason, however the file was edited.
-    pub fn checked(self) -> Self {
-        let sane =
-            |(w, h): &(f32, f32)| (480.0..=16_384.0).contains(w) && (360.0..=16_384.0).contains(h);
-        Self {
-            size: self.size.filter(sane),
-            terminal_height: match self.terminal_height {
-                h if (0.0..=8_192.0).contains(&h) => h,
-                _ => 0.0,
-            },
-            volume: match self.volume {
-                v if (0.0..=1.0).contains(&v) => v,
-                _ => 1.0,
-            },
-            ..self
-        }
-    }
-}
-
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
 #[serde(default)]
 pub struct Settings {
@@ -321,14 +285,23 @@ pub struct Settings {
     pub username: String,
     /// The welcome screen has been answered or skipped.
     pub username_asked: bool,
-    /// The last webcam box used in Studio.
+    /// The last webcam box used on 9:16. Not saved.
+    #[serde(skip)]
     pub studio_crop: StudioCrop,
     pub output: OutputSettings,
+    /// Video is decoded on the graphics card where it can be, which leaves
+    /// the processor mostly free. Off, or where it can't, the processor
+    /// decodes it.
+    pub hardware_decoding: bool,
+    /// The Download and Record pages' last choices. Not saved.
+    #[serde(skip)]
     pub download: DownloadSettings,
+    /// Auto Cut's last choices. Not saved.
+    #[serde(skip)]
     pub auto_edit: AutoEditSettings,
     pub tools: ToolPaths,
-    pub window: WindowSettings,
-    /// Newest first.
+    /// Links opened since Cliptera started, newest first. Not saved.
+    #[serde(skip)]
     pub recent: Vec<Recent>,
     pub updates: UpdateSettings,
 }
@@ -353,7 +326,25 @@ impl Default for UpdateSettings {
 }
 
 impl Settings {
-    pub const SCHEMA_VERSION: u32 = 3;
+    /// 4: the other pages' choices, the window and what was opened are no
+    /// longer saved.
+    pub const SCHEMA_VERSION: u32 = 4;
+
+    /// What the settings file holds of these settings: everything but the
+    /// other pages' choices.
+    pub fn kept(&self) -> Settings {
+        Settings {
+            studio_crop: StudioCrop::default(),
+            output: OutputSettings {
+                default_mode: RenderMode::default(),
+                ..self.output.clone()
+            },
+            download: DownloadSettings::default(),
+            auto_edit: AutoEditSettings::default(),
+            recent: Vec::new(),
+            ..self.clone()
+        }
+    }
 
     /// Puts what was just opened first.
     pub fn remember(&mut self, opened: Recent) {
@@ -362,13 +353,9 @@ impl Settings {
         self.recent.truncate(Recent::MOST);
     }
 
-    /// Brings settings saved by an earlier version up to date.
+    /// Brings settings saved by an earlier version up to date. Whatever such
+    /// a file holds that is no longer saved was ignored when it was read.
     pub fn migrate(&mut self) {
-        // Fast Copy was the default, and refused clips whose start wasn't next
-        // to a keyframe. Auto copies just the same where that is exact.
-        if self.schema_version < 3 && self.output.default_mode == RenderMode::StreamCopy {
-            self.output.default_mode = RenderMode::Auto;
-        }
         self.schema_version = Self::SCHEMA_VERSION;
     }
 }
@@ -382,10 +369,10 @@ impl Default for Settings {
             username_asked: false,
             studio_crop: StudioCrop::default(),
             output: OutputSettings::default(),
+            hardware_decoding: true,
             download: DownloadSettings::default(),
             auto_edit: AutoEditSettings::default(),
             tools: ToolPaths::default(),
-            window: WindowSettings::default(),
             recent: Vec::new(),
             updates: UpdateSettings::default(),
         }
@@ -402,21 +389,104 @@ mod tests {
             theme: ThemeMode::Dark,
             output: OutputSettings {
                 directory: Some(PathBuf::from("/tmp/clips")),
-                default_mode: RenderMode::Accurate,
+                ..OutputSettings::default()
             },
+            hardware_decoding: false,
             tools: ToolPaths {
                 ffmpeg: Some(PathBuf::from("/opt/ffmpeg/bin/ffmpeg")),
                 ffprobe: None,
                 yt_dlp: Some(PathBuf::from("/opt/bin/yt-dlp")),
             },
-            studio_crop: StudioCrop::new(0.1, 0.2, 0.3, 0.4),
             ..Settings::default()
         };
         let json = serde_json::to_string_pretty(&settings).unwrap();
         assert!(json.contains("\"theme\": \"dark\""));
-        assert!(json.contains("\"default_mode\": \"accurate\""));
+        assert!(json.contains("\"hardware_decoding\": false"));
         let back: Settings = serde_json::from_str(&json).unwrap();
         assert_eq!(back, settings);
+    }
+
+    #[test]
+    fn only_what_the_settings_page_sets_is_written() {
+        let mut settings = Settings {
+            username: "@me".into(),
+            hardware_decoding: false,
+            studio_crop: StudioCrop::new(0.1, 0.2, 0.3, 0.4),
+            output: OutputSettings {
+                directory: Some(PathBuf::from("/v")),
+                default_mode: RenderMode::Accurate,
+            },
+            download: DownloadSettings {
+                quality: VideoQuality::P720p,
+                audio_only: true,
+                vertical: true,
+            },
+            auto_edit: AutoEditSettings {
+                part_seconds: 90,
+                ..AutoEditSettings::default()
+            },
+            ..Settings::default()
+        };
+        settings.remember(Recent {
+            target: "https://kick.com/a".into(),
+            title: "A".into(),
+        });
+        let json = serde_json::to_string(&settings).unwrap();
+        for gone in [
+            "studio_crop",
+            "default_mode",
+            "download",
+            "auto_edit",
+            "recent",
+            "window",
+            "kick.com",
+        ] {
+            assert!(!json.contains(gone), "{gone} in {json}");
+        }
+        let back: Settings = serde_json::from_str(&json).unwrap();
+        assert_eq!(back, settings.kept());
+        assert_ne!(back, settings);
+        assert_eq!(back.username, "@me");
+        assert_eq!(back.output.directory, Some(PathBuf::from("/v")));
+        assert!(!back.hardware_decoding, "Settings' own choice is kept");
+    }
+
+    #[test]
+    fn a_file_from_before_clean_starts_opens_clean() {
+        let mut old: Settings = serde_json::from_str(
+            r#"{
+                "schema_version": 3, "theme": "emerald", "username": "@me",
+                "username_asked": true,
+                "studio_crop": {"x": 0.8, "y": 0.0, "width": 0.17, "height": 0.21},
+                "output": {"directory": "/home/me/Videos", "default_mode": "accurate"},
+                "download": {"quality": "p720p", "audio_only": true},
+                "auto_edit": {"layout": "face_cam", "captions": "off", "part_seconds": 30},
+                "window": {"size": [960.0, 700.0], "maximized": true, "volume": 0.3},
+                "recent": [{"target": "https://kick.com/a", "title": "A"}],
+                "updates": {"automatic": false, "last_check": 1796339755}
+            }"#,
+        )
+        .unwrap();
+        assert_eq!(old.schema_version, 3);
+        old.migrate();
+        assert_eq!(
+            old,
+            Settings {
+                theme: ThemeMode::Emerald,
+                username: "@me".into(),
+                username_asked: true,
+                output: OutputSettings {
+                    directory: Some(PathBuf::from("/home/me/Videos")),
+                    ..OutputSettings::default()
+                },
+                updates: UpdateSettings {
+                    automatic: false,
+                    last_check: Some(1_796_339_755),
+                },
+                ..Settings::default()
+            }
+        );
+        assert!(old.hardware_decoding, "on unless turned off");
     }
 
     #[test]
@@ -424,23 +494,6 @@ mod tests {
         let old: Settings = serde_json::from_str(r#"{"schema_version":3}"#).unwrap();
         assert!(old.updates.automatic);
         assert_eq!(old.updates.last_check, None);
-    }
-
-    #[test]
-    fn the_old_default_render_mode_is_replaced_once() {
-        let load = |json: &str| {
-            let mut settings: Settings = serde_json::from_str(json).unwrap();
-            settings.migrate();
-            settings
-        };
-        let old = load(r#"{"schema_version":2,"output":{"default_mode":"stream_copy"}}"#);
-        assert_eq!(old.output.default_mode, RenderMode::Auto);
-        assert_eq!(old.schema_version, Settings::SCHEMA_VERSION);
-        let chosen = load(r#"{"schema_version":2,"output":{"default_mode":"accurate"}}"#);
-        assert_eq!(chosen.output.default_mode, RenderMode::Accurate);
-        // Chosen since: kept.
-        let new = load(r#"{"schema_version":3,"output":{"default_mode":"stream_copy"}}"#);
-        assert_eq!(new.output.default_mode, RenderMode::StreamCopy);
     }
 
     #[test]
@@ -467,32 +520,6 @@ mod tests {
     }
 
     #[test]
-    fn a_window_is_never_lost_to_a_strange_size() {
-        let odd = WindowSettings {
-            size: Some((3.0, f32::NAN)),
-            terminal_height: -5.0,
-            volume: 7.0,
-            terminal: false,
-            maximized: true,
-        }
-        .checked();
-        assert_eq!(
-            odd,
-            WindowSettings {
-                terminal: false,
-                maximized: true,
-                ..Default::default()
-            }
-        );
-        let fine = WindowSettings {
-            size: Some((968.0, 1050.0)),
-            volume: 0.4,
-            ..Default::default()
-        };
-        assert_eq!(fine.checked(), fine);
-    }
-
-    #[test]
     fn missing_fields_fall_back_to_defaults() {
         let settings: Settings = serde_json::from_str(r#"{ "theme": "light" }"#).unwrap();
         assert_eq!(settings.theme, ThemeMode::Light);
@@ -501,18 +528,7 @@ mod tests {
         assert_eq!(settings.schema_version, Settings::SCHEMA_VERSION);
         assert!(settings.username.is_empty() && !settings.username_asked);
         assert_eq!(settings.studio_crop, StudioCrop::default());
-    }
-
-    #[test]
-    fn removed_auto_edit_choices_still_load() {
-        let settings: Settings = serde_json::from_str(
-            r#"{ "auto_edit": { "pauses": "tight", "layout": "face_cam",
-                 "captions": "off", "language": "arabic_to_english" } }"#,
-        )
-        .unwrap();
-        assert_eq!(settings.auto_edit.layout, ClipLayout::Blur);
-        assert_eq!(settings.auto_edit.captions, CaptionStyle::Clean);
-        assert_eq!(settings.auto_edit.language, SubtitleLanguage::Arabic);
+        assert!(settings.hardware_decoding);
     }
 
     #[test]
@@ -526,18 +542,7 @@ mod tests {
     }
 
     #[test]
-    fn download_settings_round_trip() {
-        let settings = Settings {
-            download: DownloadSettings {
-                quality: VideoQuality::P720p,
-                audio_only: true,
-                vertical: false,
-            },
-            ..Settings::default()
-        };
-        let json = serde_json::to_string(&settings).unwrap();
-        let back: Settings = serde_json::from_str(&json).unwrap();
-        assert_eq!(back.download, settings.download);
+    fn download_qualities_name_their_formats() {
         assert!(VideoQuality::P720p
             .yt_dlp_format()
             .unwrap()
@@ -573,6 +578,17 @@ mod tests {
         assert!(VideoQuality::Best.mpv_vod_format().contains("bestvideo"));
         assert!(VideoQuality::Best.mpv_vod_format().contains("bestaudio"));
         assert!(VideoQuality::P720p.mpv_vod_format().contains("height<=720"));
+    }
+
+    #[test]
+    fn previews_of_videos_prefer_h264_and_still_play_without_it() {
+        for quality in VideoQuality::ALL {
+            let format = quality.mpv_vod_format();
+            let (first, rest) = format.split_once('/').unwrap();
+            assert!(first.contains("[vcodec^=avc1]"), "{format}");
+            assert!(!rest.contains("vcodec"), "{format}");
+            assert!(format.ends_with("/bestvideo+bestaudio/best"), "{format}");
+        }
     }
 
     #[test]

@@ -13,6 +13,7 @@ use tokio::process::Command;
 
 use super::output::{self, OutputWorkspace};
 use super::process::{ProcessGroup, ProcessSpec};
+use super::session;
 use super::speech;
 use crate::domain::auto_edit::{
     in_order, join, length, passages, pieces, place, snap, split, words_within, Span, PIECE,
@@ -289,7 +290,7 @@ async fn detect(
             format!("Detecting the language {}/{}", n + 1, samples.len()),
             None,
         );
-        let dir = tempfile::tempdir().map_err(|e| e.to_string())?;
+        let dir = session::scratch().map_err(|e| e.to_string())?;
         let wav = dir.path().join("speech.wav");
         extract(request, *span, &wav).await?;
         let spec = ProcessSpec::new(&tools.binary)
@@ -374,7 +375,7 @@ async fn detect_each(
             report.progress(text, Some(fraction));
         };
         show(0);
-        let dir = tempfile::tempdir().map_err(|e| e.to_string())?;
+        let dir = session::scratch().map_err(|e| e.to_string())?;
         let mut spec = ProcessSpec::new(&tools.binary)
             .arg("-m")
             .arg(&precise.language_model)
@@ -605,7 +606,7 @@ async fn transcribe(
     spans: &[Span],
     mut on_seconds: impl FnMut(f64) + Send,
 ) -> Result<Vec<Heard>, String> {
-    let dir = tempfile::tempdir().map_err(|e| e.to_string())?;
+    let dir = session::scratch().map_err(|e| e.to_string())?;
     let mut spec = ProcessSpec::new(&tools.binary)
         .arg("-m")
         .arg(&tools.model)
@@ -908,7 +909,7 @@ async fn render(
     let work = OutputWorkspace::new(target.parent().unwrap_or(Path::new(".")))?;
     // Outside the output folder, whose name is the user's and goes nowhere
     // near a filter graph.
-    let scratch = tempfile::tempdir().map_err(|e| e.to_string())?;
+    let scratch = session::scratch().map_err(|e| e.to_string())?;
     if !words.is_empty() {
         tokio::fs::write(scratch.path().join("captions.ttf"), CAPTION_FONT)
             .await

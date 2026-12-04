@@ -480,15 +480,9 @@ fn a_missing_file_is_named_instead_of_played() {
     assert!(h.controller.state.edit.playing);
 }
 
-/// Keeps links in a folder, as the real store does.
+/// Keeps links in a folder, as the real keeper does.
 struct LinkingStore(PathBuf);
-impl crate::services::editor::ProjectStore for LinkingStore {
-    fn load(&self) -> Result<Option<crate::domain::editor::EditProject>, String> {
-        Ok(None)
-    }
-    fn save(&self, _: &crate::domain::editor::EditProject) -> Result<(), String> {
-        Ok(())
-    }
+impl crate::services::editor::MediaKeeper for LinkingStore {
     fn keep(&self, file: &Path) -> Option<PathBuf> {
         let n = std::fs::read_dir(&self.0).unwrap().count();
         let kept = self.0.join(format!("{n}.mp4"));
@@ -507,7 +501,7 @@ fn deleting_the_original_neither_breaks_the_edit_nor_the_next_export() {
     h.edit(E::ClearTimeline);
     h.edit(E::ClearUnused);
     h.controller.state.edit.undo.clear();
-    h.controller.editor.store = Box::new(LinkingStore(links.path().to_owned()));
+    h.controller.editor.keeper = Box::new(LinkingStore(links.path().to_owned()));
     h.edit(E::AddFiles(vec![video_file(&dir, "a.mp4")]));
     h.imported();
     let file = dir.path().join("a.mp4");

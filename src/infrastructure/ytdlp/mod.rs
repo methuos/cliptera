@@ -15,6 +15,7 @@ use super::{
     auto_edit::{filter_path, CAPTION_FONT},
     job_process,
     output::{self, OutputWorkspace},
+    session,
 };
 use crate::domain::media::Rational;
 use crate::domain::source::{RemoteMediaInfo, SourceUrl};
@@ -628,7 +629,7 @@ pub async fn export_cached(
             .unwrap_or("clip.mp4"),
     );
     // The names and their font, alone in a folder: FFmpeg reads all of it.
-    let names = tempfile::tempdir().map_err(|e| format!("Cannot write the names: {e}"))?;
+    let names = session::scratch().map_err(|e| format!("Cannot write the names: {e}"))?;
     let username = match studio.as_ref().and_then(|s| names_ass(&s.username)) {
         Some(document) => {
             let write = |name: &str, bytes: &[u8]| std::fs::write(names.path().join(name), bytes);
