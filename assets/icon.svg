@@ -1,5 +1,12 @@
 <svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 64 64">
-  <rect width="64" height="64" rx="14" fill="#2f62e6"/>
-  <path d="M22 14H14V50H22M42 14H50V50H42" fill="none" stroke="#fff" stroke-width="5" stroke-linecap="round" stroke-linejoin="round"/>
-  <path d="M27 22L41 32L27 42Z" fill="#fff"/>
+  <!-- Cliptera: the C of its name, the clip cut out of it, and play. -->
+  <defs>
+    <linearGradient id="tile" x1="0" y1="0" x2="64" y2="64" gradientUnits="userSpaceOnUse">
+      <stop offset="0" stop-color="#8b5cf6"/>
+      <stop offset="1" stop-color="#3b82f6"/>
+    </linearGradient>
+  </defs>
+  <rect width="64" height="64" rx="14" fill="url(#tile)"/>
+  <path fill="#ffffff" d="M41.28 19.37 C38.15 16.56 34.1 15 29.9 15 C20.51 15 12.9 22.61 12.9 32 C12.9 41.39 20.51 49 29.9 49 C34.1 49 38.15 47.44 41.28 44.63 L36.93 39.8 C35 41.54 32.49 42.5 29.9 42.5 C24.1 42.5 19.4 37.8 19.4 32 C19.4 26.2 24.1 21.5 29.9 21.5 C32.49 21.5 35 22.46 36.93 24.2 Z M36.71 31.2 L28.09 26.22 C27.16 25.68 26.7 25.95 26.7 27.02 L26.7 36.98 C26.7 38.05 27.16 38.32 28.09 37.78 L36.71 32.8 C37.64 32.27 37.64 31.73 36.71 31.2 Z"/>
+  <path fill="#fcd34d" d="M48.82 37.9 C50.31 35.32 51.1 32.38 51.1 29.4 C51.1 26.42 50.31 23.48 48.82 20.9 L43.19 24.15 C44.11 25.75 44.6 27.56 44.6 29.4 C44.6 31.24 44.11 33.05 43.19 34.65 Z"/>
 </svg>

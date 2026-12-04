@@ -10,6 +10,7 @@ import { ClipRange } from "../components/clip-range.slint";
 import { QualityChoice } from "../components/options.slint";
 import { ButtonStyle, ToneButton } from "../components/controls.slint";
 import { Icons } from "../components/icons.slint";
+import { LogoMark } from "../components/sidebar.slint";
 
 component RangeArrow inherits Rectangle {
     in property <bool> left;
@@ -539,12 +540,14 @@ export component StudioPage inherits VerticalLayout {
                             overflow: elide;
                             transform-rotation: -90deg;
                         }
-                        Image {
+                        // The tile in the export's one colour.
+                        LogoMark {
                             x: 992 * webcam-preview.unit;
                             y: 118 * webcam-preview.unit;
-                            width: 64 * webcam-preview.unit;
-                            height: self.width;
-                            source: @image-url("../../assets/icon.svg");
+                            size: 64 * webcam-preview.unit;
+                            background: #636ff6;
+                            border-radius: self.size * 14 / 64;
+                            border-width: 0px;
                         }
                         Text {
                             x: 1024 * webcam-preview.unit - self.width / 2;

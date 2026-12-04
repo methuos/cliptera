@@ -15,8 +15,8 @@ use crate::domain::clip::{suggest_output_name, validate_output_name};
 use crate::domain::media::file_name_lossy;
 use crate::domain::source::{RemoteMediaSource, SourcePlatform, SourceUrl, UrlError};
 use crate::domain::{
-    AutoEditSettings, CaptionStyle, ClipLayout, CutMode, LogEvent, LogLevel, Media, MediaSource,
-    Playback, PlaybackStatus, Recent, RenderMode, SubtitleLanguage, ThemeMode, TimeRange, Timecode,
+    AutoEditSettings, CaptionStyle, ClipLayout, CutMode, Media, MediaSource, Playback,
+    PlaybackStatus, Recent, RenderMode, SubtitleLanguage, ThemeMode, TimeRange, Timecode,
     VideoQuality,
 };
 use crate::services::media::MediaLoadError;
@@ -156,29 +156,6 @@ pub fn video_quality_index(quality: VideoQuality) -> i32 {
         VideoQuality::P1080p => 3,
         VideoQuality::P720p => 4,
         VideoQuality::P480p => 5,
-    }
-}
-
-pub fn log_row(event: &LogEvent) -> ui::LogRow {
-    let level = match event.level {
-        LogLevel::Trace => ui::LogLevelKind::Trace,
-        LogLevel::Debug => ui::LogLevelKind::Debug,
-        LogLevel::Info => ui::LogLevelKind::Info,
-        LogLevel::Warn => ui::LogLevelKind::Warn,
-        LogLevel::Error => ui::LogLevelKind::Error,
-    };
-    ui::LogRow {
-        time: SharedString::from(
-            event
-                .timestamp
-                .with_timezone(&chrono::Utc)
-                .format("%Y-%m-%dT%H:%M:%S%.6fZ")
-                .to_string(),
-        ),
-        level,
-        level_label: event.level.label().into(),
-        source: event.target.as_str().into(),
-        message: event.message.as_str().into(),
     }
 }
 
@@ -1432,7 +1409,6 @@ mod tests {
     }
     use crate::domain::media::tests::bare_media;
     use crate::domain::media::{AudioStream, Rational, VideoStream};
-    use crate::domain::LogSource;
 
     #[test]
     fn enums_round_trip() {
@@ -1446,15 +1422,6 @@ mod tests {
         ] {
             assert_eq!(render_mode_from_ui(render_mode_to_ui(mode)), mode);
         }
-    }
-
-    #[test]
-    fn log_rows_carry_real_data() {
-        let row = log_row(&LogEvent::new(LogLevel::Error, LogSource::Ffmpeg, "boom"));
-        assert_eq!(row.level, ui::LogLevelKind::Error);
-        assert_eq!(row.source, "ffmpeg");
-        assert_eq!(row.message, "boom");
-        assert_eq!(row.time.len(), "2026-09-27T16:32:00.000000Z".len());
     }
 
     #[test]

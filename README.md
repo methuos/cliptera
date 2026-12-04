@@ -53,6 +53,8 @@ Facebook** and many other sites, and with video files on your computer.
 
 - **Sets itself up.** On first start, Cliptera downloads the media tools it needs
   (FFmpeg, yt-dlp and the mpv player) by itself.
+- **Ready when it opens.** A short loading screen checks the media tools first,
+  so the window is ready to use as soon as it is gone.
 - **Several jobs at once.** Record a stream on one page while you clip or cut a
   video on another.
 - **Recordings are not lost.** After a crash or a power cut, the footage is
@@ -204,6 +206,9 @@ Found a problem, or have an idea? In Cliptera, open
 [feedback form](https://github.com/methuos/cliptera/issues/new?template=beta-feedback.yml)
 on GitHub with your version already filled in. No GitHub account? The same place
 in the app shows an email address.
+
+If you started Cliptera from a terminal, paste what it printed there into the
+form's **Log** box. It helps find the cause.
 
 The [user guide](docs/user-guide.md) explains every page in detail, and its
 [known limitations](docs/user-guide.md#known-limitations) section lists what

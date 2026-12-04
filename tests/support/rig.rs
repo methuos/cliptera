@@ -4,12 +4,12 @@
 #![allow(dead_code)]
 
 use std::path::{Path, PathBuf};
-use std::sync::Arc;
+use std::sync::{Arc, Mutex};
 use std::time::{Duration, Instant};
 
 use cliptera::app::{AppController, AppState, EditPlayers, EditorParts};
 use cliptera::domain::settings::OutputSettings;
-use cliptera::domain::{LogLevel, Settings};
+use cliptera::domain::Settings;
 use cliptera::infrastructure::auto_edit::AutoEdit;
 use cliptera::infrastructure::editor::{Editor, LinkFolder};
 use cliptera::infrastructure::ffmpeg::FfmpegRenderer;
@@ -30,7 +30,7 @@ use cliptera::services::render::RenderService;
 use cliptera::services::settings::{SettingsService, SettingsStore};
 use cliptera::services::source::SourceService;
 use cliptera::services::tools::{ToolKind, ToolService};
-use cliptera::ui::App;
+use cliptera::ui::{App, UiState};
 use i_slint_backend_testing::{
     AccessibleRole, ElementHandle, TestingBackend, TestingBackendOptions,
 };
@@ -41,6 +41,57 @@ pub struct Rig {
     pub app: App,
     pub dir: tempfile::TempDir,
     _runtime: tokio::runtime::Runtime,
+}
+
+/// Everything logged, as Cliptera prints it, and the errors not looked at yet.
+static LOG: Mutex<String> = Mutex::new(String::new());
+static ERRORS: Mutex<Vec<String>> = Mutex::new(Vec::new());
+
+/// Cliptera's log on stderr, as the app prints it, and into [`LOG`] and
+/// [`ERRORS`].
+fn capture_log() {
+    use tracing_subscriber::layer::SubscriberExt;
+    use tracing_subscriber::util::SubscriberInitExt;
+    use tracing_subscriber::{fmt, Layer};
+    tracing_subscriber::registry()
+        .with(logging::filter())
+        .with(
+            fmt::layer()
+                .with_writer(std::io::stderr)
+                .with_ansi(std::io::IsTerminal::is_terminal(&std::io::stderr())),
+        )
+        .with(
+            fmt::layer()
+                .with_ansi(false)
+                .with_writer(|| Captured(false)),
+        )
+        .with(
+            fmt::layer()
+                .with_ansi(false)
+                .with_writer(|| Captured(true))
+                .with_filter(tracing::level_filters::LevelFilter::ERROR),
+        )
+        .init();
+}
+
+/// Takes one event at a time, written whole: into [`ERRORS`] if it says so,
+/// else into [`LOG`].
+struct Captured(bool);
+
+impl std::io::Write for Captured {
+    fn write(&mut self, bytes: &[u8]) -> std::io::Result<usize> {
+        let text = String::from_utf8_lossy(bytes);
+        if self.0 {
+            ERRORS.lock().unwrap().push(text.trim_end().to_owned());
+        } else {
+            LOG.lock().unwrap().push_str(&text);
+        }
+        Ok(bytes.len())
+    }
+
+    fn flush(&mut self) -> std::io::Result<()> {
+        Ok(())
+    }
 }
 
 /// Whether FFmpeg with libx264, ffprobe, yt-dlp and libmpv are there.
@@ -66,7 +117,16 @@ fn available() -> bool {
 impl Rig {
     /// `None` when a tool is missing. Call once per process. `tools` comes
     /// first on the search path; `prepare` may change the saved settings.
+    /// The window is ready to use.
     pub fn new(tools: Option<&Path>, prepare: impl FnOnce(&Path, &mut Settings)) -> Option<Self> {
+        let rig = Self::open(tools, prepare)?;
+        rig.ready();
+        Some(rig)
+    }
+
+    /// As [`Self::new`], but returns as soon as the window is shown, behind
+    /// its loading screen.
+    pub fn open(tools: Option<&Path>, prepare: impl FnOnce(&Path, &mut Settings)) -> Option<Self> {
         std::env::set_var("CLIPTERA_AUDIO_OUTPUT", "null");
         if !available() {
             eprintln!("Skipping: media tools are missing");
@@ -94,7 +154,7 @@ impl Rig {
             renderer_name: Some("software".into()),
         })))
         .unwrap();
-        let logs = logging::init().unwrap();
+        capture_log();
         let runtime = tokio::runtime::Builder::new_multi_thread()
             .worker_threads(2)
             .enable_all()
@@ -141,20 +201,35 @@ impl Rig {
             ),
             Box::new(NoDesktop),
         );
-        let app = App::new(controller, logs, events).unwrap();
+        let app = App::new(controller, events).unwrap();
         app.window().show().unwrap();
         let rig = Self {
             app,
             dir,
             _runtime: runtime,
         };
+        assert!(rig.loading(), "Cliptera opens behind its loading screen");
         rig.resize(1280.0, 800.0);
-        rig.wait("the tools to be checked", |s| {
+        Some(rig)
+    }
+
+    /// Waits for the tools to be checked and the loading screen to go.
+    pub fn ready(&self) {
+        self.wait("the tools to be checked", |s| {
             [ToolKind::Ffmpeg, ToolKind::Ffprobe, ToolKind::YtDlp]
                 .iter()
                 .all(|k| s.tool(*k).is_some_and(|t| t.is_available()))
         });
-        Some(rig)
+        let deadline = Instant::now() + Duration::from_secs(20);
+        while self.loading() {
+            assert!(Instant::now() < deadline, "the loading screen stayed");
+            self.pump(Duration::from_millis(30));
+        }
+    }
+
+    /// The loading screen covers the window.
+    pub fn loading(&self) -> bool {
+        self.app.window().global::<UiState>().get_loading().shown
     }
 
     pub fn path(&self, name: &str) -> PathBuf {
@@ -189,27 +264,14 @@ impl Rig {
         self.pump(Duration::from_millis(60));
     }
 
+    /// Everything logged so far.
     pub fn log(&self) -> String {
-        self.app.with_state(|s| {
-            s.log
-                .iter()
-                .map(ToString::to_string)
-                .collect::<Vec<_>>()
-                .join("\n")
-        })
+        LOG.lock().unwrap().clone()
     }
 
     /// Errors logged since the last call.
     pub fn errors(&self) -> Vec<String> {
-        let errors = self.app.with_state(|s| {
-            s.log
-                .iter()
-                .filter(|e| e.level == LogLevel::Error)
-                .map(ToString::to_string)
-                .collect()
-        });
-        self.app.dispatch(cliptera::app::Action::ClearLog);
-        errors
+        std::mem::take(&mut *ERRORS.lock().unwrap())
     }
 
     pub fn find_all(&self, label: &str, role: AccessibleRole) -> Vec<ElementHandle> {

@@ -13,14 +13,15 @@ mod generated {
 mod bridge;
 mod convert;
 mod dialogs;
+mod loading;
 pub mod setup;
 
 pub use bridge::App;
 pub use generated::{
     AppModeKind, AppWindow, AutoOptionsView, CropSnapView, DockView, EditAssetView, EditChoice,
     EditClipProps, EditClipView, EditCommand, EditKind, EditMusicView, EditNumber, EditOverlayView,
-    EditTextProps, EditTextView, EditUi, Metrics, NoticeView, QuitView, SetupWindow, SubtitleCheck,
-    SubtitleLineView, Theme, ThemeMode, UiState, UpdateStage, UpdateView,
+    EditTextProps, EditTextView, EditUi, LoadingView, Metrics, NoticeView, QuitView, SetupWindow,
+    SubtitleCheck, SubtitleLineView, Theme, ThemeMode, UiState, UpdateStage, UpdateView,
 };
 
 /// The name Linux desktops know Cliptera's windows by (the Wayland app ID,

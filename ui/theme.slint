@@ -31,7 +31,6 @@ export struct Scheme {
     raised: color,
     sunken: color,
     input: color,
-    log: color,
     player: color,
     border: color,
     border-strong: color,
@@ -54,11 +53,8 @@ export struct Scheme {
 // Size class of the window, updated by AppWindow when it is resized.
 export global Metrics {
     in-out property <bool> tall: false;
-    // Panels, toggled with Ctrl+B / Ctrl+J or the tab bar's panel button.
+    // The sidebar, toggled with Ctrl+B or the tab bar's panel button.
     in-out property <bool> sidebar-open: true;
-    in-out property <bool> terminal-open: true;
-    // Height the user dragged the Live Terminal to; 0 fits it by itself.
-    in-out property <length> terminal-size: 0px;
     // Room for a line explaining each page.
     in-out property <bool> roomy: true;
     // Room beside the sidebar for two columns, or for a button's text.
@@ -89,7 +85,6 @@ export global Theme {
         raised: #f5f5f8,
         sunken: #ececf2,
         input: #ffffff,
-        log: #f7f7fa,
         player: #16161c,
         border: #e1e1e9,
         border-strong: #cbcbd7,
@@ -121,7 +116,6 @@ export global Theme {
         raised: #1c1c24,
         sunken: #0e0e13,
         input: #0f0f14,
-        log: #0a0a0e,
         player: #060608,
         border: #25252f,
         border-strong: #34343f,
@@ -158,7 +152,6 @@ export global Theme {
         raised: #2a1a18,
         sunken: #120a09,
         input: #130b0a,
-        log: #0c0606d9,
         player: #070303,
         border: #ffffff1a,
         border-strong: #ffffff2e,
@@ -190,7 +183,6 @@ export global Theme {
         raised: #21263f,
         sunken: #0e1124,
         input: #0f1228,
-        log: #0a0c1cd9,
         player: #04050c,
         border: #ffffff1c,
         border-strong: #ffffff30,
@@ -222,7 +214,6 @@ export global Theme {
         raised: #232327,
         sunken: #0f0f11,
         input: #111113,
-        log: #0a0a0bd9,
         player: #050505,
         border: #ffffff1a,
         border-strong: #ffffff2e,
@@ -254,7 +245,6 @@ export global Theme {
         raised: #182c26,
         sunken: #0a1814,
         input: #0b1915,
-        log: #06100dd9,
         player: #020604,
         border: #ffffff1a,
         border-strong: #ffffff2e,
@@ -300,7 +290,6 @@ export global Theme {
     out property <color> surface-raised: current.raised;
     out property <color> surface-sunken: current.sunken;
     out property <color> input-bg: current.input;
-    out property <color> log-bg: current.log;
     out property <color> player-bg: current.player;
     out property <color> border: current.border;
     out property <color> border-strong: current.border-strong;

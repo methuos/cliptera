@@ -9,8 +9,8 @@ use std::rc::Rc;
 
 use cliptera::ui::{
     AppModeKind, AppWindow, EditAssetView, EditClipView, EditCommand, EditKind, EditMusicView,
-    EditOverlayView, EditTextView, EditUi, NoticeView, SubtitleCheck, SubtitleLineView, ThemeMode,
-    UiState,
+    EditOverlayView, EditTextView, EditUi, LoadingView, NoticeView, SubtitleCheck,
+    SubtitleLineView, ThemeMode, UiState,
 };
 use i_slint_backend_testing::{AccessibleRole, ElementHandle};
 use slint::platform::{PointerEventButton, WindowEvent};
@@ -89,6 +89,8 @@ fn clip_workspace_interactions() {
         ui.on_set_mode(move |mode| modes.borrow_mut().push(mode));
     }
 
+    loading_interactions(&window, &modes);
+
     // The welcome screen takes typing, blocks the page and closes on save.
     ui.set_username_prompt(true);
     let names = Rc::new(RefCell::new(Vec::new()));
@@ -137,11 +139,8 @@ fn clip_workspace_interactions() {
     assert!(shown("Show sidebar (Ctrl+B)"));
     press_ctrl(&window, "b");
     assert!(shown("Hide sidebar (Ctrl+B)"));
-    let terminal = || ElementHandle::find_by_element_id(&window, "AppWindow::terminal").count();
-    // Clip has none to toggle (Download's is checked below).
-    assert_eq!(terminal(), 0);
+    // Ctrl+J showed the Live Terminal, which is gone: it types nothing.
     press_ctrl(&window, "j");
-    assert_eq!(terminal(), 0);
     for key in ["1", "2", "3", "4", "5", "6"] {
         press_ctrl(&window, key);
     }
@@ -205,26 +204,25 @@ fn clip_workspace_interactions() {
         "Pause belongs to the loaded preview, not the clip action bar"
     );
 
-    // A page with a Live Terminal toggles it with Ctrl+J while typing, and
-    // Paste takes what its Copy gave.
-    show(&ui, AppModeKind::Download);
-    find(&window, "Source URL", AccessibleRole::TextInput)
-        .mock_single_click(PointerEventButton::Left);
-    assert_eq!(terminal(), 1);
-    press_ctrl(&window, "j");
-    assert_eq!(terminal(), 0);
-    press_ctrl(&window, "j");
-    assert_eq!(terminal(), 1);
-    ui.set_can_validate(false);
-    ui.on_log_text(|| "one\ntwo".into());
-    ui.set_log_count(2);
-    find(&window, "Copy the terminal", AccessibleRole::Button)
-        .mock_single_click(PointerEventButton::Left);
-    find(&window, "Paste link and validate", AccessibleRole::Button)
-        .mock_single_click(PointerEventButton::Left);
-    assert_eq!(edited.borrow().replace('\n', " "), "one two");
-    assert_eq!(*validations.borrow(), 2);
-    ui.set_log_count(0);
+    // No page has a Live Terminal, nor its Copy button.
+    for mode in [
+        AppModeKind::Clip,
+        AppModeKind::Download,
+        AppModeKind::Record,
+        AppModeKind::Studio,
+        AppModeKind::Auto,
+        AppModeKind::Edit,
+        AppModeKind::Settings,
+    ] {
+        show(&ui, mode);
+        for label in ["Live Terminal", "Copy the terminal", "No events yet."] {
+            assert_eq!(
+                ElementHandle::find_by_accessible_label(&window, label).count(),
+                0,
+                "{label} on {mode:?}"
+            );
+        }
+    }
     show(&ui, AppModeKind::Clip);
 
     // Sidebar and top tabs both switch mode through the same callback.
@@ -623,6 +621,61 @@ fn press(window: &AppWindow, key: slint::platform::Key) {
         .dispatch_event(WindowEvent::KeyReleased { text });
 }
 
+/// The loading screen covers the window until Rust takes it away: no click
+/// or key reaches the page behind it, and then the keyboard is the page's.
+fn loading_interactions(window: &AppWindow, modes: &RefCell<Vec<AppModeKind>>) {
+    let ui = window.global::<UiState>();
+    let screen = || ElementHandle::find_by_element_id(window, "AppWindow::loading").count();
+    assert_eq!(screen(), 0, "only while Cliptera starts");
+    ui.set_version("0.1.0 Beta 1.2".into());
+    ui.set_loading(LoadingView {
+        shown: true,
+        leaving: false,
+        progress: 0.4,
+        step: "Starting Cliptera…".into(),
+    });
+    for _ in 0..3 {
+        slint::platform::update_timers_and_animations();
+    }
+    assert_eq!(screen(), 1);
+    let bar = find(
+        window,
+        "Loading Cliptera",
+        AccessibleRole::ProgressIndicator,
+    );
+    assert_eq!(bar.accessible_value().as_deref(), Some("40"));
+    for text in ["Starting Cliptera…", "0.1.0 Beta 1.2"] {
+        assert!(
+            !find_all(window, text, AccessibleRole::Text).is_empty(),
+            "{text}"
+        );
+    }
+    find_all(window, "Download", AccessibleRole::Tab)[0]
+        .mock_single_click(PointerEventButton::Left);
+    press_ctrl(window, "3");
+    assert!(modes.borrow().is_empty(), "nothing reaches the page yet");
+
+    // Ready: it fades out, still in the way, until it is gone.
+    ui.set_loading(LoadingView {
+        shown: true,
+        leaving: true,
+        progress: 1.0,
+        step: "Ready".into(),
+    });
+    press_ctrl(window, "3");
+    assert!(modes.borrow().is_empty());
+    ui.set_loading(LoadingView::default());
+    for _ in 0..3 {
+        slint::platform::update_timers_and_animations();
+    }
+    assert_eq!(screen(), 0);
+    press_ctrl(window, "3");
+    assert_eq!(modes.borrow_mut().split_off(0), vec![AppModeKind::Record]);
+    find_all(window, "Download", AccessibleRole::Tab)[0]
+        .mock_single_click(PointerEventButton::Left);
+    assert_eq!(modes.borrow_mut().split_off(0), vec![AppModeKind::Download]);
+}
+
 /// Settings holds every theme, picked with one click; System is gone. Its
 /// General part has what the sidebar used to, and Escape goes back to the
 /// page Settings was opened from.
@@ -631,7 +684,6 @@ fn settings_interactions(window: &AppWindow, modes: &RefCell<Vec<AppModeKind>>) 
         .window()
         .set_size(slint::LogicalSize::new(1280.0, 760.0));
     let ui = window.global::<UiState>();
-    // The terminal takes its height for the new size.
     show(&ui, AppModeKind::Auto);
     modes.borrow_mut().clear();
 
@@ -649,11 +701,6 @@ fn settings_interactions(window: &AppWindow, modes: &RefCell<Vec<AppModeKind>>) 
 
     show(&ui, AppModeKind::Download);
     show(&ui, AppModeKind::Settings);
-    assert_eq!(
-        ElementHandle::find_by_element_id(window, "AppWindow::terminal").count(),
-        0,
-        "no Live Terminal on Settings"
-    );
     assert!(find_all(window, "Download", AccessibleRole::Button).is_empty());
 
     let themes = Rc::new(RefCell::new(Vec::new()));

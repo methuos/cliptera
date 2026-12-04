@@ -424,8 +424,7 @@ component SourceInfo inherits HorizontalLayout {
             font-size: Theme.font-sm;
             overflow: elide;
         }
-        // The player's controls replace the path line while something plays;
-        // the path is also in the Live Terminal.
+        // The player's controls replace the path line while something plays.
         if !UiState.playback.loaded && UiState.preview-error == "": Text {
             text: UiState.source.detail;
             color: Theme.text-faint;
@@ -489,8 +488,7 @@ component SourceInfo inherits HorizontalLayout {
             }
         }
         Text {
-            // Single line (the card's height must not depend on its
-            // width); the full message is also in the Live Terminal.
+            // Single line: the card's height must not depend on its width.
             text: UiState.source.error-message;
             color: Theme.text;
             font-size: Theme.font-sm;

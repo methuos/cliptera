@@ -7,11 +7,14 @@
 use std::path::PathBuf;
 
 use super::editor::EditAction;
-use crate::domain::{AutoEditSettings, LogEvent, RenderMode, ThemeMode, Timecode, VideoQuality};
+use crate::domain::{AutoEditSettings, RenderMode, ThemeMode, Timecode, VideoQuality};
 use crate::services::background::ServiceEvent;
 
 use super::state::AppMode;
 
+// One action at a time is dispatched by value and none is kept, so the size
+// of the service events doesn't matter.
+#[allow(clippy::large_enum_variant)]
 #[derive(Debug, Clone, PartialEq)]
 pub enum Action {
     SetTheme(ThemeMode),
@@ -31,9 +34,6 @@ pub enum Action {
     /// Discards the running recording only.
     CancelRecording,
     CancelLiveClip,
-    /// A log event arrived from the logging infrastructure.
-    AppendLog(LogEvent),
-    ClearLog,
     /// The user chose a file (e.g. in the open dialog).
     OpenMedia(PathBuf),
     /// Something opened before: a path or a link.
@@ -201,9 +201,4 @@ pub enum Update {
     /// The new Cliptera is installed: close the window, asking first about
     /// work that closing would interrupt, so that it starts.
     RestartForUpdate,
-    /// One event was appended; `evicted` is true if the oldest was dropped.
-    LogAppended {
-        evicted: bool,
-    },
-    LogCleared,
 }

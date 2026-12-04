@@ -10,16 +10,6 @@ import { ThemeMode } from "theme.slint";
 export enum RenderModeChoice { stream-copy, accurate, auto }
 export enum VideoQualityChoice { best, p2160p, p1080p60, p1080p, p720p, p480p }
 
-export enum LogLevelKind { trace, debug, info, warn, error }
-
-export struct LogRow {
-    time: string,
-    level: LogLevelKind,
-    level-label: string,
-    source: string,
-    message: string,
-}
-
 // Cliptera's pages: the creator tools, then Settings.
 export enum AppModeKind { clip, download, record, studio, auto, edit, settings }
 
@@ -174,6 +164,19 @@ export struct UpdateView {
     status: string,
     checking: bool,
     automatic: bool,
+}
+
+// The screen Cliptera opens with, until it is ready: the media tools are
+// checked by running them.
+export struct LoadingView {
+    // It covers the window.
+    shown: bool,
+    // It fades out: Cliptera is ready, or has waited long enough.
+    leaving: bool,
+    // 0 to 1.
+    progress: float,
+    // What Cliptera is doing, e.g. "Checking the media tools…".
+    step: string,
 }
 
 // What closing Cliptera now would interrupt.
@@ -334,6 +337,7 @@ export global UiState {
     callback skip-username();
 
     // Environment
+    in property <LoadingView> loading;
     in property <string> version: "";
     // For testers without a GitHub account.
     in property <string> feedback-address: "";
@@ -416,19 +420,12 @@ export global UiState {
     in property <bool> drop-supported: false;
     in property <bool> drop-active: false;
 
-    // Log
-    in property <[LogRow]> log;
-    in property <int> log-count: 0;
-    // All of it, as printed.
-    callback log-text() -> string;
-
     callback set-theme(ThemeMode);
     callback set-render-mode(RenderModeChoice);
     callback set-video-quality(VideoQualityChoice);
     callback set-audio-only(bool);
     callback set-vertical-output(bool);
     callback refresh-tools();
-    callback clear-log();
     callback open-media();
     callback set-mode(AppModeKind);
     callback url-edited(string);

@@ -8,9 +8,14 @@ import { Icon, Icons } from "icons.slint";
 import { SectionLabel } from "controls.slint";
 import { CountBadge, WorkDot } from "badges.slint";
 
-// Drawn in the theme's own gradient.
+// Cliptera's logo: the C of its name, the clip cut out of it, and play.
+// The shapes of assets/icon.svg on its 64-unit square; the tile is drawn
+// in the theme's own gradient.
 export component LogoMark inherits Rectangle {
     in property <length> size: 30px;
+    // How far the clip has come out of the C: 0 where it was cut from, 1
+    // where the logo has it.
+    in property <float> cut: 1;
     width: size;
     height: size;
     border-radius: size * 0.26;
@@ -19,24 +24,27 @@ export component LogoMark inherits Rectangle {
     border-width: Theme.gradient ? 1px : 0px;
     border-color: #ffffff2e;
 
-    // A clip bracket: [ ▸ ]
+    // The C, open to the right, and play inside it.
     Path {
-        width: root.size * 0.56;
-        height: root.size * 0.56;
-        stroke: #ffffff;
-        stroke-width: 1.8px;
-        viewbox-width: 16;
-        viewbox-height: 16;
-        commands: "M 4 2 L 2 2 L 2 14 L 4 14 M 12 2 L 14 2 L 14 14 L 12 14";
+        width: root.size;
+        height: root.size;
+        viewbox-width: 64;
+        viewbox-height: 64;
+        fill: #ffffff;
+        commands: "M41.28 19.37 C38.15 16.56 34.1 15 29.9 15 C20.51 15 12.9 22.61 12.9 32 C12.9 41.39 20.51 49 29.9 49 C34.1 49 38.15 47.44 41.28 44.63 L36.93 39.8 C35 41.54 32.49 42.5 29.9 42.5 C24.1 42.5 19.4 37.8 19.4 32 C19.4 26.2 24.1 21.5 29.9 21.5 C32.49 21.5 35 22.46 36.93 24.2 Z M36.71 31.2 L28.09 26.22 C27.16 25.68 26.7 25.95 26.7 27.02 L26.7 36.98 C26.7 38.05 27.16 38.32 28.09 37.78 L36.71 32.8 C37.64 32.27 37.64 31.73 36.71 31.2 Z";
     }
 
+    // The clip: the piece of the ring that filled the C's opening, moved
+    // up and out.
     Path {
-        width: root.size * 0.56;
-        height: root.size * 0.56;
-        fill: #ffffff;
-        viewbox-width: 16;
-        viewbox-height: 16;
-        commands: "M 6 5 L 11 8 L 6 11 Z";
+        x: root.size * root.cut * 4.2 / 64;
+        y: -root.size * root.cut * 2.6 / 64;
+        width: root.size;
+        height: root.size;
+        viewbox-width: 64;
+        viewbox-height: 64;
+        fill: #fcd34d;
+        commands: "M44.62 40.5 C46.11 37.92 46.9 34.98 46.9 32 C46.9 29.02 46.11 26.08 44.62 23.5 L38.99 26.75 C39.91 28.35 40.4 30.16 40.4 32 C40.4 33.84 39.91 35.65 38.99 37.25 Z";
     }
 }
 
@@ -261,7 +269,7 @@ export component Sidebar inherits Rectangle {
                     NavItem {
                         label: "Auto Cut";
                         working: UiState.work.auto;
-                        icon: Icons.sparkles;
+                        icon: Icons.auto;
                         tone: Theme.mode-auto;
                         selected: UiState.mode == AppModeKind.auto;
                         clicked => {

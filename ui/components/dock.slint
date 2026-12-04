@@ -160,7 +160,7 @@ component AutoActions inherits HorizontalLayout {
     ToneButton {
         text: UiState.auto-options.cut == 2 ? "Save with subtitles"
             : UiState.auto-options.cut == 1 ? "Cut video" : "Auto cut";
-        icon: Icons.sparkles;
+        icon: Icons.auto;
         tone: Theme.mode-auto;
         enabled: UiState.auto-can-start;
         clicked => { UiState.auto-start(); }

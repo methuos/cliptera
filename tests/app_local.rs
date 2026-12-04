@@ -11,10 +11,8 @@ use std::time::Duration;
 use cliptera::app::state::{AppMode, LiveClipState, NoticeKind, RenderState, Typed};
 use cliptera::app::{Action, AppState};
 use cliptera::domain::{AutoEditSettings, PlaybackStatus, RenderMode, TimeRange, Timecode};
-use cliptera::ui::Metrics;
 use i_slint_backend_testing::AccessibleRole;
 use rig::{facts, video, Rig};
-use slint::ComponentHandle;
 
 fn rendered(state: &AppState) -> bool {
     !matches!(
@@ -42,9 +40,19 @@ fn assert_length(path: &Path, seconds: f64) {
     ignore = "release builds have no Slint element debug info (see build.rs)"
 )]
 fn local_files_are_clipped_made_vertical_and_cut() {
-    let Some(rig) = Rig::new(None, |_, _| {}) else {
+    let Some(rig) = Rig::open(None, |_, _| {}) else {
         return;
     };
+    // It opens behind its loading screen: neither a click nor a shortcut
+    // reaches the window until the tools have been checked.
+    rig.shot("loading");
+    rig.tab("Download");
+    rig.ctrl("3");
+    assert_eq!(rig.app.with_state(|s| s.mode), AppMode::Clip);
+    assert!(rig.loading(), "still loading");
+    rig.ready();
+    rig.shot("loaded");
+
     let source = rig.path("My stream, part 1.mp4");
     video(&source, "testsrc2=s=1280x720:r=60", 12);
 
@@ -212,15 +220,7 @@ fn local_files_are_clipped_made_vertical_and_cut() {
         .find_all("Open My stream, part 1.mp4", AccessibleRole::Button)
         .is_empty());
 
-    // Clip has no Live Terminal, so Ctrl+J does nothing there; on Download
-    // it hides it.
     assert_eq!(rig.errors(), [] as [String; 0]);
-    let terminal = || rig.app.window().global::<Metrics>().get_terminal_open();
-    rig.ctrl("j");
-    assert!(terminal(), "Clip ignores Ctrl+J");
-    rig.tab("Download");
-    rig.ctrl("j");
-    assert!(!terminal(), "Download hides it");
 
     // Nothing left to lose: it closes, and keeps nothing of this session,
     // neither how the window was left nor what was opened.

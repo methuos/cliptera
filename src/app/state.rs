@@ -10,8 +10,7 @@ use crate::domain::correction::{self, Line};
 use crate::domain::source::{RemoteMediaSource, SourceUrl, UrlError};
 use crate::domain::update::UpdateStatus;
 use crate::domain::{
-    JobId, LogBuffer, Media, MediaSource, Playback, Progress, Settings, StudioCrop, TimeRange,
-    Timecode,
+    JobId, Media, MediaSource, Playback, Progress, Settings, StudioCrop, TimeRange, Timecode,
 };
 use crate::services::auto_edit::{SpeechSetup, Transcript};
 use crate::services::media::{MediaLoadError, MediaRequestId};
@@ -365,6 +364,30 @@ impl SystemStatus {
     }
 }
 
+/// How far Cliptera has got with checking its tools since it started: each
+/// one it found is run once to see that it works. The loading screen waits
+/// for this.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct Startup {
+    /// Tools whose check is over, whatever it found.
+    pub checked: usize,
+    pub tools: usize,
+}
+
+impl Startup {
+    /// 0 to 1.
+    pub fn fraction(self) -> f32 {
+        if self.tools == 0 {
+            return 1.0;
+        }
+        self.checked as f32 / self.tools as f32
+    }
+
+    pub fn finished(self) -> bool {
+        self.checked >= self.tools
+    }
+}
+
 /// Position in Cliptera's core workflow:
 /// OPEN → SELECT → CLIP → RENDER → DONE.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord, Hash)]
@@ -538,7 +561,6 @@ pub struct AppState {
     pub update_dismissed: bool,
     /// Why embedded playback is unavailable, if it is.
     pub player_unavailable: Option<String>,
-    pub log: LogBuffer,
     pub tools: Vec<ToolStatus>,
 }
 
@@ -588,7 +610,6 @@ impl AppState {
             app_update: UpdateStatus::default(),
             update_dismissed: false,
             player_unavailable: None,
-            log: LogBuffer::default(),
             tools: Vec::new(),
         }
     }
@@ -800,6 +821,16 @@ impl AppState {
         SystemStatus::new(Kind::Ready, "Ready", "System is ready to clip")
     }
 
+    /// How far the tool checks are; see [`Startup`].
+    pub fn startup(&self) -> Startup {
+        let checking =
+            |status: &&ToolStatus| matches!(status.availability, ToolAvailability::Checking { .. });
+        Startup {
+            checked: self.tools.len() - self.tools.iter().filter(checking).count(),
+            tools: self.tools.len(),
+        }
+    }
+
     /// Derives the current workflow stage from the state.
     pub fn stage(&self) -> WorkflowStage {
         if matches!(self.render_state, RenderState::Running { .. }) {
@@ -840,7 +871,6 @@ mod tests {
         assert!(state.loaded_media().is_none());
         assert!(state.selection.is_none());
         assert!(!state.playback.has_media());
-        assert!(state.log.is_empty());
         assert_eq!(state.stage(), WorkflowStage::Open);
     }
 
@@ -985,6 +1015,44 @@ mod tests {
             let status = state.system_status();
             assert_eq!(status.kind, SystemStatusKind::Loading);
             assert_eq!(status.detail, "a.mkv");
+        }
+
+        #[test]
+        fn startup_is_over_when_no_tool_is_being_checked() {
+            let mut state = ready_state();
+            assert_eq!(
+                state.startup(),
+                Startup {
+                    checked: 4,
+                    tools: 4
+                }
+            );
+            assert!(state.startup().finished());
+            for status in &mut state.tools[..2] {
+                status.availability = ToolAvailability::Checking {
+                    path: PathBuf::from("/bin/x"),
+                    source: ToolSource::SystemPath,
+                };
+            }
+            let startup = state.startup();
+            assert_eq!(
+                startup,
+                Startup {
+                    checked: 2,
+                    tools: 4
+                }
+            );
+            assert!(!startup.finished());
+            assert_eq!(startup.fraction(), 0.5);
+            // A tool that doesn't work has been checked all the same.
+            state.tools[0] = missing(ToolKind::Ffmpeg);
+            state.tools[1] = available(ToolKind::Ffprobe);
+            assert!(state.startup().finished());
+            assert_eq!(state.startup().fraction(), 1.0);
+            // Nothing to check.
+            state.tools.clear();
+            assert!(state.startup().finished());
+            assert_eq!(state.startup().fraction(), 1.0);
         }
 
         #[test]

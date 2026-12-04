@@ -4,17 +4,17 @@
 // │ Sidebar  │ Clip  Download  Record  9:16 …  Settings │
 // │          │ active mode page                          │
 // │          │ [ its buttons ]              its progress │
-// ├──────────┴───────────────────────────────────────────┤
-// │ Live Terminal                                        │
-// └──────────────────────────────────────────────────────┘
+// └──────────┴───────────────────────────────────────────┘
+//
+// Until Cliptera is ready, the loading screen covers all of it.
 
 import { ScrollView } from "std-widgets.slint";
 import { Theme, ThemeMode, Metrics } from "theme.slint";
 import {
-    UiState, RenderModeChoice, VideoQualityChoice, LogRow, LogLevelKind, MediaStatusKind, MediaView,
+    UiState, RenderModeChoice, VideoQualityChoice, MediaStatusKind, MediaView,
     AppModeKind, PlatformKind, UrlStatusKind, SourceStateKind, StatusKind, SourceView, TimelineView, StatusView,
     PlaybackView, RenderView, AutoOptionsView, CropSnapView, DockView, NoticeView, QuitView, RecentView,
-    WorkView, SubtitleCheck, SubtitleLineView
+    WorkView, SubtitleCheck, SubtitleLineView, LoadingView
 } from "state.slint";
 import {
     EditUi, EditKind, EditNumber, EditChoice, EditCommand, EditAssetView, EditClipView, EditTextView,
@@ -24,7 +24,6 @@ import { Sidebar } from "components/sidebar.slint";
 import { ModeTabs } from "components/mode-tabs.slint";
 import { UsernameDialog } from "components/username-dialog.slint";
 import { CropEditor } from "components/crop-editor.slint";
-import { LogPanel } from "components/log-panel.slint";
 import { ClipPage } from "pages/clip-page.slint";
 import { DownloadPage } from "pages/download-page.slint";
 import { RecordPage } from "pages/record-page.slint";
@@ -38,13 +37,14 @@ import { QuitDialog, ShortcutsDialog } from "components/dialogs.slint";
 import { StudioPage } from "pages/studio-page.slint";
 import { SettingsPage } from "pages/settings-page.slint";
 import { Backdrop } from "components/panel.slint";
+import { LoadingScreen } from "components/loading-screen.slint";
 
 export { SetupWindow } from "setup-window.slint";
 export {
-    Theme, ThemeMode, Metrics, UiState, RenderModeChoice, VideoQualityChoice, LogRow, LogLevelKind, MediaStatusKind,
+    Theme, ThemeMode, Metrics, UiState, RenderModeChoice, VideoQualityChoice, MediaStatusKind,
     MediaView, AppModeKind, PlatformKind, UrlStatusKind, SourceStateKind, StatusKind, SourceView, TimelineView,
     StatusView, PlaybackView, RenderView, AutoOptionsView, CropSnapView, DockView, NoticeView, QuitView,
-    RecentView, WorkView, SubtitleCheck, SubtitleLineView, EditUi, EditKind, EditNumber, EditChoice, EditCommand, EditAssetView, EditClipView, EditTextView,
+    RecentView, WorkView, SubtitleCheck, SubtitleLineView, LoadingView, EditUi, EditKind, EditNumber, EditChoice, EditCommand, EditAssetView, EditClipView, EditTextView,
     EditOverlayView, EditClipProps, EditTextProps, EditMusicView
 }
 
@@ -62,18 +62,6 @@ export component AppWindow inherits Window {
     // Below this width the sidebar starts hidden, so the page keeps its room.
     property <bool> narrow: false;
     property <length> sidebar-width: Metrics.sidebar-open ? 236px : 0px;
-    property <length> terminal-min: 140px;
-    // The same on every page, so nothing jumps when switching. What the Clip
-    // page has no use for, unless the user dragged it. Set from change
-    // handlers: as a binding it would be part of what it depends on.
-    property <length> terminal-height: 140px;
-    function update-terminal() {
-        self.terminal-height = clamp(
-            Metrics.terminal-size > 0px ? Metrics.terminal-size : min(self.height * 0.26, self.height - 650px),
-            self.terminal-min, max(self.terminal-min, self.height - 260px));
-    }
-    property <length> terminal-size: Metrics.terminal-size;
-    changed terminal-size => { self.update-terminal(); }
 
     // Tall windows get a larger preview slot. Set from a change handler,
     // not a binding, because the preview's size feeds back into layout.
@@ -99,11 +87,9 @@ export component AppWindow inherits Window {
         self.studio-preview-width = clamp((self.width - self.sidebar-width - 132px) / 1.32, 240px, 800px);
     }
     function update-height() {
-        self.terminal-min = self.height < 860px ? 100px : 140px;
         self.studio-preview-height = clamp(self.height - (self.fixed-source ? 540px : 420px), 140px, 480px);
         Metrics.tall = self.height >= 960px;
         Metrics.roomy = self.height >= 640px;
-        self.update-terminal();
     }
     // Shortcuts of the pages that play the open source.
     function player-key(event: KeyEvent) -> bool {
@@ -221,9 +207,6 @@ export component AppWindow inherits Window {
         self.update-width();
     }
     changed sidebar-width => { self.update-width(); }
-    property <bool> terminal-shown: Metrics.terminal-open && UiState.mode != AppModeKind.clip
-        && UiState.mode != AppModeKind.studio && UiState.mode != AppModeKind.edit
-        && UiState.mode != AppModeKind.settings;
     changed height => { self.update-height(); }
     init => {
         // The std widgets follow the theme from the first frame.
@@ -259,13 +242,6 @@ export component AppWindow inherits Window {
             } else if (event.modifiers.control && !event.modifiers.alt && !event.modifiers.shift) {
                 if (event.text == "b" || event.text == "B") {
                     Metrics.sidebar-open = !Metrics.sidebar-open;
-                    accept
-                } else if (event.text == "j" || event.text == "J") {
-                    // Clip, 9:16, Edit and Settings have no terminal to toggle.
-                    if (UiState.mode != AppModeKind.clip && UiState.mode != AppModeKind.studio
-                        && UiState.mode != AppModeKind.edit && UiState.mode != AppModeKind.settings) {
-                        Metrics.terminal-open = !Metrics.terminal-open;
-                    }
                     accept
                 } else if (event.text == "o" || event.text == "O") {
                     if (UiState.mode == AppModeKind.edit) {
@@ -349,47 +325,6 @@ export component AppWindow inherits Window {
                 if UiState.mode != AppModeKind.edit && UiState.mode != AppModeKind.settings: ActionDock { }
             }
         }
-
-        // Live Terminal spans the full width at the bottom, except on Clip,
-        // 9:16, Edit and Settings. The window's backdrop shows around it.
-        if root.terminal-shown: terminal := Rectangle {
-            height: root.terminal-height;
-
-            Rectangle {
-                y: 0;
-                height: 1px;
-                background: Theme.border;
-            }
-
-            HorizontalLayout {
-                padding: 10px;
-                LogPanel {
-                    horizontal-stretch: 1;
-                }
-            }
-
-            // Its top edge can be dragged; a double-click lets it fit again.
-            TouchArea {
-                y: -3px;
-                height: 8px;
-                mouse-cursor: ns-resize;
-                property <length> grabbed;
-                property <length> from;
-                pointer-event(event) => {
-                    if (event.kind == PointerEventKind.down) {
-                        self.grabbed = self.absolute-position.y + self.mouse-y;
-                        self.from = root.terminal-height;
-                    }
-                }
-                moved => {
-                    if (self.pressed) {
-                        Metrics.terminal-size = max(1px, self.from + self.grabbed
-                            - self.absolute-position.y - self.mouse-y);
-                    }
-                }
-                double-clicked => { Metrics.terminal-size = 0px; }
-            }
-        }
     }
 
     }
@@ -440,7 +375,8 @@ export component AppWindow inherits Window {
         }
     }
 
-    if UiState.username-prompt: UsernameDialog {
+    // Once the loading screen is gone: the field takes the keyboard.
+    if UiState.username-prompt && !UiState.loading.shown: UsernameDialog {
         width: 100%;
         height: 100%;
         closed => {
@@ -508,6 +444,19 @@ export component AppWindow inherits Window {
                 font-size: Theme.font;
                 font-weight: 700;
             }
+        }
+    }
+
+    // Over everything until Cliptera is ready.
+    if UiState.loading.shown: loading := LoadingScreen {
+        width: 100%;
+        height: 100%;
+    }
+    property <bool> loading-shown: UiState.loading.shown;
+    changed loading-shown => {
+        // It had the keyboard. The welcome screen's field takes it itself.
+        if (!self.loading-shown && !UiState.username-prompt) {
+            shortcuts.focus();
         }
     }
 }

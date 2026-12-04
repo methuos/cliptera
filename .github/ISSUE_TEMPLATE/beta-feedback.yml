@@ -12,7 +12,7 @@ body:
     attributes:
       label: Cliptera version
       description: Settings → About shows it.
-      placeholder: 0.1.0 Beta 1 (0.1.0-beta.1)
+      placeholder: 0.1.0 Beta 1.2 (0.1.0-beta.1.2)
     validations:
       required: true
   - type: input
@@ -40,10 +40,10 @@ body:
         2. Press Download
         3. …
   - type: textarea
-    id: terminal
+    id: log
     attributes:
-      label: Live Terminal text
-      description: On the Download, Record or Auto Cut page, Ctrl+J shows the Live Terminal; press Copy and paste it here.
+      label: Log
+      description: Only if you started Cliptera from a terminal, paste what it printed there.
       render: text
   - type: textarea
     id: screenshots

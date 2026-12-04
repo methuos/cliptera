@@ -100,8 +100,8 @@ yt-dlp --ignore-config --dump-single-json --skip-download --no-playlist
   playlists once and gives the player short ones, making each piece's link (only
   its number differs) at the stream's pace. It moves the audio's ID3 timestamps
   onto the video's clock. Playback starts 10 pieces from the newest. If the relay
-  can't be set up, the stream is played as YouTube gives it and the Live Terminal
-  says why.
+  can't be set up, the stream is played as YouTube gives it and the log says
+  why.
 - `--` ensures the URL is never read as an option.
 - Nothing is downloaded.
 - The inspection is killed after 90 s.
@@ -144,7 +144,7 @@ src/
               media.rs      Media (ffprobe), streams, Rational
               clip.rs       Clip, RenderMode, output-name rules
               time.rs       Timecode (µs), TimeRange
-              job.rs playback.rs log.rs settings.rs
+              job.rs playback.rs settings.rs
   services/   background.rs Background, ServiceEvent channel
               source.rs     OnlineSourceBackend port, SourceService, SourceError
               media.rs      MediaProbe port, MediaService, MediaLoadError
@@ -162,6 +162,7 @@ src/
               convert.rs    AppState → view structs (unit tested)
               dialogs.rs    native file / folder dialogs
               setup.rs      the window of the first start
+              loading.rs    the loading screen: when it goes, what it says
   utils/      format.rs fs.rs
 
 ui/
@@ -169,7 +170,7 @@ ui/
   theme.slint state.slint   design tokens + themes; view state and callbacks
   components/               sidebar, mode-tabs, dock, notice, dialogs, options,
                             source-section, source-card, clip-range,
-                            clip-fields, log-panel, controls, icons, …
+                            clip-fields, loading-screen, controls, icons, …
   pages/                    one per mode, and Settings
 
 assets/icons/ assets/platforms/   bundled icons (see their READMEs)

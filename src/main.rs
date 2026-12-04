@@ -94,7 +94,7 @@ fn run() -> AppResult<()> {
         println!("cliptera {}", env!("CARGO_PKG_VERSION"));
         return Ok(());
     }
-    let logs = logging::init()?;
+    logging::init()?;
     tracing::info!("Starting Cliptera {}", env!("CARGO_PKG_VERSION"));
 
     if std::env::args().any(|arg| arg == "--verify-managed-library") {
@@ -222,7 +222,7 @@ fn run() -> AppResult<()> {
     if let Some(updates) = updates {
         controller.set_updates(updates);
     }
-    let result = ui::App::new(controller, logs, service_events).and_then(|app| {
+    let result = ui::App::new(controller, service_events).and_then(|app| {
         for action in opening_actions(std::env::args_os().skip(1)) {
             app.dispatch(action);
         }

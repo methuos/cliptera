@@ -558,18 +558,7 @@ fn layout_fits_any_window_size() {
                 (at, size)
             };
             let (scroll_at, scroll_size) = inside("AppWindow::scroll");
-            if matches!(
-                mode,
-                AppModeKind::Clip | AppModeKind::Studio | AppModeKind::Edit | AppModeKind::Settings
-            ) {
-                let terminal = ElementHandle::find_by_element_id(&window, "AppWindow::terminal");
-                assert_eq!(terminal.count(), 0, "{name} has no Live Terminal");
-            } else {
-                let (terminal_at, _) = inside("AppWindow::terminal");
-                assert!(scroll_at.y + scroll_size.height <= terminal_at.y + 0.5);
-            }
-            // The page's buttons are always in view, between it and the
-            // terminal.
+            // The page's buttons are always in view, under it.
             let action = match mode {
                 AppModeKind::Clip => Some("Start Clip"),
                 AppModeKind::Download => Some("Download"),

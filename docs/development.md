@@ -15,14 +15,15 @@ cargo test           # unit tests, integration tests, headless UI test
 After one build, start `target/release/cliptera` directly. Video is decoded on
 the graphics card where it can be (Settings → General, mpv's `auto-copy-safe`);
 `CLIPTERA_HWDEC` overrides the decoder for testing, e.g. `no`, `vaapi-copy` or
-`nvdec-copy`. The Live Terminal says which one each video got. While a card
+`nvdec-copy`. The log says which one each video got. While a card
 decodes, a mark in the data folder (`decoding-<pid>`, holding the boot and login,
 or the Windows sign-in) tells the next start whether Cliptera stopped without
 closing in the same run of the system; if so, the switch goes off
 (`infrastructure/session.rs`). See
 [performance measurements](performance-2026-09-30.md).
 
-Set `RUST_LOG` to change what goes to stderr. The default is
+Cliptera logs to stderr only: start it from a terminal to see its log. Set
+`RUST_LOG` to change what goes there. The default is
 `warn,cliptera=info`; with `cliptera=debug`, each ffprobe and yt-dlp command
 line is logged too.
 
@@ -56,7 +57,7 @@ line is logged too.
   packages or RPM Fusion.
 - **libmpv** (client API 2.x) is provisioned automatically and loaded at
   runtime for playback. If provisioning and system fallback both fail, the preview says
-  "Playback unavailable" and the Live Terminal gives the reason.
+  "Playback unavailable" and the log gives the reason.
 
 ## Tests
 
@@ -161,7 +162,7 @@ do not establish compatibility with every site's current extractor behavior.
 
 | Area | Status |
 | --- | --- |
-| Sidebar (brand, navigation, Settings, status), mode tabs, Clip workspace, Live Terminal (Download, Record, Auto Cut) | ✅ Implemented |
+| Loading screen until the media tools have been checked; sidebar (brand, navigation, Settings, status), mode tabs, Clip workspace | ✅ Implemented |
 | Settings page: Light, Dark and four gradient themes (Crimson, Neon, Obsidian, Emerald), persisted | ✅ Implemented |
 | Source URL with offline platform detection (YouTube, Twitch, Kick, TikTok, Instagram, Facebook) | ✅ Implemented |
 | Validate: real yt-dlp inspection in the background (title, duration, live state, resolution…) | ✅ Implemented |

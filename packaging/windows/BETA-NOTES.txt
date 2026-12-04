@@ -1,5 +1,5 @@
-Cliptera 0.1.0 Beta 1 for Windows
-=================================
+Cliptera 0.1.0 Beta 1.2 for Windows
+===================================
 
 Thank you for testing Cliptera! This is a beta: most things work, some may
 not yet. Please tell us what you find, good and bad.
@@ -7,7 +7,7 @@ not yet. Please tell us what you find, good and bad.
 
 Installing
 ----------
-1. Run Cliptera-0.1.0-beta.1-windows-x64-setup.exe.
+1. Run Cliptera-0.1.0-beta.1.2-windows-x64-setup.exe.
    The installer isn't signed yet, so Windows may say "Windows protected your
    PC". Click "More info", then "Run anyway".
 2. Keep the internet connected. During the installation Cliptera downloads
@@ -44,8 +44,6 @@ No GitHub account? Email davemonson6@gmail.com instead.
 Helpful to include:
 - what you did, what happened, and what you expected
 - a screenshot
-- the Live Terminal text: on the Download, Record or Auto Cut page press
-  Copy in the terminal (Ctrl+J shows or hides it) and paste it in the form
 - your Windows version (Settings > System > About)
 
 

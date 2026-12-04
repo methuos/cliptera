@@ -254,13 +254,23 @@ pub fn names_ass(username: &str) -> Option<String> {
         .map(|c| if c.is_ascii() { 0.62 } else { 1.0 })
         .sum();
     let size = (440.0 / ems).min(60.0) as u32;
-    // assets/icon.svg, 64 units wide: rounded square, then brackets and play.
-    // libass centres a drawing by its size alone, so each starts at 0 0.
+    // assets/icon.svg, 64 units wide: the tile in one colour, the C with
+    // play, and the clip cut out of the C. libass centres a drawing by its
+    // size alone, so each starts at 0 0 and is placed by its centre; no
+    // curve's control point lies outside its shape. The tile is centred at
+    // 1024,150.
     const TILE: &str = "m 14 0 l 50 0 b 58 0 64 6 64 14 l 64 50 b 64 58 58 64 50 64 \
                         l 14 64 b 6 64 0 58 0 50 l 0 14 b 0 6 6 0 14 0";
-    const MARK: &str = "m 0 0 l 10 0 l 10 5 l 5 5 l 5 35 l 10 35 l 10 40 l 0 40 \
-                        m 40 0 l 30 0 l 30 5 l 35 5 l 35 35 l 30 35 l 30 40 l 40 40 \
-                        m 15 10 l 29 20 l 15 30";
+    const C_AND_PLAY: &str = "m 28.38 4.37 b 25.25 1.56 21.2 0 17 0 b 7.61 0 0 7.61 0 17 \
+                              b 0 26.39 7.61 34 17 34 b 21.2 34 25.25 32.44 28.38 29.63 \
+                              l 24.03 24.8 b 22.1 26.54 19.59 27.5 17 27.5 \
+                              b 11.2 27.5 6.5 22.8 6.5 17 b 6.5 11.2 11.2 6.5 17 6.5 \
+                              b 19.59 6.5 22.1 7.46 24.03 9.2 \
+                              m 23.81 16.2 l 15.19 11.22 b 14.26 10.68 13.8 10.95 13.8 12.02 \
+                              l 13.8 21.98 b 13.8 23.05 14.26 23.32 15.19 22.78 l 23.81 17.8 \
+                              b 24.74 17.27 24.74 16.73 23.81 16.2";
+    const CLIP: &str = "m 5.63 17 b 7.12 14.42 7.91 11.48 7.91 8.5 b 7.91 5.52 7.12 2.58 5.63 0 \
+                        l 0 3.25 b 0.92 4.85 1.41 6.66 1.41 8.5 b 1.41 10.34 0.92 12.15 0 13.75";
     // The outline keeps the text readable over a webcam that fills the width.
     let mut doc = format!(
         "[Script Info]\nScriptType: v4.00+\nPlayResX: 1080\nPlayResY: 480\nWrapStyle: 2\n\
@@ -274,8 +284,11 @@ pub fn names_ass(username: &str) -> Option<String> {
     );
     for text in [
         format!("{{\\pos(56,240)\\frz90}}{name}"),
-        format!("{{\\pos(1024,150)\\bord0\\c&HE6622F&\\p1}}{TILE}"),
-        format!("{{\\pos(1024,150)\\bord0\\p1}}{MARK}"),
+        // #636ff6, between the two ends of the icon's gradient.
+        format!("{{\\pos(1024,150)\\bord0\\c&HF66F63&\\p1}}{TILE}"),
+        format!("{{\\pos(1019.09,150)\\bord0\\p1}}{C_AND_PLAY}"),
+        // #fcd34d
+        format!("{{\\pos(1039.15,147.4)\\bord0\\c&H4DD3FC&\\p1}}{CLIP}"),
         "{\\pos(1024,284)\\frz-90\\fs60}Cliptera".to_owned(),
     ] {
         doc.push_str(&format!(
@@ -296,7 +309,7 @@ mod tests {
         assert_eq!(names_ass(" {} "), None);
         let doc = names_ass("{\\an8}me\nDialogue: x").unwrap();
         assert!(doc.contains("\\frz90}an8meDialogue: x\n"), "{doc}");
-        assert_eq!(doc.matches("\nDialogue: ").count(), 4);
+        assert_eq!(doc.matches("\nDialogue: ").count(), 5);
     }
 
     #[test]

@@ -302,7 +302,7 @@ component ThemeGallery inherits Rectangle {
     }
 }
 
-// A titled card of settings.
+// A titled card of settings, with an icon before its title if it has one.
 component Section inherits Panel {
     in property <string> title;
     in property <image> icon;
@@ -316,7 +316,7 @@ component Section inherits Panel {
 
         HorizontalLayout {
             spacing: 9px;
-            VerticalLayout {
+            if root.icon.width > 0: VerticalLayout {
                 alignment: center;
                 Icon { source: root.icon; tint: Theme.accent; size: 17px; }
             }
@@ -484,7 +484,6 @@ export component SettingsPage inherits VerticalLayout {
 
     Section {
         title: "About";
-        icon: Icons.sparkles;
         text: "Cliptera " + UiState.version + " is a beta for testing. Tell us what works and what doesn't.";
 
         HorizontalLayout {

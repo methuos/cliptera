@@ -72,6 +72,7 @@ mod tests {
     fn versions_read_as_people_say_them() {
         assert_eq!(version_label("0.1.0-beta.1"), "0.1.0 Beta 1");
         assert_eq!(version_label("0.1.0-beta.1.1"), "0.1.0 Beta 1.1");
+        assert_eq!(version_label("0.1.0-beta.1.2"), "0.1.0 Beta 1.2");
         assert_eq!(version_label("0.2.0-alpha.3"), "0.2.0 Alpha 3");
         assert_eq!(version_label("1.0.0-rc"), "1.0.0 Rc");
         assert_eq!(version_label("1.0.0"), "1.0.0");

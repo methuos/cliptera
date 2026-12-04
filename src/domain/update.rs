@@ -238,6 +238,12 @@ mod tests {
         assert_eq!(offered.version, "0.1.0-beta.1.1");
         let list = [release("v0.1.0-beta.1.1", true)];
         assert_eq!(newest("0.1.0-beta.2", &list, WINDOWS), None);
+        let list = [
+            release("v0.1.0-beta.1.1", true),
+            release("v0.1.0-beta.1.2", true),
+        ];
+        let offered = newest("0.1.0-beta.1.1", &list, WINDOWS).unwrap();
+        assert_eq!(offered.version, "0.1.0-beta.1.2");
         // A final release comes after its betas.
         let list = [release("v0.1.0-beta.3", true), release("v0.1.0", true)];
         assert_eq!(

@@ -8,6 +8,9 @@
 //! drains that channel and dispatches each event as [`Action::Service`], so
 //! the controller and all Slint properties are only ever touched from the
 //! UI thread. Shared ownership here is therefore plain `Rc`/`RefCell`.
+//!
+//! The window opens behind the loading screen, which the pump takes away
+//! once the tools have been checked (see [`super::loading`]).
 
 mod edit;
 
@@ -16,7 +19,7 @@ use std::path::PathBuf;
 use std::rc::Rc;
 use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::{Arc, Mutex};
-use std::time::Duration;
+use std::time::{Duration, Instant};
 
 use slint::winit_030::{winit, EventResult, WinitWindowAccessor};
 use slint::{
@@ -24,18 +27,19 @@ use slint::{
     Timer, TimerMode, VecModel,
 };
 
-use super::generated::{AppModeKind, AppWindow, EditUi, LogRow, SubtitleLineView, Theme, UiState};
+use super::generated::{AppModeKind, AppWindow, EditUi, SubtitleLineView, Theme, UiState};
+use super::loading::Loading;
 use super::{convert, dialogs};
 use crate::app::state::{RemoteStatus, Typed, STUDIO_RANGE_SECONDS};
 use crate::app::{Action, AppController, Update};
 use crate::domain::Timecode;
 use crate::error::{AppError, AppResult};
-use crate::infrastructure::logging::LogReceiver;
 use crate::services::background::ServiceEvents;
 use crate::services::playback::VideoFrame;
 
-/// How often log entries and background results are moved into the UI.
-/// Draining an empty channel is a non-blocking check, so this is cheap.
+/// How often background results are moved into the UI, and the loading
+/// screen moves on. Draining an empty channel is a non-blocking check, so
+/// this is cheap.
 const PUMP_INTERVAL: Duration = Duration::from_millis(50);
 
 const QUIT_INTERVAL: Duration = Duration::from_millis(250);
@@ -47,7 +51,8 @@ const DROP_SUPPORT_ATTEMPTS: u32 = 50;
 struct Bridge {
     window: slint::Weak<AppWindow>,
     controller: RefCell<AppController>,
-    log_rows: Rc<VecModel<LogRow>>,
+    /// The loading screen, while it covers the window.
+    loading: RefCell<Option<Loading>>,
     /// Auto Cut's subtitle lines, changed row by row so the line being
     /// corrected keeps the focus.
     subtitle_lines: Rc<VecModel<SubtitleLineView>>,
@@ -115,12 +120,9 @@ impl Drop for App {
 }
 
 impl App {
-    /// Creates the main window without showing it.
-    pub fn new(
-        controller: AppController,
-        logs: LogReceiver,
-        events: ServiceEvents,
-    ) -> AppResult<Self> {
+    /// Creates the main window without showing it. It opens with the
+    /// loading screen.
+    pub fn new(controller: AppController, events: ServiceEvents) -> AppResult<Self> {
         let window = AppWindow::new().map_err(|err| AppError::Ui(err.to_string()))?;
         super::name_windows();
         let bridge = connect(&window, controller);
@@ -131,9 +133,7 @@ impl App {
                 for event in events.drain() {
                     bridge.dispatch(Action::Service(event));
                 }
-                for event in logs.drain() {
-                    bridge.dispatch(Action::AppendLog(event));
-                }
+                bridge.sync_loading();
             }
         });
         Ok(Self {
@@ -148,7 +148,7 @@ fn connect(window: &AppWindow, controller: AppController) -> Rc<Bridge> {
     let bridge = Rc::new(Bridge {
         window: window.as_weak(),
         controller: RefCell::new(controller),
-        log_rows: Rc::new(VecModel::default()),
+        loading: RefCell::new(Some(Loading::new(Instant::now()))),
         subtitle_lines: Rc::new(VecModel::default()),
         edit: edit::EditModels::default(),
         dialog_open: Cell::new(false),
@@ -162,11 +162,11 @@ fn connect(window: &AppWindow, controller: AppController) -> Rc<Bridge> {
     state.set_version(crate::domain::feedback::version_label(env!("CARGO_PKG_VERSION")).into());
     state.set_feedback_address(crate::domain::feedback::ADDRESS.into());
     state.set_settings_location(bridge.controller.borrow().settings_location().into());
-    state.set_log(ModelRc::from(bridge.log_rows.clone()));
     state.set_auto_lines(ModelRc::from(bridge.subtitle_lines.clone()));
 
     state.set_username_prompt(!bridge.controller.borrow().state().settings.username_asked);
 
+    bridge.sync_loading();
     bridge.sync_settings(window);
     bridge.sync_update(window);
     bridge.sync_capabilities(window);
@@ -277,16 +277,6 @@ impl Bridge {
 
         let bridge = self.clone();
         state.on_refresh_tools(move || bridge.dispatch(Action::RefreshTools));
-
-        let bridge = self.clone();
-        state.on_log_text(move || {
-            let controller = bridge.controller.borrow();
-            let lines = controller.state().log.iter().map(ToString::to_string);
-            lines.collect::<Vec<_>>().join("\n").into()
-        });
-
-        let bridge = self.clone();
-        state.on_clear_log(move || bridge.dispatch(Action::ClearLog));
 
         let bridge = self.clone();
         state.on_open_media(move || bridge.show_open_dialog());
@@ -883,19 +873,12 @@ impl Bridge {
                 self.sync_studio(&window);
             }
             Update::OutputName => self.sync_output_name(&window),
-            Update::LogAppended { evicted } => self.append_log_row(&window, evicted),
-            Update::LogCleared => {
-                self.log_rows.clear();
-                window.global::<UiState>().set_log_count(0);
-            }
         }
-        if !matches!(update, Update::LogAppended { .. } | Update::LogCleared) {
-            self.sync_status(&window);
-            self.sync_capabilities(&window);
-            self.sync_auto(&window);
-            self.sync_edit(&window, true);
-            self.sync_shell(&window);
-        }
+        self.sync_status(&window);
+        self.sync_capabilities(&window);
+        self.sync_auto(&window);
+        self.sync_edit(&window, true);
+        self.sync_shell(&window);
     }
 
     /// What is shown around every page: its dock, the marks on the tabs,
@@ -1157,17 +1140,23 @@ impl Bridge {
         ui.set_status(convert::status_view(&controller.state().system_status()));
     }
 
-    fn append_log_row(&self, window: &AppWindow, evicted: bool) {
-        let controller = self.controller.borrow();
-        let Some(event) = controller.state().log.iter().last() else {
+    /// Moves the loading screen on, or takes it away; see [`Loading`].
+    fn sync_loading(&self) {
+        let mut loading = self.loading.borrow_mut();
+        let Some(screen) = loading.as_mut() else {
             return;
         };
-        if evicted && self.log_rows.row_count() > 0 {
-            self.log_rows.remove(0);
+        let Some(window) = self.window.upgrade() else {
+            return;
+        };
+        let startup = self.controller.borrow().state().startup();
+        let view = screen.view(startup, Instant::now());
+        if view.is_none() {
+            *loading = None;
+            tracing::debug!("Cliptera is ready to use");
         }
-        self.log_rows.push(convert::log_row(event));
         window
             .global::<UiState>()
-            .set_log_count(self.log_rows.row_count() as i32);
+            .set_loading(view.unwrap_or_default());
     }
 }

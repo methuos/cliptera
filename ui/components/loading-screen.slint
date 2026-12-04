@@ -1,0 +1,98 @@
+// The screen Cliptera opens with, until it is ready (see LoadingView and
+// src/ui/loading.rs). It covers the window and takes every click and key,
+// so nothing can be started half ready, then fades out.
+
+import { Theme } from "../theme.slint";
+import { UiState } from "../state.slint";
+import { LogoMark } from "sidebar.slint";
+
+export component LoadingScreen inherits Rectangle {
+    background: Theme.backdrop;
+    opacity: UiState.loading.leaving ? 0 : 1;
+    // As long as FADE in src/ui/loading.rs.
+    animate opacity { duration: 300ms; easing: ease-in; }
+
+    // The clip comes out of the C as the screen opens.
+    property <float> cut: 0;
+    animate cut { delay: 150ms; duration: 650ms; easing: ease-out-back; }
+    init => { self.cut = 1; }
+
+    TouchArea {
+        scroll-event(event) => { accept }
+    }
+    FocusScope {
+        init => { self.focus(); }
+        key-pressed(event) => { accept }
+    }
+
+    VerticalLayout {
+        alignment: center;
+        padding: 24px;
+
+        HorizontalLayout {
+            alignment: center;
+            LogoMark {
+                size: 96px;
+                cut: root.cut;
+            }
+        }
+        Rectangle { height: 22px; }
+        Text {
+            text: "Cliptera";
+            color: Theme.text;
+            font-size: 34px;
+            font-weight: 800;
+            horizontal-alignment: center;
+        }
+        Rectangle { height: 4px; }
+        Text {
+            text: "Precision clip cutting for streams & VODs";
+            color: Theme.text-muted;
+            font-size: Theme.font-sm;
+            horizontal-alignment: center;
+        }
+        Rectangle { height: 30px; }
+        HorizontalLayout {
+            alignment: center;
+            Rectangle {
+                width: min(260px, root.width - 48px);
+                height: 4px;
+                border-radius: 2px;
+                background: Theme.track;
+                clip: true;
+                accessible-role: progress-indicator;
+                accessible-label: "Loading Cliptera";
+                accessible-value-minimum: 0;
+                accessible-value-maximum: 100;
+                accessible-value: round(UiState.loading.progress * 100);
+
+                Rectangle {
+                    x: 0;
+                    width: parent.width * clamp(UiState.loading.progress, 0, 1);
+                    border-radius: 2px;
+                    background: Theme.accent;
+                    // Between the updates, 50 ms apart.
+                    animate width { duration: 50ms; }
+                }
+            }
+        }
+        Rectangle { height: 12px; }
+        Text {
+            text: UiState.loading.step;
+            color: Theme.text-faint;
+            font-size: Theme.font-xs;
+            horizontal-alignment: center;
+        }
+    }
+
+    // Which Cliptera this is.
+    Text {
+        x: 0;
+        y: parent.height - self.height - 18px;
+        width: parent.width;
+        text: UiState.version;
+        color: Theme.text-faint;
+        font-size: Theme.font-xs;
+        horizontal-alignment: center;
+    }
+}

@@ -333,13 +333,6 @@ impl AppController {
                 self.refresh_tools();
                 Update::Tools
             }
-            Action::AppendLog(event) => Update::LogAppended {
-                evicted: self.state.log.push(event),
-            },
-            Action::ClearLog => {
-                self.state.log.clear();
-                Update::LogCleared
-            }
             Action::OpenMedia(path) => self.open_media(path),
             Action::OpenRecent(target) => self.open_recent(target),
             Action::ForgetRecent => self.update_settings(|s| s.recent.clear()),
@@ -2724,7 +2717,7 @@ mod tests {
     use super::*;
     use crate::app::state::AutoTask;
     use crate::domain::media::tests::bare_media;
-    use crate::domain::{LogEvent, LogLevel, LogSource, RenderMode, ThemeMode};
+    use crate::domain::{RenderMode, ThemeMode};
     use crate::services::auto_edit::tests::FakeAutoEdit;
     use crate::services::background::tests::background;
     use crate::services::background::{Background, ServiceEvents};
@@ -4483,20 +4476,6 @@ mod tests {
         );
         h.controller.dispatch(Action::SetTheme(ThemeMode::Light));
         assert_eq!(store.load().unwrap().unwrap().theme, ThemeMode::Light);
-    }
-
-    #[test]
-    fn log_actions() {
-        let mut h = Harness::new(vec![], Err(ProbeError::NoMediaStreams));
-        let c = &mut h.controller;
-        let event = LogEvent::new(LogLevel::Info, LogSource::App, "hello");
-        assert_eq!(
-            c.dispatch(Action::AppendLog(event)),
-            Update::LogAppended { evicted: false }
-        );
-        assert_eq!(c.state().log.len(), 1);
-        assert_eq!(c.dispatch(Action::ClearLog), Update::LogCleared);
-        assert!(c.state().log.is_empty());
     }
 
     #[test]

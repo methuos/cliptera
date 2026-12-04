@@ -20,8 +20,8 @@ the [README](../README.md#install).
 ## Honest by design
 
 Nothing is faked. Controls without a backend are disabled or clearly marked,
-every Live Terminal row is a real event, and values a tool doesn't report are shown
-as unavailable, never guessed. Validating a URL never invents metadata: it
+the loading screen's bar never runs ahead of the real checks, and values a tool
+doesn't report are shown as unavailable, never guessed. Validating a URL never invents metadata: it
 either shows what yt-dlp reported or the real error.
 
 ## Pages and settings
@@ -122,9 +122,14 @@ graphics card and the update check. Only these are kept between starts.
 │              │ [▶ Start Clip] [✕ Stop / Cancel]     Saved x.mp4 [📂] │
 └──────────────┴───────────────────────────────────────────────────────┘
   A live stream shows "Clip the last [ 1 ] minutes" instead of the Clip
-  Range and the Start/End fields. Download, Record and Auto Cut have the
-  Live Terminal along the bottom.
+  Range and the Start/End fields.
 ```
+
+- **Starting.** Cliptera opens on a loading screen while it checks the media
+  tools it works with. It stays at least about a second, so it doesn't just
+  flash by, and goes as soon as they have answered; the window then works as
+  usual. A tool that doesn't answer within 15 seconds is left to finish behind
+  the open window, and the status at the bottom of the sidebar says how it went.
 
 - **Modes.** The sidebar navigation and the top tabs both show and set a
   single `mode` in `AppState`, so the two can't disagree.
@@ -150,12 +155,10 @@ graphics card and the update check. Only these are kept between starts.
   volume. Position always comes from mpv. It never shows a fake frame.
 - **Layout.** The window resizes down to 480×360, so it can be tiled to half or
   a quarter of the screen. Below 1100 px wide the sidebar starts hidden; pages
-  scroll when they don't fit. The Live Terminal's top edge can be dragged, and a
-  double-click lets it fit by itself again.
+  scroll when they don't fit.
 - **Shortcuts.** F1 lists them. Ctrl+1…6 switch pages, Ctrl+, opens Settings and Esc
   goes back from it, Ctrl+O opens or adds a video (from Settings, on Clip),
-  Ctrl+B and Ctrl+J toggle the sidebar and the Live Terminal (not shown on Clip, 9:16,
-  Edit and Settings), F11 is full screen. On Clip and 9:16: Space plays, I and O mark, P plays the clip, the
+  Ctrl+B toggles the sidebar, F11 is full screen. On Clip and 9:16: Space plays, I and O mark, P plays the clip, the
   arrows seek 5 s (with Shift 1 s), M mutes. Moving the window left or right
   uses the desktop's own shortcut (Super+Left / Super+Right on GNOME, Win+Left /
   Win+Right on Windows); Wayland does not let apps position themselves.

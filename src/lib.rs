@@ -7,7 +7,7 @@
 //!   ↓
 //! app             AppState, Action/Update, AppController
 //!   ↓
-//! domain          Media, Clip, RenderId/Progress, Playback, LogEvent, Settings
+//! domain          Media, Clip, RenderId/Progress, Playback, Settings
 //!   ↑
 //! services        ports (traits) the app depends on
 //!   ↑
