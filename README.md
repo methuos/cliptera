@@ -10,7 +10,7 @@
 </p>
 
 <p align="center">
-  <a href="https://github.com/methuos/cliptera/releases"><img src="https://img.shields.io/github/v/release/methuos/cliptera?include_prereleases&label=version" alt="Latest version"></a>
+  <a href="https://github.com/methuos/cliptera/releases"><img src="https://img.shields.io/github/v/release/methuos/cliptera?label=version" alt="Latest version"></a>
   <a href="https://github.com/methuos/cliptera/actions/workflows/ci.yml"><img src="https://github.com/methuos/cliptera/actions/workflows/ci.yml/badge.svg" alt="Build and tests"></a>
   <img src="https://img.shields.io/badge/platform-Windows%20%7C%20Linux-informational" alt="Windows and Linux">
   <a href="LICENSE"><img src="https://img.shields.io/badge/license-GPL--3.0-blue" alt="License: GPL-3.0"></a>
@@ -20,16 +20,13 @@
   <a href="https://github.com/methuos/cliptera/releases"><b>Download</b></a> ·
   <a href="#install">Install</a> ·
   <a href="docs/user-guide.md">User guide</a> ·
-  <a href="https://github.com/methuos/cliptera/issues/new?template=beta-feedback.yml">Send feedback</a>
+  <a href="CHANGELOG.md">What's new</a> ·
+  <a href="https://github.com/methuos/cliptera/issues/new?template=bug-report.yml">Report a problem</a>
 </p>
 
 <p align="center">
   <img src="docs/images/clip.png" width="860" alt="The Clip page: a video, with the part to keep marked between a start and an end handle">
 </p>
-
-> [!NOTE]
-> Cliptera is in **beta**. It works, but it is still being tested. If something
-> doesn't work for you, please [tell us](#feedback-and-help).
 
 ## What you can do
 
@@ -120,8 +117,24 @@ stops with "Not found in archive". To remove Cliptera, delete the
 `~/Applications/cliptera` folder and the file
 `~/.local/share/applications/cliptera.desktop`.
 
-Each download has a `.sha256` file next to it, so you can check that the file
-arrived complete and unchanged.
+### Check a download
+
+Each file has a `.sha256` file next to it. Download both into the same folder
+and check that the file arrived complete and unchanged:
+
+```sh
+sha256sum -c cliptera_*_amd64.deb.sha256
+```
+
+On Windows, `Get-FileHash .\Cliptera-*-setup.exe` in PowerShell prints the
+SHA-256 to compare with the `.sha256` file.
+
+Every file is built by GitHub Actions from the released source code. With the
+[GitHub CLI](https://cli.github.com) you can check that it came from there:
+
+```sh
+gh attestation verify cliptera_*_amd64.deb --repo methuos/cliptera
+```
 
 ## How to use
 
@@ -168,11 +181,7 @@ installs, because the `.deb` is installed for the whole computer. The
 `.tar.gz` version updates its own folder and needs no password.
 
 To check now, or to turn the automatic check off, open **Settings → About**.
-
-> [!TIP]
-> On Linux, version 0.1.0 Beta 1 can only open the download page. Install the
-> next version the same way as the first time; after that, Cliptera updates
-> itself.
+The [changelog](CHANGELOG.md) lists what each version changed.
 
 ## Privacy
 
@@ -201,11 +210,13 @@ uploaded.
 
 ## Feedback and help
 
-Found a problem, or have an idea? In Cliptera, open
-**Settings → About → Send feedback**. It opens the
-[feedback form](https://github.com/methuos/cliptera/issues/new?template=beta-feedback.yml)
+Found a problem? In Cliptera, open **Settings → About → Send feedback**. It
+opens the [bug report form](https://github.com/methuos/cliptera/issues/new?template=bug-report.yml)
 on GitHub with your version already filled in. No GitHub account? The same place
-in the app shows an email address.
+in the app shows an email address. Ideas are welcome as a
+[feature request](https://github.com/methuos/cliptera/issues/new?template=feature-request.yml).
+Please report security problems privately, as [SECURITY.md](SECURITY.md)
+explains.
 
 If you started Cliptera from a terminal, paste what it printed there into the
 form's **Log** box. It helps find the cause.
@@ -222,6 +233,8 @@ doesn't work yet.
 | [Media tools](docs/automatic-tools.md) | What Cliptera downloads, from where, and how it works offline |
 | [Development](docs/development.md) | Building from source, tests and publishing a release |
 | [Architecture](docs/architecture.md) | How the code is organised |
+| [Changelog](CHANGELOG.md) | What each version changed |
+| [Security policy](SECURITY.md) | How to report a security problem |
 
 ## Build from source
 
@@ -260,5 +273,6 @@ Icons come from [Lucide](https://lucide.dev) and
 Cliptera is free software under the
 [GNU General Public License, version 3 or later](LICENSE). The bundled font
 (Almarai, SIL Open Font License) and icons keep their own licenses; see
-[`assets/`](assets). FFmpeg, yt-dlp, mpv and whisper.cpp are separate programs
-under their own licenses.
+[`assets/`](assets). The Rust libraries Cliptera is built with keep theirs too:
+`THIRD-PARTY-LICENSES.txt`, installed with Cliptera, lists them all. FFmpeg,
+yt-dlp, mpv and whisper.cpp are separate programs under their own licenses.

@@ -1,6 +1,6 @@
 [package]
 name = "cliptera"
-version = "0.1.0-beta.1.2"
+version = "0.1.0"
 edition = "2021"
 rust-version = "1.92"
 description = "A professional native desktop video clipping application"
@@ -30,7 +30,7 @@ directories = "6"
 libloading = "0.8"
 serde = { version = "1", features = ["derive"] }
 serde_json = "1"
-# Compares Cliptera's own versions (0.1.0-beta.1 < 0.1.0-beta.2 < 0.1.0) for updates.
+# Compares Cliptera's versions by semantic versioning to find updates.
 semver = "1"
 rfd = "0.17"
 # `unstable-winit-030` exposes winit window events, which is the only way

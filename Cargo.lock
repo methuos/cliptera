@@ -729,7 +729,7 @@ dependencies = [
 
 [[package]]
 name = "cliptera"
-version = "0.1.0-beta.1.2"
+version = "0.1.0"
 dependencies = [
  "chrono",
  "directories",
