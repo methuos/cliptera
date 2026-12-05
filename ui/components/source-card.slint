@@ -11,7 +11,7 @@ import { ButtonStyle, IconButton, ToneButton } from "controls.slint";
 import { QualityChoice, RenderModeChoices, VerticalChoice } from "options.slint";
 
 component PreviewTile inherits Rectangle {
-    // Auto Cut is only for videos: a stream that goes on meanwhile isn't
+    // Convey is only for videos: a stream that goes on meanwhile isn't
     // shown there.
     property <bool> showing-video: UiState.playback.loaded && UiState.has-frame
         && UiState.source.state == SourceStateKind.ready;

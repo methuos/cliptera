@@ -18,14 +18,14 @@ use crate::domain::clip::{safe_file_stem, validate_output_name, with_output_exte
 use crate::domain::feedback;
 use crate::domain::media::{file_name_lossy, has_video_extension};
 use crate::domain::source::{RemoteMediaSource, SourcePlatform};
-use crate::domain::studio::clean_username;
 use crate::domain::{
     Clip, JobId, Media, MediaSource, Playback, PlaybackStatus, Recent, Settings, StudioComposition,
-    StudioCrop, TimeRange, Timecode,
+    TimeRange, Timecode,
 };
 use crate::services::auto_edit::AutoEditService;
 use crate::services::background::ServiceEvent;
 use crate::services::desktop::Desktop;
+use crate::services::encoding;
 use crate::services::media::{MediaEvent, MediaLoadError, MediaService};
 use crate::services::operation::CachedCut;
 use crate::services::playback::{
@@ -42,7 +42,7 @@ use crate::services::tools::{ToolAvailability, ToolKind, ToolService, ToolSource
 use super::action::{Action, Update};
 use super::state::{
     AppMode, AppState, LiveClipState, LiveClipTransform, MediaStatus, Notice, NoticeKind,
-    OnlineOperationState, RecordingState, RemoteStatus, RenderState, Typed, UrlField,
+    OnlineOperationState, RecordingState, RemoteStatus, RenderState, UrlField,
     STUDIO_RANGE_SECONDS,
 };
 
@@ -134,6 +134,7 @@ impl AppController {
         controller.refresh_tools();
         controller.refresh_speech();
         controller.apply_hardware_decoding();
+        encoding::allow_card(controller.state.settings.hardware_encoding);
         controller
     }
 
@@ -305,11 +306,6 @@ impl AppController {
             }
             Action::CancelLiveClip => self.cancel_live_clip(),
             Action::SetTheme(theme) => self.update_settings(|s| s.theme = theme),
-            Action::SetUsername(name) => self.update_settings(|s| {
-                s.username = clean_username(&name);
-                s.username_asked = true;
-            }),
-            Action::SkipUsername => self.update_settings(|s| s.username_asked = true),
             Action::SetDefaultRenderMode(mode) => {
                 self.update_settings(|s| s.output.default_mode = mode)
             }
@@ -383,14 +379,28 @@ impl AppController {
                     Update::Nothing
                 }
             }
-            Action::SetStudioCrop {
-                x,
-                y,
-                width,
-                height,
-            } => {
-                let crop = StudioCrop::new(x, y, width, height);
-                self.update_settings(|s| s.studio_crop = crop)
+            Action::SetStudioCrop { cam, crop } => self.update_settings(|s| {
+                s.studio_layout.set_crop(cam, crop);
+            }),
+            Action::PlaceStudioBox { which, place } => self.update_settings(|s| {
+                s.studio_layout.place(which, place);
+            }),
+            Action::AddStudioCam => self.update_settings(|s| {
+                s.studio_layout.add_cam();
+            }),
+            Action::RemoveStudioCam(cam) => self.update_settings(|s| {
+                s.studio_layout.remove_cam(cam);
+            }),
+            Action::ArrangeStudio(arrangement) => self.update_settings(|s| {
+                s.studio_layout.arrange(arrangement);
+            }),
+            Action::SetStudioSourceAspect(aspect) => self.update_settings(|s| {
+                s.studio_layout.set_source_aspect(aspect);
+            }),
+            Action::SetStudioSettings(studio) => self.update_settings(|s| s.studio = studio),
+            Action::SetEditSettings(edit) => self.update_settings(|s| s.edit = edit),
+            Action::SetSubtitleSettings(subtitles) => {
+                self.update_settings(|s| s.subtitles = subtitles)
             }
             Action::StepStudioRange(longer) => {
                 let last = STUDIO_RANGE_SECONDS.len() - 1;
@@ -454,10 +464,6 @@ impl AppController {
                 };
                 self.set_selection_end(position)
             }
-            Action::SelectionStartEdited(text) => self.edit_selection(&text, true),
-            Action::SelectionEndEdited(text) => self.edit_selection(&text, false),
-            Action::SelectionTyped { text, start } => self.type_selection(&text, start),
-            Action::SelectionFieldLeft { start } => self.leave_selection_field(start),
             Action::DismissNotice => {
                 self.state.notice = None;
                 Update::Notice
@@ -488,6 +494,11 @@ impl AppController {
                 self.apply_hardware_decoding();
                 update
             }
+            Action::SetHardwareEncoding(on) => {
+                let update = self.update_settings(|s| s.hardware_encoding = on);
+                encoding::allow_card(on);
+                update
+            }
             Action::SaveAndQuit => {
                 self.state.quit_when_saved = true;
                 if self.state.recording.is_running() && !self.state.recording_stopping {
@@ -504,13 +515,13 @@ impl AppController {
             }
             Action::RetryPreview => self.retry_preview(),
             Action::MarkSelectionStart => {
-                if !self.state.playback.has_media() {
+                if !self.has_clip_range() {
                     return Update::Nothing;
                 }
                 self.set_selection_start(self.state.playback.position)
             }
             Action::MarkSelectionEnd => {
-                if !self.state.playback.has_media() {
+                if !self.has_clip_range() {
                     return Update::Nothing;
                 }
                 self.set_selection_end(self.state.playback.position)
@@ -748,16 +759,17 @@ impl AppController {
                 if self.select_recent(self.state.studio_seconds()) != Update::Selection {
                     return Update::Nothing;
                 }
-                self.begin_live_save(LiveClipTransform::Studio(self.state.settings.studio_crop));
+                self.begin_live_save(LiveClipTransform::Studio(self.composition()));
                 Update::Selection
             }
         }
     }
 
+    /// The 9:16 frame as laid out now.
     fn composition(&self) -> StudioComposition {
         StudioComposition {
-            crop: self.state.settings.studio_crop,
-            username: self.state.settings.username.clone(),
+            layout: self.state.settings.studio_layout.clone(),
+            corners: self.state.settings.studio.corners,
         }
     }
 
@@ -788,7 +800,7 @@ impl AppController {
         self.state.live_clip = LiveClipState::Saving {
             output: output.clone(),
             temp: None,
-            transform: LiveClipTransform::Studio(self.state.settings.studio_crop),
+            transform: LiveClipTransform::Studio(self.composition()),
             range,
         };
         self.sources.process_live_clip(LiveClipRequest {
@@ -902,17 +914,6 @@ impl AppController {
         if self.render.is_busy() || self.remote_clip_job.is_some() {
             tracing::warn!("Cannot start a clip: a render is already running");
             return Update::Nothing;
-        }
-        for (typed, field) in [
-            (self.state.typed_start, "Clip start"),
-            (self.state.typed_end, "Clip end"),
-        ] {
-            let reason = match typed {
-                Typed::Selected => continue,
-                Typed::Waits(_) => "Clip start has to be before Clip end".to_owned(),
-                Typed::Wrong => format!("{field} isn't a time in this video"),
-            };
-            return self.problem("Nothing was clipped", &reason);
         }
         if let Err(error) = validate_output_name(self.state.output_name.trim()) {
             return self.problem("Nothing was clipped", &error.to_string());
@@ -1174,6 +1175,12 @@ impl AppController {
         }
     }
 
+    /// Whether the open source is shown with a Clip Range: a video or a file
+    /// that plays. A live stream is clipped by the minutes typed instead.
+    fn has_clip_range(&self) -> bool {
+        self.state.playback.has_media() && !self.live_source()
+    }
+
     fn fraction_to_timecode(&self, fraction: f32) -> Option<Timecode> {
         let (start, end) = self.selection_bounds()?;
         let span = end.as_micros().saturating_sub(start.as_micros());
@@ -1221,121 +1228,10 @@ impl AppController {
         self.apply_selection(start, end, upper)
     }
 
-    /// Applies a finished Clip Start/End value. Unlike dragging, typed values
-    /// are never clamped: anything outside the media duration or the
-    /// available live cache, or an end not after the start, is rejected
-    /// with a visible reason and the previous selection is kept.
-    fn edit_selection(&mut self, text: &str, is_start: bool) -> Update {
-        match self.try_typed(text, is_start) {
-            Ok(update) => update,
-            Err(reason) => {
-                let field = if is_start { "Clip start" } else { "Clip end" };
-                tracing::warn!("{field} {text:?} rejected: {reason}");
-                self.state.selection_notice = Some(format!("{field}: {reason}"));
-                Update::Selection
-            }
-        }
-    }
-
-    /// Follows a Clip Start/End value while it is being typed, so that what
-    /// the field says is what is clipped. Nothing is reported yet.
-    fn type_selection(&mut self, text: &str, is_start: bool) -> Update {
-        let settled = self.state.selection_settled;
-        let update = self.try_typed(text, is_start);
-        // The fields keep what is being typed.
-        self.state.selection_settled = settled;
-        update.unwrap_or(Update::Selection)
-    }
-
-    /// Selects what an exact-time field says. Otherwise says why it can't be
-    /// selected, and remembers what the field holds.
-    fn try_typed(&mut self, text: &str, is_start: bool) -> Result<Update, String> {
-        let mut hold = |typed| match is_start {
-            true => self.state.typed_start = typed,
-            false => self.state.typed_end = typed,
-        };
-        hold(Typed::Wrong);
-        let position = Timecode::parse_clip_field(text)
-            .map_err(|err| format!("{err}; use HH:MM:SS.mmm or MM:SS.mmm"))?;
-        let (lower, upper) = self
-            .selection_bounds()
-            .ok_or("no seekable media or cached live range is available")?;
-        let live = self.state.active_source().is_some_and(|s| s.is_live());
-        let limit = if live {
-            "the available live cache"
-        } else {
-            "the media duration"
-        };
-        if position < lower || position > upper {
-            return Err(format!(
-                "{} is outside {limit} ({} – {})",
-                position.to_hms_millis(),
-                lower.to_hms_millis(),
-                upper.to_hms_millis()
-            ));
-        }
-        let current = self.state.selection;
-        let (start, end) = if is_start {
-            let end = match self.state.typed_end {
-                Typed::Waits(end) => end,
-                _ => current.map_or(upper, |r| r.end().min(upper)),
-            };
-            (position, end)
-        } else {
-            let start = match self.state.typed_start {
-                Typed::Waits(start) => start,
-                _ => current.map_or(lower, |r| r.start().max(lower)),
-            };
-            (start, position)
-        };
-        if end.as_micros() < start.as_micros().saturating_add(MIN_SELECTION_MICROS) {
-            match is_start {
-                true => self.state.typed_start = Typed::Waits(position),
-                false => self.state.typed_end = Typed::Waits(position),
-            }
-            return Err(format!(
-                "the end ({}) must be later than the start ({})",
-                end.to_hms_millis(),
-                start.to_hms_millis()
-            ));
-        }
-        Ok(self.apply_selection(start, end, upper))
-    }
-
-    /// The keyboard left an exact-time field: it shows what is selected, but
-    /// for a time that still waits for the other one.
-    fn leave_selection_field(&mut self, is_start: bool) -> Update {
-        let left = match is_start {
-            true => self.state.typed_start,
-            false => self.state.typed_end,
-        };
-        if matches!(left, Typed::Waits(_)) {
-            return Update::Nothing;
-        }
-        let other = match is_start {
-            true => self.state.typed_end,
-            false => self.state.typed_start,
-        };
-        if matches!(other, Typed::Waits(_)) && left == Typed::Selected {
-            return Update::Nothing;
-        }
-        self.state.selection_notice = None;
-        self.settle_typing();
-        Update::Selection
-    }
-
-    /// The exact-time fields show what is selected.
-    fn settle_typing(&mut self) {
-        self.state.typed_start = Typed::Selected;
-        self.state.typed_end = Typed::Selected;
-        self.state.selection_settled += 1;
-    }
-
     fn forget_selection(&mut self) {
         self.state.selection = None;
         self.state.play_until = None;
         self.state.selection_notice = None;
-        self.settle_typing();
     }
 
     fn apply_selection(&mut self, start: Timecode, end: Timecode, upper: Timecode) -> Update {
@@ -1344,7 +1240,6 @@ impl AppController {
                 self.state.selection = Some(range);
                 self.state.play_until = None;
                 self.state.selection_notice = None;
-                self.settle_typing();
                 Update::Selection
             }
             Err(err) => {
@@ -1495,7 +1390,7 @@ impl AppController {
         let Some(selection) = self.state.selection else {
             return Update::Nothing;
         };
-        if !self.state.playback.has_media() {
+        if !self.has_clip_range() {
             return Update::Nothing;
         }
         self.with_player("seek to the clip start", |p| p.seek(selection.start()));
@@ -1745,14 +1640,12 @@ impl AppController {
                                 ffprobe,
                                 input: temp,
                                 output,
+                                vertical: transform == LiveClipTransform::Vertical,
+                                // As laid out when it was saved.
                                 studio: match transform {
-                                    LiveClipTransform::Studio(crop) => Some(StudioComposition {
-                                        crop,
-                                        ..self.composition()
-                                    }),
+                                    LiveClipTransform::Studio(composition) => Some(composition),
                                     _ => None,
                                 },
-                                vertical: transform == LiveClipTransform::Vertical,
                                 expected: range.duration(),
                                 cut: copied.and_then(|copied| CachedCut::new(copied, range)),
                             })
@@ -1864,8 +1757,6 @@ impl AppController {
             return Update::Nothing;
         }
         let left = std::mem::replace(&mut self.state.mode, mode);
-        // What was being typed is gone with its page.
-        self.settle_typing();
         if left == AppMode::Edit {
             self.leave_edit();
         }
@@ -1967,7 +1858,6 @@ impl AppController {
         if !self.live_source() {
             self.state.selection = back.selection;
             self.state.selection_notice = back.selection_notice;
-            self.state.selection_settled += 1;
         }
     }
 
@@ -3230,7 +3120,7 @@ mod tests {
         h.controller.state.remote =
             RemoteStatus::Ready(Box::new(live_source("https://kick.com/a")));
         h.controller.state.playback.status = PlaybackStatus::Playing;
-        // Clip's stream is put away; Auto Cut has nothing open.
+        // Clip's stream is put away; Convey has nothing open.
         h.controller.dispatch(Action::SetMode(AppMode::Auto));
         assert_eq!(*commands.borrow(), ["stop"]);
         assert!(!h.controller.state.playback.has_media());
@@ -3493,105 +3383,6 @@ mod tests {
             h.controller.state().selection,
             Some(TimeRange::new(Timecode::from_millis(45_000), length).unwrap())
         );
-    }
-
-    #[test]
-    fn typed_times_are_selected_while_typing_and_wrong_ones_block_the_clip() {
-        let mut h = Harness::with_render_backend(
-            Ok(bare_media("ignored", 20_000)),
-            FakePlayer::default(),
-            Arc::new(FakeRenderBackend::finishing(PathBuf::from("out.mp4"))),
-        );
-        h.settle_tools(2);
-        let dir = tempfile::tempdir().unwrap();
-        open_with_player(&mut h, &dir, "a.mkv");
-        let typed = |h: &mut Harness, text: &str, start: bool| {
-            let text = text.to_owned();
-            h.controller
-                .dispatch(Action::SelectionTyped { text, start })
-        };
-        let range = |a, b| {
-            let at = Timecode::from_millis;
-            Some(TimeRange::new(at(a), at(b)).unwrap())
-        };
-        let settled = h.controller.state().selection_settled;
-        typed(&mut h, "00:05", true);
-        typed(&mut h, "00:12.5", false);
-        let state = h.controller.state();
-        assert_eq!(state.selection, range(5_000, 12_500));
-        // The fields keep what is typed into them.
-        assert_eq!(state.selection_settled, settled);
-        // Not a time yet, then too late, then nothing at all.
-        for wrong in ["00:1", "00:", "03:00", "00:04", ""] {
-            typed(&mut h, wrong, false);
-            let ok = wrong == "00:1";
-            let state = h.controller.state();
-            if ok {
-                continue;
-            }
-            assert_ne!(state.typed_end, Typed::Selected, "{wrong}");
-            assert_eq!(state.selection_notice, None, "{wrong}");
-        }
-        assert_eq!(h.controller.dispatch(Action::StartClip), Update::Notice);
-        assert!(h.controller.state().running_render_id().is_none());
-        let notice = h.controller.state().notice.clone().unwrap();
-        assert_eq!(notice.kind, NoticeKind::Problem);
-        assert!(notice.detail.contains("Clip end"), "{}", notice.detail);
-        // Leaving the field shows what is selected.
-        let left = |start| Action::SelectionFieldLeft { start };
-        h.controller.dispatch(left(false));
-        let state = h.controller.state();
-        assert_eq!(state.typed_end, Typed::Selected);
-        assert!(state.selection_settled > settled);
-        assert_eq!(h.controller.dispatch(Action::StartClip), Update::Render);
-    }
-
-    #[test]
-    fn a_start_after_the_old_end_waits_for_the_new_end() {
-        let mut h = Harness::with_render_backend(
-            Ok(bare_media("ignored", 60_000)),
-            FakePlayer::default(),
-            Arc::new(FakeRenderBackend::finishing(PathBuf::from("out.mp4"))),
-        );
-        h.settle_tools(2);
-        let dir = tempfile::tempdir().unwrap();
-        open_with_player(&mut h, &dir, "a.mkv");
-        let typed = |h: &mut Harness, text: &str, start: bool| {
-            let text = text.to_owned();
-            h.controller
-                .dispatch(Action::SelectionTyped { text, start });
-        };
-        let range = |a, b| {
-            let at = Timecode::from_millis;
-            Some(TimeRange::new(at(a), at(b)).unwrap())
-        };
-        typed(&mut h, "00:10", false);
-        typed(&mut h, "00:40", true);
-        assert_eq!(h.controller.state().selection, range(0, 10_000));
-        assert!(matches!(h.controller.state().typed_start, Typed::Waits(_)));
-        // Neither is thrown away on the way to the other field.
-        let settled = h.controller.state().selection_settled;
-        h.controller
-            .dispatch(Action::SelectionFieldLeft { start: true });
-        assert_eq!(h.controller.state().selection_settled, settled);
-        assert_eq!(h.controller.dispatch(Action::StartClip), Update::Notice);
-        let notice = h.controller.state().notice.clone().unwrap();
-        assert!(notice.detail.contains("before"), "{}", notice.detail);
-        for text in ["00:5", "00:50"] {
-            typed(&mut h, text, false);
-        }
-        assert_eq!(h.controller.state().selection, range(40_000, 50_000));
-        assert_eq!(h.controller.state().typed_start, Typed::Selected);
-        h.controller
-            .dispatch(Action::SelectionFieldLeft { start: false });
-        assert!(h.controller.state().selection_settled > settled);
-        assert_eq!(h.controller.dispatch(Action::StartClip), Update::Render);
-        // Dragging a handle replaces whatever was typed.
-        typed(&mut h, "00:55", true);
-        h.controller
-            .dispatch(Action::SetSelectionStartFraction(0.1));
-        assert_eq!(h.controller.state().typed_start, Typed::Selected);
-        assert_eq!(h.controller.state().selection, range(6_000, 50_000));
     }
 
     #[test]
@@ -4261,52 +4052,6 @@ mod tests {
     }
 
     #[test]
-    fn typed_clip_times_are_validated_not_clamped() {
-        use crate::domain::source::SourceUrl;
-        let seconds = |n: u64| Timecode::from_millis(n * 1000);
-        let mut h = Harness::with_player(Ok(bare_media("ignored", 20_000)), FakePlayer::default());
-        let mut info = sample_info();
-        info.duration = Some(seconds(60));
-        h.controller.state.remote = RemoteStatus::Ready(Box::new(RemoteMediaSource::new(
-            SourceUrl::parse("https://youtu.be/abc").unwrap(),
-            info,
-        )));
-        let edit_start = |h: &mut Harness, t: &str| {
-            h.controller
-                .dispatch(Action::SelectionStartEdited(t.into()))
-        };
-        let edit_end =
-            |h: &mut Harness, t: &str| h.controller.dispatch(Action::SelectionEndEdited(t.into()));
-
-        edit_start(&mut h, "00:00:10.000");
-        edit_end(&mut h, "00:30.500");
-        let good = TimeRange::new(seconds(10), Timecode::from_millis(30_500)).unwrap();
-        assert_eq!(h.controller.state.selection, Some(good));
-        assert_eq!(h.controller.state.selection_notice, None);
-
-        for (start, text) in [
-            (false, "00:00:05.000"), // end before start
-            (false, "00:00:10.000"), // end equal to start
-            (true, "00:00:45.000"),  // start after end
-            (false, "00:02:00.000"), // beyond the duration
-            (true, "abc"),
-            (true, "-00:00:01.000"),
-            (true, "00:61:00.000"),
-            (false, "00:00:59.9999"),
-            (false, "12"),
-        ] {
-            let update = if start {
-                edit_start(&mut h, text)
-            } else {
-                edit_end(&mut h, text)
-            };
-            assert_eq!(update, Update::Selection, "{text:?} shows a reason");
-            assert!(h.controller.state.selection_notice.is_some(), "{text:?}");
-            assert_eq!(h.controller.state.selection, Some(good), "{text:?} kept");
-        }
-    }
-
-    #[test]
     fn the_studio_range_steps_and_is_taken_when_saving() {
         let seconds = |n: u64| Timecode::from_millis(n * 1000);
         let player = FakePlayer::default();
@@ -4425,33 +4170,40 @@ mod tests {
     }
 
     #[test]
-    fn the_username_is_cleaned_kept_and_removable() {
+    fn the_9_16_layout_survives_closing_the_source() {
+        use crate::domain::{Arrangement, Place, StudioBox, StudioCrop};
         let mut h = Harness::new(vec![], Err(ProbeError::NoMediaStreams));
         let c = &mut h.controller;
-        c.dispatch(Action::SetUsername(" @streamer ".into()));
-        assert_eq!(c.state().settings.username, "@streamer");
-        assert!(c.state().settings.username_asked);
-        assert_eq!(c.dispatch(Action::SkipUsername), Update::Nothing);
-        assert_eq!(c.state().settings.username, "@streamer");
-        c.dispatch(Action::SetUsername("  ".into()));
-        assert_eq!(c.state().settings.username, "");
-    }
-
-    #[test]
-    fn the_webcam_box_survives_closing_the_source() {
-        let mut h = Harness::new(vec![], Err(ProbeError::NoMediaStreams));
-        let c = &mut h.controller;
-        c.dispatch(Action::SetStudioCrop {
-            x: 0.5,
-            y: 0.25,
-            width: 0.25,
-            height: 0.5,
+        let crop = StudioCrop::new(0.5, 0.25, 0.25, 0.5);
+        c.dispatch(Action::SetStudioSourceAspect(4.0 / 3.0));
+        let set = Action::SetStudioCrop { cam: 0, crop };
+        assert_eq!(c.dispatch(set.clone()), Update::Settings);
+        assert_eq!(c.dispatch(set), Update::Nothing);
+        c.dispatch(Action::AddStudioCam);
+        c.dispatch(Action::PlaceStudioBox {
+            which: StudioBox::Gameplay,
+            place: Place::new(0.0, 0.5, 1.0, 0.5),
         });
         c.dispatch(Action::ClearSource);
-        assert_eq!(
-            c.state().settings.studio_crop,
-            StudioCrop::new(0.5, 0.25, 0.25, 0.5)
-        );
+        let layout = &c.state().settings.studio_layout;
+        assert_eq!(layout.cams.len(), 2);
+        assert_eq!(layout.cams[0].crop, crop);
+        assert_eq!(layout.source_aspect, 4.0 / 3.0);
+        assert_eq!(layout.gameplay, Place::new(0.0, 0.5, 1.0, 0.5));
+        assert_eq!(layout.arrangement, None, "moved by hand");
+        // Never more than a clip shows, never fewer than one.
+        for _ in 0..6 {
+            c.dispatch(Action::AddStudioCam);
+        }
+        assert_eq!(c.state().settings.studio_layout.cams.len(), 4);
+        for _ in 0..6 {
+            c.dispatch(Action::RemoveStudioCam(0));
+        }
+        assert_eq!(c.state().settings.studio_layout.cams.len(), 1);
+        c.dispatch(Action::ArrangeStudio(Arrangement::Over));
+        let layout = &c.state().settings.studio_layout;
+        assert_eq!(layout.arrangement, Some(Arrangement::Over));
+        assert_eq!(layout.gameplay, Place::FULL);
     }
 
     #[test]
@@ -4476,6 +4228,44 @@ mod tests {
         );
         h.controller.dispatch(Action::SetTheme(ThemeMode::Light));
         assert_eq!(store.load().unwrap().unwrap().theme, ThemeMode::Light);
+
+        // Each section's own settings.
+        use crate::domain::fonts::{ArabicFont, Fonts, LatinFont};
+        use crate::domain::{
+            CamCorners, CaptionBackground, EditSettings, StudioSettings, SubtitleSettings,
+        };
+        let c = &mut h.controller;
+        let studio = StudioSettings {
+            corners: CamCorners::Rounded,
+        };
+        let edit = EditSettings {
+            fonts: Fonts {
+                latin: LatinFont::Poppins,
+                arabic: ArabicFont::Tajawal,
+            },
+            text_color: 0xFFE52C,
+        };
+        let subtitles = SubtitleSettings {
+            background: CaptionBackground::Dark,
+            fonts: Fonts::default(),
+        };
+        assert_eq!(
+            c.dispatch(Action::SetStudioSettings(studio)),
+            Update::Settings
+        );
+        assert_eq!(c.dispatch(Action::SetEditSettings(edit)), Update::Settings);
+        assert_eq!(
+            c.dispatch(Action::SetSubtitleSettings(subtitles)),
+            Update::Settings
+        );
+        assert_eq!(c.dispatch(Action::SetEditSettings(edit)), Update::Nothing);
+        let saved = store.load().unwrap().unwrap();
+        assert_eq!(
+            (saved.studio, saved.edit, saved.subtitles),
+            (studio, edit, subtitles)
+        );
+        // 9:16 clips are drawn with the corners chosen.
+        assert_eq!(c.composition().corners, CamCorners::Rounded);
     }
 
     #[test]
@@ -4955,7 +4745,7 @@ mod tests {
         assert!(!auto.failed, "{}", auto.status);
         assert_eq!(
             auto.status,
-            "1 word written. Check them, then press Auto cut."
+            "1 word written. Check them, then press Cut pauses."
         );
         // Nothing was saved.
         assert!(auto.output.is_none());
@@ -4995,8 +4785,19 @@ mod tests {
         );
     }
 
+    /// A song's subtitles: what Convey shows with Song chosen.
+    fn song_harness(dir: &tempfile::TempDir) -> Harness {
+        let mut h = auto_harness(dir);
+        let settings = crate::domain::AutoEditSettings {
+            kind: crate::domain::SubtitleKind::Song,
+            ..h.controller.state().settings.auto_edit
+        };
+        h.controller.dispatch(Action::SetAutoEditSettings(settings));
+        h
+    }
+
     #[test]
-    fn the_real_words_are_the_subtitles_timed_by_the_voice() {
+    fn a_song_s_lyrics_are_its_subtitles_timed_by_the_voice() {
         let texts = |words: &[crate::domain::Word]| {
             let texts = words.iter().map(|w| w.text.trim_end().to_owned());
             texts.collect::<Vec<_>>()
@@ -5004,10 +4805,11 @@ mod tests {
         let kept = |h: &Harness| h.controller.state().auto.transcript.clone().unwrap();
         let shown = |h: &Harness| kept(h).lines.iter().map(|l| l.text()).collect::<Vec<_>>();
 
-        // Written first: the list shows every real word as soon as it is
-        // pasted, a line of the text to a line, and the cut shows them so.
+        // Written first: the list shows every word of the lyrics as soon as
+        // they are pasted, a line of the text to a line, and the cut shows
+        // them so.
         let dir = tempfile::tempdir().unwrap();
-        let mut h = auto_harness(&dir);
+        let mut h = song_harness(&dir);
         h.controller.dispatch(Action::WriteSubtitles);
         h.pump_until(|s| s.auto.task.is_none());
         let real = "Hi there\nAnd goodbye";
@@ -5038,7 +4840,7 @@ mod tests {
         // Pasted before the video was heard: the cut times them, and the
         // list shows them as it did.
         let dir = tempfile::tempdir().unwrap();
-        let mut h = auto_harness(&dir);
+        let mut h = song_harness(&dir);
         let real = "Hi! And goodbye";
         assert_eq!(
             h.controller.dispatch(Action::SetRealText(real.into())),
@@ -5061,7 +4863,7 @@ mod tests {
 
         // What a lyrics page adds is left out, and the note says so.
         let dir = tempfile::tempdir().unwrap();
-        let mut h = auto_harness(&dir);
+        let mut h = song_harness(&dir);
         h.controller.dispatch(Action::WriteSubtitles);
         h.pump_until(|s| s.auto.task.is_none());
         let page = "3 Contributors\n[Verse 1]\nHi there\nYou might also like\n\
@@ -5088,7 +4890,7 @@ mod tests {
 
         // Pasted before writing: the lines show them once written.
         let dir = tempfile::tempdir().unwrap();
-        let mut h = auto_harness(&dir);
+        let mut h = song_harness(&dir);
         h.controller.dispatch(Action::SetRealText("Hi!".into()));
         h.controller.dispatch(Action::WriteSubtitles);
         h.pump_until(|s| s.auto.task.is_none());
@@ -5101,6 +4903,44 @@ mod tests {
         );
         h.pump_until(|s| s.auto.task.is_none());
         assert_eq!(shown(&h), ["Hi!"]);
+    }
+
+    #[test]
+    fn a_podcast_s_subtitles_are_what_is_said() {
+        let kept = |h: &Harness| h.controller.state().auto.transcript.clone().unwrap();
+        let shown = |h: &Harness| kept(h).lines.iter().map(|l| l.text()).collect::<Vec<_>>();
+        let kind = |h: &mut Harness, kind: crate::domain::SubtitleKind| {
+            let settings = crate::domain::AutoEditSettings {
+                kind,
+                ..h.controller.state().settings.auto_edit
+            };
+            h.controller.dispatch(Action::SetAutoEditSettings(settings));
+        };
+        let dir = tempfile::tempdir().unwrap();
+        let mut h = song_harness(&dir);
+        h.controller.dispatch(Action::WriteSubtitles);
+        h.pump_until(|s| s.auto.task.is_none());
+        h.controller
+            .dispatch(Action::SetRealText("Hi there".into()));
+        assert_eq!(shown(&h), ["Hi there"]);
+        // A podcast shows what was heard; the lyrics stay for a song.
+        kind(&mut h, crate::domain::SubtitleKind::Podcast);
+        assert_eq!(shown(&h), ["hi"]);
+        assert!(kept(&h).paste_note.is_none());
+        h.controller.dispatch(Action::StartAutoEdit);
+        h.pump_until(|s| s.auto.task.is_none());
+        let given = h.auto_edit.given.lock().unwrap().clone();
+        let texts: Vec<&str> = given[0].iter().map(|w| w.text.trim_end()).collect();
+        assert_eq!(texts, ["hi"]);
+        // Typed meanwhile, they wait for a song too.
+        assert_eq!(
+            h.controller.dispatch(Action::SetRealText("Bye now".into())),
+            Update::Nothing
+        );
+        assert_eq!(shown(&h), ["hi"]);
+        kind(&mut h, crate::domain::SubtitleKind::Song);
+        assert_eq!(shown(&h), ["Bye now"]);
+        assert_eq!(h.controller.state().auto.real_text, "Bye now");
     }
 
     #[test]
@@ -5171,7 +5011,7 @@ mod tests {
         h.controller.dispatch(Action::StartAutoEdit);
         assert_eq!(
             asked(&h),
-            [r#"awake: Some("Cliptera is working on an Auto Cut")"#]
+            [r#"awake: Some("Cliptera is working on a video in Convey")"#]
         );
         // Asked once, not for every step.
         h.pump_until(|s| s.auto.task.is_none());
@@ -5381,7 +5221,7 @@ mod tests {
     }
 
     #[test]
-    fn selection_fractions_and_edits_build_a_valid_range() {
+    fn selection_fractions_build_a_valid_range() {
         let player = FakePlayer::default();
         let mut h = Harness::with_player(Ok(bare_media("ignored", 20_000)), player.clone());
         h.settle_tools(1);
@@ -5407,26 +5247,6 @@ mod tests {
         // Range dragging is state-only; the UI seeks once on release so
         // high-frequency mouse movement cannot flood mpv.
         assert_eq!(*player.0.borrow(), ["load a.mkv"]);
-
-        assert_eq!(
-            c.dispatch(Action::SelectionStartEdited("00:00:02.000".into())),
-            Update::Selection
-        );
-        assert_eq!(
-            c.state().selection.unwrap().start(),
-            Timecode::from_millis(2_000)
-        );
-
-        // Invalid input is rejected with a visible reason, not applied.
-        assert_eq!(
-            c.dispatch(Action::SelectionEndEdited("not a time".into())),
-            Update::Selection
-        );
-        assert!(c.state().selection_notice.is_some());
-        assert_eq!(
-            c.state().selection.unwrap().end(),
-            Timecode::from_millis(15_000)
-        );
 
         // Dragging one handle past the other clamps it instead of making
         // the range jump across the file.
@@ -5491,6 +5311,31 @@ mod tests {
             empty.controller.dispatch(Action::MarkSelectionStart),
             Update::Nothing
         );
+    }
+
+    #[test]
+    fn a_live_stream_has_no_clip_range_to_mark_or_play() {
+        let seconds = |n: u64| Timecode::from_millis(n * 1000);
+        let player = FakePlayer::default();
+        let mut h = Harness::with_player(Ok(bare_media("ignored", 20_000)), player.clone());
+        h.controller.state.remote =
+            RemoteStatus::Ready(Box::new(live_source("https://www.twitch.tv/a")));
+        h.controller.state.playback.status = PlaybackStatus::Playing;
+        h.controller.state.playback.position = seconds(900);
+        h.controller.state.playback.cache_ranges =
+            vec![TimeRange::new(seconds(100), seconds(1000)).unwrap()];
+        // What 9:16's range box chose is kept.
+        let chosen = TimeRange::new(seconds(970), seconds(1000)).unwrap();
+        h.controller.state.selection = Some(chosen);
+        for action in [
+            Action::MarkSelectionStart,
+            Action::MarkSelectionEnd,
+            Action::PlaySelection,
+        ] {
+            assert_eq!(h.controller.dispatch(action), Update::Nothing);
+        }
+        assert_eq!(h.controller.state().selection, Some(chosen));
+        assert!(player.0.borrow().is_empty(), "{:?}", player.0.borrow());
     }
 
     #[test]

@@ -1,4 +1,4 @@
-//! Auto Cut with real subtitles, through the whole application: the page,
+//! Convey with real subtitles, through the whole application: the page,
 //! its progress, cancelling, and the transcript that is kept for the next run.
 //!
 //! Needs speech recognition that is set up (it is never downloaded here) and a
@@ -30,7 +30,7 @@ fn subtitles_are_written_shown_and_kept_for_the_next_run() {
     let Some(rig) = Rig::new(None, |_, _| {}) else {
         return;
     };
-    rig.tab("Auto Cut");
+    rig.tab("Convey");
     rig.app.dispatch(Action::OpenMedia(source.clone()));
     rig.wait("the video", |s| s.loaded_media().is_some());
     rig.app
@@ -49,7 +49,7 @@ fn subtitles_are_written_shown_and_kept_for_the_next_run() {
     rig.shot("subtitles-ready");
 
     // Cancelled halfway, nothing is left running and nothing is kept.
-    rig.click("Auto cut");
+    rig.click("Cut pauses");
     rig.wait_for(Duration::from_secs(120), "the work on the speech", |s| {
         s.auto.status.starts_with("Writing")
     });
@@ -61,7 +61,7 @@ fn subtitles_are_written_shown_and_kept_for_the_next_run() {
 
     // Each step says what it does and how far it is.
     let started = Instant::now();
-    rig.click("Auto cut");
+    rig.click("Cut pauses");
     let mut seen: Vec<String> = Vec::new();
     while rig.app.with_state(|s| s.auto.task.is_some()) {
         assert!(started.elapsed() < Duration::from_secs(30 * 60), "{seen:?}");
@@ -104,7 +104,7 @@ fn subtitles_are_written_shown_and_kept_for_the_next_run() {
             ..rig.app.with_state(|s| s.settings.auto_edit)
         }));
     let again = Instant::now();
-    rig.click("Auto cut");
+    rig.click("Cut pauses");
     rig.wait_for(Duration::from_secs(600), "the second run", |s| {
         s.auto.task.is_none()
     });

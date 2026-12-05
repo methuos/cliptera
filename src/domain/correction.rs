@@ -859,7 +859,13 @@ mod tests {
         let again: Vec<String> = lines(&words(&list)).iter().map(Line::text).collect();
         assert_eq!(again, ["Put your loving hands out, baby", "Come back in"]);
         // Never shown in a caption.
-        let ass = captions::ass(&words(&list), captions::CaptionStyle::Clean, (1920, 1080));
+        let look = captions::CaptionLook::default();
+        let ass = captions::ass(
+            &words(&list),
+            captions::CaptionStyle::Clean,
+            look,
+            (1920, 1080),
+        );
         assert!(ass.unwrap().contains("Put your loving hands out, baby\n"));
     }
 

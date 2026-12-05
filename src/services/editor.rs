@@ -43,6 +43,8 @@ pub struct ExportRequest {
     pub ffmpeg: PathBuf,
     pub ffprobe: PathBuf,
     pub project: EditProject,
+    /// The fonts of its texts: Settings → Edit.
+    pub fonts: crate::domain::fonts::Fonts,
     pub output: PathBuf,
 }
 

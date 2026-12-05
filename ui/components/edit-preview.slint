@@ -19,9 +19,10 @@ component Overlay inherits Rectangle {
     property <length> dy: 0px;
     property <length> cx: clamp(self.item.x * self.canvas-width + self.dx, 0px, self.canvas-width);
     property <length> cy: clamp(self.item.y * self.canvas-height + self.dy, 0px, self.canvas-height);
-    // A font's line is taller than its size; libass counts the line.
-    property <length> type: self.item.size * min(self.canvas-width, self.canvas-height) * 0.78;
-    property <length> border: self.item.style == 1 ? self.type * 0.2 : 0px;
+    // As the export draws it: letters this tall, an outline or a box around
+    // them in proportion (editor::OUTLINE and PADDING).
+    property <length> letters: self.item.letters * min(self.canvas-width, self.canvas-height);
+    property <length> border: self.item.style == 1 ? self.letters * 0.25 : 0px;
 
     width: shown.width + 2 * self.border;
     height: shown.height + 2 * self.border;
@@ -37,12 +38,12 @@ component Overlay inherits Rectangle {
         width: min(self.preferred-width, root.canvas-width * 0.94);
         text: root.item.text;
         color: root.item.color;
-        font-size: max(4px, root.type);
-        font-weight: 700;
+        font-family: root.item.family;
+        font-size: max(4px, root.letters * root.item.em);
         horizontal-alignment: center;
         wrap: word-wrap;
         stroke: root.item.style == 0 ? root.item.back : transparent;
-        stroke-width: root.item.style == 0 ? root.type * 0.14 : 0px;
+        stroke-width: root.item.style == 0 ? root.letters * 0.1 : 0px;
         stroke-style: outside;
     }
     if root.item.selected: Rectangle {

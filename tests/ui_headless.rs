@@ -7,15 +7,39 @@
 use std::cell::RefCell;
 use std::rc::Rc;
 
+use cliptera::domain::studio::Cam;
+use cliptera::domain::{Handle, Place, StudioCrop, StudioLayout};
 use cliptera::ui::{
     AppModeKind, AppWindow, EditAssetView, EditClipView, EditCommand, EditKind, EditMusicView,
-    EditOverlayView, EditTextView, EditUi, LoadingView, NoticeView, SubtitleCheck,
-    SubtitleLineView, ThemeMode, UiState,
+    EditOverlayView, EditTextView, EditUi, LoadingView, NoticeView, SettingsSection, StudioCamView,
+    StudioHitView, StudioRectView, SubtitleCheck, SubtitleLineView, ThemeMode, UiState,
 };
 use i_slint_backend_testing::{AccessibleRole, ElementHandle};
 use slint::platform::{PointerEventButton, WindowEvent};
-use slint::ComponentHandle;
 use slint::Model;
+use slint::{ComponentHandle, ModelRc, VecModel};
+
+/// A webcam's handles as the 9:16 page numbers them.
+const HANDLES: [Handle; 5] = [
+    Handle::Move,
+    Handle::TopLeft,
+    Handle::TopRight,
+    Handle::BottomLeft,
+    Handle::BottomRight,
+];
+
+fn studio_crop(view: &StudioRectView) -> StudioCrop {
+    StudioCrop::new(view.x, view.y, view.width, view.height)
+}
+
+fn rect(x: f32, y: f32, width: f32, height: f32) -> StudioRectView {
+    StudioRectView {
+        x,
+        y,
+        width,
+        height,
+    }
+}
 
 fn type_text(window: &AppWindow, text: &str) {
     for ch in text.chars() {
@@ -91,37 +115,8 @@ fn clip_workspace_interactions() {
 
     loading_interactions(&window, &modes);
 
-    // The welcome screen takes typing, blocks the page and closes on save.
-    ui.set_username_prompt(true);
-    let names = Rc::new(RefCell::new(Vec::new()));
-    let saved = names.clone();
-    ui.on_set_username(move |name| saved.borrow_mut().push(name.to_string()));
-    let skipped = Rc::new(RefCell::new(0));
-    let skips = skipped.clone();
-    ui.on_skip_username(move || *skips.borrow_mut() += 1);
-    find(&window, "Your username", AccessibleRole::TextInput)
-        .mock_single_click(PointerEventButton::Left);
-    type_text(&window, "@me");
-    find(&window, "Save username", AccessibleRole::Button)
-        .mock_single_click(PointerEventButton::Left);
-    assert_eq!(*names.borrow(), vec!["@me"]);
-    assert!(!ui.get_username_prompt());
-    // Reopened from Settings to change it: starts from the saved name;
-    // Escape keeps it.
-    ui.set_username("@me".into());
-    show(&ui, AppModeKind::Settings);
-    find(&window, "Username", AccessibleRole::Button).mock_single_click(PointerEventButton::Left);
-    assert!(ui.get_username_prompt());
-    find(&window, "Your username", AccessibleRole::TextInput)
-        .mock_single_click(PointerEventButton::Left);
-    press_ctrl(&window, "1");
-    assert!(modes.borrow().is_empty(), "shortcuts wait for the screen");
-    let escape: slint::SharedString = slint::platform::Key::Escape.into();
-    window
-        .window()
-        .dispatch_event(WindowEvent::KeyPressed { text: escape });
-    assert_eq!(*skipped.borrow(), 1);
-    assert!(!ui.get_username_prompt());
+    // Nothing asks for a name first: the shortcuts work at once.
+    assert!(modes.borrow().is_empty());
     press_ctrl(&window, "1");
     assert_eq!(modes.borrow_mut().split_off(0), vec![AppModeKind::Clip]);
     show(&ui, AppModeKind::Clip);
@@ -298,36 +293,127 @@ fn clip_workspace_interactions() {
 
     show(&ui, AppModeKind::Studio);
     ui.set_has_frame(true);
+    // Two webcams. The page asks what is under the pointer and where a
+    // dragged box goes; answered here as the app answers.
+    let cams = Rc::new(VecModel::from(vec![
+        StudioCamView {
+            crop: rect(0.25, 0.25, 0.25, 0.25),
+            place: rect(0.0, 0.0, 0.5, 0.25),
+        },
+        StudioCamView {
+            crop: rect(0.7, 0.1, 0.2, 0.2),
+            place: rect(0.5, 0.0, 0.5, 0.25),
+        },
+    ]));
+    ui.set_studio_cams(ModelRc::from(cams.clone()));
+    ui.set_studio_cam(0);
+    {
+        let cams = cams.clone();
+        ui.on_studio_crop_hit(move |x, y, selected, reach_x, reach_y| {
+            let layout = StudioLayout {
+                cams: cams
+                    .iter()
+                    .map(|cam| Cam {
+                        crop: studio_crop(&cam.crop),
+                        place: Place::FULL,
+                    })
+                    .collect(),
+                ..Default::default()
+            };
+            let selected = usize::try_from(selected).unwrap_or(usize::MAX);
+            match layout.crop_hit((x, y), selected, (reach_x, reach_y)) {
+                Some((cam, handle)) => StudioHitView {
+                    which: cam as i32,
+                    handle: HANDLES.iter().position(|h| *h == handle).unwrap() as i32,
+                },
+                None => StudioHitView {
+                    which: -2,
+                    handle: 0,
+                },
+            }
+        });
+    }
+    ui.on_studio_crop_drag(|_, handle, from, dx, dy| {
+        let moved = studio_crop(&from).dragged(HANDLES[handle as usize], (dx, dy));
+        rect(moved.x, moved.y, moved.width, moved.height)
+    });
     let crop = Rc::new(RefCell::new(None));
-    let captured = crop.clone();
-    ui.on_set_studio_crop(move |x, y, w, h| *captured.borrow_mut() = Some((x, y, w, h)));
+    let crop_cams = Rc::new(RefCell::new(Vec::new()));
+    {
+        let (crop, crop_cams) = (crop.clone(), crop_cams.clone());
+        ui.on_set_studio_crop(move |cam, view| {
+            crop_cams.borrow_mut().push(cam);
+            *crop.borrow_mut() = Some((view.x, view.y, view.width, view.height));
+        });
+    }
     let preview = ElementHandle::find_by_element_id(&window, "StudioPage::preview")
         .next()
         .unwrap();
-    let pos = preview.absolute_position();
-    let size = preview.size();
-    let start = slint::LogicalPosition::new(pos.x + size.width * 0.5, pos.y + size.height * 0.5);
-    let end = slint::LogicalPosition::new(pos.x + size.width * 0.7, pos.y + size.height * 0.7);
-    window.window().dispatch_event(WindowEvent::PointerPressed {
-        position: start,
-        button: PointerEventButton::Left,
-    });
-    window
-        .window()
-        .dispatch_event(WindowEvent::PointerMoved { position: end });
-    window
-        .window()
-        .dispatch_event(WindowEvent::PointerReleased {
-            position: end,
-            button: PointerEventButton::Left,
-        });
-    let (x, y, w, h) = crop.borrow().unwrap();
-    assert!(
-        (x - 0.5).abs() < 0.02
-            && (y - 0.5).abs() < 0.02
-            && (w - 0.2).abs() < 0.02
-            && (h - 0.2).abs() < 0.02
-    );
+    let (pos, size) = (preview.absolute_position(), preview.size());
+    // Presses at a point of the video and lets go at another.
+    let pull = |(x0, y0): (f32, f32), (x1, y1): (f32, f32)| {
+        let at = |x: f32, y: f32| {
+            slint::LogicalPosition::new(pos.x + size.width * x, pos.y + size.height * y)
+        };
+        for event in [
+            WindowEvent::PointerMoved {
+                position: at(x0, y0),
+            },
+            WindowEvent::PointerPressed {
+                position: at(x0, y0),
+                button: PointerEventButton::Left,
+            },
+            WindowEvent::PointerMoved {
+                position: at(x1, y1),
+            },
+            WindowEvent::PointerReleased {
+                position: at(x1, y1),
+                button: PointerEventButton::Left,
+            },
+        ] {
+            window.window().dispatch_event(event);
+        }
+    };
+    let near = |(x, y, w, h): (f32, f32, f32, f32), expected: [f32; 4]| {
+        let close = [x, y, w, h]
+            .iter()
+            .zip(expected)
+            .all(|(a, b)| (a - b).abs() < 0.02);
+        assert!(close, "{:?} is not {expected:?}", (x, y, w, h));
+    };
+    // Dragging where there is no webcam draws the selected one's box.
+    pull((0.6, 0.6), (0.8, 0.8));
+    near(crop.borrow_mut().take().unwrap(), [0.6, 0.6, 0.2, 0.2]);
+    // Dragging inside a box moves it, the same size.
+    pull((0.375, 0.375), (0.475, 0.425));
+    near(crop.borrow_mut().take().unwrap(), [0.35, 0.3, 0.25, 0.25]);
+    // Its corner resizes it.
+    pull((0.5, 0.5), (0.55, 0.6));
+    near(crop.borrow_mut().take().unwrap(), [0.25, 0.25, 0.3, 0.35]);
+    assert_eq!(*crop_cams.borrow(), [0, 0, 0]);
+    // A click on another webcam only selects it.
+    pull((0.8, 0.2), (0.8, 0.2));
+    assert_eq!(ui.get_studio_cam(), 1);
+    assert!(crop.borrow().is_none());
+    // Moved, it is the one changed.
+    pull((0.8, 0.2), (0.75, 0.2));
+    near(crop.borrow_mut().take().unwrap(), [0.65, 0.1, 0.2, 0.2]);
+    assert_eq!(crop_cams.borrow().last(), Some(&1));
+    // Webcams are added and taken away by their chips.
+    let changes = Rc::new(RefCell::new(Vec::new()));
+    {
+        let added = changes.clone();
+        ui.on_add_studio_cam(move || added.borrow_mut().push(-1));
+        let removed = changes.clone();
+        ui.on_remove_studio_cam(move |cam| removed.borrow_mut().push(cam));
+    }
+    find(&window, "Add webcam", AccessibleRole::Button).mock_single_click(PointerEventButton::Left);
+    find(&window, "Remove webcam 2", AccessibleRole::Button)
+        .mock_single_click(PointerEventButton::Left);
+    assert_eq!(*changes.borrow(), [-1, 1]);
+    // The chips select too.
+    find(&window, "Webcam 1", AccessibleRole::Tab).mock_single_click(PointerEventButton::Left);
+    assert_eq!(ui.get_studio_cam(), 0);
     // One range box: arrows report a step and stop at the ends.
     let steps = Rc::new(RefCell::new(Vec::new()));
     let stepped = steps.clone();
@@ -348,15 +434,13 @@ fn clip_workspace_interactions() {
     let captures = Rc::new(RefCell::new(0));
     let taken = captures.clone();
     ui.on_capture_crop_still(move || *taken.borrow_mut() += 1);
-    find(&window, "Adjust webcam", AccessibleRole::Button)
+    // Webcam 1 is 0.25 of the picture from its top left, and as large.
+    find(&window, "Adjust webcam 1", AccessibleRole::Button)
         .mock_single_click(PointerEventButton::Left);
     assert_eq!(*captures.borrow(), 1);
     *crop.borrow_mut() = None;
+    crop_cams.borrow_mut().clear();
     modes.borrow_mut().clear();
-    ui.set_studio_crop_x(0.25);
-    ui.set_studio_crop_y(0.25);
-    ui.set_studio_crop_width(0.25);
-    ui.set_studio_crop_height(0.25);
     let open = || {
         ui.set_crop_editor_open(true);
         // Lays the editor out.
@@ -481,11 +565,11 @@ fn clip_workspace_interactions() {
         .mock_single_click(PointerEventButton::Left);
     assert_eq!(actions.borrow().last(), Some(&"studio cancel"));
 
-    // Auto Cut: local videos only, one button.
+    // Convey: local videos only, one button.
     show(&ui, AppModeKind::Auto);
     ui.set_auto_can_start(true);
     let events = actions.clone();
-    ui.on_auto_start(move || events.borrow_mut().push("auto cut"));
+    ui.on_auto_start(move || events.borrow_mut().push("cut pauses"));
     let events = actions.clone();
     ui.on_open_media(move || events.borrow_mut().push("open local"));
     window
@@ -496,8 +580,8 @@ fn clip_workspace_interactions() {
     window.window().dispatch_event(WindowEvent::PointerMoved {
         position: slint::LogicalPosition::new(700.0, 60.0),
     });
-    find(&window, "Auto cut", AccessibleRole::Button).mock_single_click(PointerEventButton::Left);
-    assert_eq!(actions.borrow().last(), Some(&"auto cut"));
+    find(&window, "Cut pauses", AccessibleRole::Button).mock_single_click(PointerEventButton::Left);
+    assert_eq!(actions.borrow().last(), Some(&"cut pauses"));
     find(&window, "Open video", AccessibleRole::Button).mock_single_click(PointerEventButton::Left);
     assert_eq!(actions.borrow().last(), Some(&"open local"));
     assert_eq!(
@@ -508,10 +592,11 @@ fn clip_workspace_interactions() {
     subtitle_check_interactions(&window);
     settings_interactions(&window, &modes);
     edit_interactions(&window);
+    shortcut_interactions(&window);
 }
 
-/// Auto Cut's subtitle check: written on request, then corrected line by
-/// line.
+/// Convey's subtitles: Song or Podcast, and the check, written on request,
+/// then corrected line by line.
 fn subtitle_check_interactions(window: &AppWindow) {
     let ui = window.global::<UiState>();
     show(&ui, AppModeKind::Auto);
@@ -579,17 +664,37 @@ fn subtitle_check_interactions(window: &AppWindow) {
     assert_eq!(corrections.borrow().len(), before);
     ui.set_auto_busy(false);
 
-    // The real words, typed or pasted, go to the app as they change, and
-    // what it did is shown under them. The box is there whenever subtitles
-    // are wanted, and not while a cut runs.
+    // Without, Song or Podcast; cutting for subtitles only, one of the two.
+    let kinds = Rc::new(RefCell::new(Vec::new()));
+    let picked = kinds.clone();
+    ui.on_auto_set_subtitles(move |kind| picked.borrow_mut().push(kind));
     let options = ui.get_auto_options();
+    let segment = |label: &str| find(window, label, AccessibleRole::Tab);
+    for label in ["Song", "Podcast", "Without"] {
+        segment(label).mock_single_click(PointerEventButton::Left);
+    }
+    assert_eq!(*kinds.borrow(), [1, 2, 0]);
+    ui.set_auto_options(cliptera::ui::AutoOptionsView {
+        cut: 2,
+        subtitles: true,
+        ..options.clone()
+    });
+    assert!(find_all(window, "Without", AccessibleRole::Tab).is_empty());
+    segment("Podcast").mock_single_click(PointerEventButton::Left);
+    assert_eq!(kinds.borrow().last(), Some(&2));
+    // A podcast's subtitles are what is said: no lyrics.
+    assert!(find_all(window, "Lyrics", AccessibleRole::TextInput).is_empty());
+
+    // A song's lyrics, typed or pasted, go to the app as they change, and
+    // what it did is shown under them. Not while a cut runs.
     let mut wanted = options.clone();
     wanted.subtitles = true;
+    wanted.song = true;
     ui.set_auto_options(wanted);
     let typed = Rc::new(RefCell::new(Vec::new()));
     let seen = typed.clone();
     ui.on_auto_real_text_edited(move |text| seen.borrow_mut().push(text.to_string()));
-    let real = || find(window, "Real words", AccessibleRole::TextInput);
+    let real = || find(window, "Lyrics", AccessibleRole::TextInput);
     real().mock_single_click(PointerEventButton::Left);
     type_text(window, "Hi");
     assert_eq!(*typed.borrow(), ["H", "Hi"]);
@@ -605,7 +710,7 @@ fn subtitle_check_interactions(window: &AppWindow) {
     assert_eq!(real().accessible_enabled(), Some(false));
     ui.set_auto_busy(false);
     ui.set_auto_options(options);
-    assert!(find_all(window, "Real words", AccessibleRole::TextInput).is_empty());
+    assert!(find_all(window, "Lyrics", AccessibleRole::TextInput).is_empty());
     ui.set_auto_paste_note("".into());
     ui.set_auto_real_text("".into());
     ui.set_auto_check(SubtitleCheck::Hidden);
@@ -619,6 +724,114 @@ fn press(window: &AppWindow, key: slint::platform::Key) {
     window
         .window()
         .dispatch_event(WindowEvent::KeyReleased { text });
+}
+
+/// Every key in the shortcuts list does what the list says, on the pages it
+/// names: the player's wherever a video plays but Edit, the Clip Range's on
+/// Clip and 9:16 unless the stream is live, Edit's own on Edit, and none in
+/// Settings.
+fn shortcut_interactions(window: &AppWindow) {
+    use cliptera::ui::SourceStateKind;
+    use slint::platform::Key;
+    let ui = window.global::<UiState>();
+    let log: Rc<RefCell<Vec<String>>> = Rc::default();
+    let note = |entry: &'static str| {
+        let log = log.clone();
+        move || log.borrow_mut().push(entry.to_owned())
+    };
+    ui.on_mark_selection_start(note("start here"));
+    ui.on_mark_selection_end(note("end here"));
+    ui.on_play_selection(note("play clip"));
+    ui.on_toggle_play(note("play"));
+    ui.on_toggle_mute(note("mute"));
+    let seek = log.clone();
+    ui.on_seek_by(move |seconds| seek.borrow_mut().push(format!("seek {seconds}")));
+    let edit = log.clone();
+    window
+        .global::<EditUi>()
+        .on_do(move |command| edit.borrow_mut().push(format!("{command:?}")));
+
+    // A video that plays.
+    let mut source = ui.get_source();
+    source.state = SourceStateKind::Ready;
+    ui.set_source(source);
+    let mut playback = ui.get_playback();
+    playback.loaded = true;
+    ui.set_playback(playback);
+    let live = |on: bool| {
+        let mut source = ui.get_source();
+        source.live = on;
+        ui.set_source(source);
+        let mut timeline = ui.get_timeline();
+        timeline.live = on;
+        ui.set_timeline(timeline);
+    };
+    live(false);
+    // Each page is opened from another one: a page switch gives the keyboard
+    // back to the window, as it does in the app.
+    let keys = |page: AppModeKind, keys: &str| {
+        let away = match page {
+            AppModeKind::Settings => AppModeKind::Clip,
+            _ => AppModeKind::Settings,
+        };
+        show(&ui, away);
+        show(&ui, page);
+        type_text(window, keys);
+        log.borrow_mut().split_off(0)
+    };
+
+    for page in [AppModeKind::Clip, AppModeKind::Studio] {
+        assert_eq!(
+            keys(page, "iop m"),
+            ["start here", "end here", "play clip", "play", "mute"],
+            "{page:?}"
+        );
+    }
+    for page in [
+        AppModeKind::Download,
+        AppModeKind::Record,
+        AppModeKind::Auto,
+    ] {
+        assert_eq!(keys(page, "iop m"), ["play", "mute"], "{page:?}");
+    }
+    let shifted = |key: Key| {
+        let shift: slint::SharedString = Key::Shift.into();
+        window.window().dispatch_event(WindowEvent::KeyPressed {
+            text: shift.clone(),
+        });
+        press(window, key);
+        window
+            .window()
+            .dispatch_event(WindowEvent::KeyReleased { text: shift });
+    };
+    keys(AppModeKind::Clip, "");
+    press(window, Key::LeftArrow);
+    press(window, Key::RightArrow);
+    shifted(Key::LeftArrow);
+    shifted(Key::RightArrow);
+    assert_eq!(
+        log.borrow_mut().split_off(0),
+        ["seek -5", "seek 5", "seek -1", "seek 1"]
+    );
+
+    // A live stream has no Clip Range: I, O and P do nothing there.
+    live(true);
+    for page in [AppModeKind::Clip, AppModeKind::Studio] {
+        assert_eq!(keys(page, "iop "), ["play"], "{page:?}");
+    }
+    live(false);
+
+    // Nothing plays: the player's keys wait for it.
+    let mut playback = ui.get_playback();
+    playback.loaded = false;
+    ui.set_playback(playback);
+    assert!(keys(AppModeKind::Download, " m").is_empty());
+
+    assert!(keys(AppModeKind::Settings, "iop m").is_empty());
+    assert_eq!(
+        keys(AppModeKind::Edit, "iosm "),
+        ["TrimStart", "TrimEnd", "Split", "Play"]
+    );
 }
 
 /// The loading screen covers the window until Rust takes it away: no click
@@ -703,6 +916,20 @@ fn settings_interactions(window: &AppWindow, modes: &RefCell<Vec<AppModeKind>>) 
     show(&ui, AppModeKind::Settings);
     assert!(find_all(window, "Download", AccessibleRole::Button).is_empty());
 
+    // It opens on General; each section has a tab of its own, named apart
+    // from the pages' tabs.
+    assert_eq!(ui.get_settings_section(), SettingsSection::General);
+    let section = |name: &str| {
+        find(window, &format!("{name} settings"), AccessibleRole::Tab)
+            .mock_single_click(PointerEventButton::Left);
+        for _ in 0..3 {
+            slint::platform::update_timers_and_animations();
+        }
+    };
+    section("Appearance");
+    assert_eq!(ui.get_settings_section(), SettingsSection::Appearance);
+    assert!(find_all(window, "Choose output folder", AccessibleRole::Button).is_empty());
+
     let themes = Rc::new(RefCell::new(Vec::new()));
     let picked = themes.clone();
     ui.on_set_theme(move |theme| picked.borrow_mut().push(theme));
@@ -740,7 +967,103 @@ fn settings_interactions(window: &AppWindow, modes: &RefCell<Vec<AppModeKind>>) 
     assert_eq!(checked("Dark"), Some(false));
     ui.set_theme_mode(ThemeMode::Dark);
 
+    // Each page's own: 9:16's webcam corners, and its page a click away. The
+    // window is tall enough to show a whole section: what is scrolled out of
+    // view can't be found.
+    window
+        .window()
+        .set_size(slint::LogicalSize::new(1280.0, 1600.0));
+    section("9:16");
+    let corners = Rc::new(RefCell::new(Vec::new()));
+    let set = corners.clone();
+    ui.on_set_studio_rounded(move |rounded| set.borrow_mut().push(rounded));
+    for name in ["Rounded", "Sharp"] {
+        find(window, name, AccessibleRole::RadioButton).mock_single_click(PointerEventButton::Left);
+    }
+    assert_eq!(*corners.borrow(), [true, false]);
+    find(window, "Open 9:16", AccessibleRole::Button).mock_single_click(PointerEventButton::Left);
+    assert_eq!(modes.borrow_mut().split_off(0), [AppModeKind::Studio]);
+
+    // Edit's fonts, one per language, and the colour of new texts.
+    let views = |faces: Vec<&cliptera::domain::fonts::Face>| {
+        let views = faces.into_iter().map(|face| cliptera::ui::FontView {
+            name: face.name.into(),
+            family: face.family.into(),
+            em: (1.0 / face.letter) as f32,
+        });
+        ModelRc::new(VecModel::from(views.collect::<Vec<_>>()))
+    };
+    {
+        use cliptera::domain::fonts::{ArabicFont, LatinFont};
+        ui.set_latin_fonts(views(LatinFont::ALL.iter().map(|f| f.face()).collect()));
+        ui.set_arabic_fonts(views(ArabicFont::ALL.iter().map(|f| f.face()).collect()));
+    }
+    window
+        .global::<EditUi>()
+        .set_text_colors(ModelRc::new(VecModel::from(vec![
+            slint::Color::from_rgb_u8(255, 255, 255),
+            slint::Color::from_rgb_u8(17, 17, 17),
+            slint::Color::from_rgb_u8(255, 229, 44),
+        ])));
+    section("Edit");
+    let fonts = Rc::new(RefCell::new(Vec::new()));
+    let set = fonts.clone();
+    ui.on_set_edit_fonts(move |latin, arabic| set.borrow_mut().push((latin, arabic)));
+    find(window, "Anton", AccessibleRole::RadioButton).mock_single_click(PointerEventButton::Left);
+    ui.set_edit_latin_font(4);
+    find(window, "Cairo", AccessibleRole::RadioButton).mock_single_click(PointerEventButton::Left);
+    assert_eq!(*fonts.borrow(), [(4, 0), (4, 1)]);
+    let colours = Rc::new(RefCell::new(Vec::new()));
+    let set = colours.clone();
+    ui.on_set_edit_text_color(move |colour| set.borrow_mut().push(colour));
+    find(window, "Colour 3", AccessibleRole::RadioButton)
+        .mock_single_click(PointerEventButton::Left);
+    assert_eq!(*colours.borrow(), [slint::Color::from_rgb_u8(255, 229, 44)]);
+    // Any other colour is typed; it counts once it is one.
+    let typed = Rc::new(RefCell::new(Vec::new()));
+    let set = typed.clone();
+    ui.on_set_edit_text_hex(move |text| {
+        set.borrow_mut().push(text.to_string());
+        text.len() == 7 && text.starts_with('#')
+    });
+    find(window, "Custom text colour", AccessibleRole::TextInput)
+        .mock_single_click(PointerEventButton::Left);
+    press_ctrl(window, "a");
+    type_text(window, "#ff9f1c\n");
+    assert_eq!(typed.borrow().last().map(String::as_str), Some("#ff9f1c"));
+    assert!(typed.borrow().iter().any(|text| text == "#ff9f"));
+
+    // Convey's subtitles: the background behind them, and their own fonts.
+    section("Convey");
+    let backgrounds = Rc::new(RefCell::new(Vec::new()));
+    let set = backgrounds.clone();
+    ui.on_set_subtitle_background(move |index| set.borrow_mut().push(index));
+    for name in ["Dark", "Light", "None"] {
+        find(window, name, AccessibleRole::RadioButton).mock_single_click(PointerEventButton::Left);
+    }
+    assert_eq!(*backgrounds.borrow(), [1, 2, 0]);
+    let fonts = Rc::new(RefCell::new(Vec::new()));
+    let set = fonts.clone();
+    ui.on_set_subtitle_fonts(move |latin, arabic| set.borrow_mut().push((latin, arabic)));
+    find(window, "Bebas Neue", AccessibleRole::RadioButton)
+        .mock_single_click(PointerEventButton::Left);
+    find(window, "El Messiri", AccessibleRole::RadioButton)
+        .mock_single_click(PointerEventButton::Left);
+    assert_eq!(*fonts.borrow(), [(3, 0), (0, 5)]);
+    find(window, "Open Convey", AccessibleRole::Button).mock_single_click(PointerEventButton::Left);
+    assert_eq!(modes.borrow_mut().split_off(0), [AppModeKind::Auto]);
+    section("About");
+    find(
+        window,
+        "Check for updates automatically",
+        AccessibleRole::Checkbox,
+    );
+
     // General
+    window
+        .window()
+        .set_size(slint::LogicalSize::new(1280.0, 760.0));
+    section("General");
     let chosen = Rc::new(RefCell::new(0));
     let choose = chosen.clone();
     ui.on_choose_output_directory(move || *choose.borrow_mut() += 1);
@@ -771,6 +1094,18 @@ fn settings_interactions(window: &AppWindow, modes: &RefCell<Vec<AppModeKind>>) 
     card.mock_single_click(PointerEventButton::Left);
     assert_eq!(*decoding.borrow(), [false]);
     ui.set_hardware_decoding(true);
+    let encoding = Rc::new(RefCell::new(Vec::new()));
+    let encode = encoding.clone();
+    ui.on_set_hardware_encoding(move |on| encode.borrow_mut().push(on));
+    let card = find(
+        window,
+        "Encode video on the graphics card",
+        AccessibleRole::Checkbox,
+    );
+    assert_eq!(card.accessible_checked(), Some(true), "on by default");
+    card.mock_single_click(PointerEventButton::Left);
+    assert_eq!(*encoding.borrow(), [false]);
+    ui.set_hardware_encoding(true);
     find(window, "Keyboard shortcuts", AccessibleRole::Button)
         .mock_single_click(PointerEventButton::Left);
     assert!(ui.get_shortcuts_open());
@@ -847,7 +1182,9 @@ fn edit_interactions(window: &AppWindow) {
         text: "hello".into(),
         x: 0.5,
         y: 0.5,
-        size: 0.1,
+        letters: 0.1 * 0.62,
+        family: "Montserrat ExtraBold".into(),
+        em: 1.0 / 0.7,
         selected: true,
         ..Default::default()
     }])));

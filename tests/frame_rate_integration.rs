@@ -8,8 +8,8 @@ use std::time::Duration;
 use cliptera::domain::editor::{Aspect, EditProject, Filter, Fit, Quality};
 use cliptera::domain::media::Rational;
 use cliptera::domain::{
-    AutoEditSettings, Clip, ClipLayout, CutMode, JobId, Media, RenderMode, StudioComposition,
-    StudioCrop, TimeRange, Timecode,
+    AutoEditSettings, CamCorners, Clip, ClipLayout, CutMode, JobId, Media, RenderMode,
+    StudioComposition, StudioLayout, TimeRange, Timecode,
 };
 use cliptera::infrastructure::ffmpeg::FfmpegRenderer;
 use cliptera::infrastructure::output::{self, OutputWorkspace};
@@ -151,9 +151,15 @@ fn exports(rate: &str) {
                 ffprobe,
                 mkv.clone(),
                 dir.path().join("live.mp4"),
-                studio.then(|| StudioComposition {
-                    crop: StudioCrop::default(),
-                    username: "me".into(),
+                studio.then(|| {
+                    // Two webcams with rounded corners: the corners' mask is
+                    // one picture, which must not change the frame rate.
+                    let mut layout = StudioLayout::default();
+                    layout.add_cam();
+                    StudioComposition {
+                        layout,
+                        corners: CamCorners::Rounded,
+                    }
                 }),
                 true,
                 &control,
@@ -174,10 +180,7 @@ fn exports(rate: &str) {
                 ffprobe,
                 input.clone(),
                 dir.path().join("part_9x16.mp4"),
-                Some(StudioComposition {
-                    crop: StudioCrop::default(),
-                    username: String::new(),
-                }),
+                Some(StudioComposition::default()),
                 true,
                 &control,
             ))
@@ -236,7 +239,7 @@ fn exports(rate: &str) {
         }
     }
 
-    // Auto Cut: pauses and by time, in each layout.
+    // Convey: pauses and by time, in each layout.
     for (cut, layout) in [
         (CutMode::Pauses, ClipLayout::Original),
         (CutMode::Pauses, ClipLayout::Blur),
@@ -275,6 +278,7 @@ fn exports(rate: &str) {
                 ]),
                 _ => Subtitles::Off,
             },
+            look: Default::default(),
             output: dir.path().join(format!("auto {cut:?}")),
         };
         let request = EditRequest {
@@ -299,7 +303,7 @@ fn exports(rate: &str) {
             assert!((length - 5.0).abs() < 0.1, "{length}");
         }
         for file in summary.files {
-            check(&rt, &format!("Auto Cut {cut:?} {layout:?}"), &file, rate);
+            check(&rt, &format!("Convey {cut:?} {layout:?}"), &file, rate);
         }
     }
 
@@ -328,6 +332,7 @@ fn exports(rate: &str) {
                     ffmpeg: ffmpeg.into(),
                     ffprobe: ffprobe.into(),
                     project: project.clone(),
+                    fonts: Default::default(),
                     output: dir.path().join("edit.mp4"),
                 },
                 &|_, _| {},
@@ -341,7 +346,7 @@ fn exports(rate: &str) {
         project.timeline.clips[0].filter = Filter::Warm;
         project.timeline.clips[0].rotation = 1;
         project.timeline.clips[1].speed = 1.5;
-        project.add_text(0.5);
+        project.add_text(0.5, 0xFFFFFF);
         check(&rt, "Edit with effects", &save(&project), rate);
     }
 }

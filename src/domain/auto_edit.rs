@@ -1,4 +1,4 @@
-//! Auto Cut: which parts of a video are quiet, what remains once they are
+//! Convey: which parts of a video are quiet, what remains once they are
 //! removed, and where the transcribed words land afterwards. Pure arithmetic
 //! on seconds.
 

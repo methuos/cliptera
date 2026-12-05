@@ -52,7 +52,11 @@ export struct EditOverlayView {
     text: string,
     x: float,
     y: float,
-    size: float,
+    // How tall its letters stand, as a fraction of the picture's shorter
+    // side; its font, and the size to draw it at for letters 1 px tall.
+    letters: float,
+    family: string,
+    em: float,
     color: color,
     back: color,
     style: int,
@@ -74,7 +78,9 @@ export struct EditClipProps {
 export struct EditTextProps {
     text: string,
     size: float,
-    color: int,
+    color: color,
+    // Not one of the colours offered.
+    custom: bool,
     style: int,
 }
 

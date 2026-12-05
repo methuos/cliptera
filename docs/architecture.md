@@ -145,6 +145,12 @@ src/
               clip.rs       Clip, RenderMode, output-name rules
               time.rs       Timecode (µs), TimeRange
               job.rs playback.rs settings.rs
+              studio.rs     9:16: webcams and gameplay as boxes on the frame,
+                            hit testing, dragging, snapping, the filter graph
+              fonts.rs      the built-in fonts, sized by their letters
+              transcript.rs correction.rs captions.rs lyrics.rs
+                            Convey's subtitles: languages, lines, corrections,
+                            a song's lyrics, captions and their look
   services/   background.rs Background, ServiceEvent channel
               source.rs     OnlineSourceBackend port, SourceService, SourceError
               media.rs      MediaProbe port, MediaService, MediaLoadError
@@ -158,7 +164,14 @@ src/
               desktop.rs    file manager and notifications; signals.rs
               desktop_entry.rs  Linux archive's applications-menu entry
               ffmpeg/ mpv/
-  ui/         bridge.rs     callbacks ↔ actions, event pump, drag and drop
+              encoder.rs    export encoding: graphics card (NVENC, QSV, AMF,
+                            VA-API) or libx264, tested once, redone on failure
+              speech.rs     whisper.cpp, set up on request (conda-forge,
+                            checksummed models)
+              fonts.rs      the fonts' files, written where libass reads them
+  ui/         bridge.rs     callbacks ↔ actions, event pump, drag and drop;
+                            bridge/: edit.rs, studio.rs (9:16's boxes) and
+                            sections.rs (Settings' sections)
               convert.rs    AppState → view structs (unit tested)
               dialogs.rs    native file / folder dialogs
               setup.rs      the window of the first start
@@ -174,6 +187,7 @@ ui/
   pages/                    one per mode, and Settings
 
 assets/icons/ assets/platforms/   bundled icons (see their READMEs)
+assets/fonts/                     fonts of texts and subtitles, licenses
 tests/                            integration + headless UI tests, fixtures
 ```
 

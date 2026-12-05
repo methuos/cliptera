@@ -111,6 +111,9 @@ pub struct EditorState {
     pub zoom: f32,
     pub thumbs: BTreeMap<Id, Vec<Option<Arc<VideoFrame>>>>,
     pub importing: Vec<(Id, Place)>,
+    /// Read for the timeline, waiting for files chosen before it that are
+    /// still being read: its import and the media.
+    pub held: Vec<(Id, Id)>,
     /// Media whose file is gone.
     pub missing: BTreeSet<Id>,
     /// Progress of the running export.

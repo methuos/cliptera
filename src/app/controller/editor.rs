@@ -226,9 +226,11 @@ impl AppController {
                 // At the very end nothing would show it.
                 let last = edit.project.timeline.length() - 1.0;
                 let at = edit.position.min(last.max(0.0));
+                // In the colour Settings → Edit gives new texts.
+                let color = self.state.settings.edit.text_color;
                 let mut new = None;
                 let update = self.edit(None, |p| {
-                    new = Some(p.add_text(at));
+                    new = Some(p.add_text(at, color));
                     true
                 });
                 if let Some(new) = new {
@@ -247,7 +249,8 @@ impl AppController {
                 })
             }
             A::SetTextColor(color) => {
-                self.edit_text(|t| t.color = color.min(TEXT_COLORS.len() - 1))
+                let color = TEXT_COLORS[color.min(TEXT_COLORS.len() - 1)];
+                self.edit_text(|t| t.color = color)
             }
             A::SetTextStyle(style) => self.edit_text(|t| t.style = style),
             A::MoveText(id, x, y) => {
@@ -592,8 +595,17 @@ impl AppController {
             if path.is_file() {
                 self.state.edit.missing.remove(&id);
             }
-            if place != Place::Media {
-                self.place(id, place);
+            match place {
+                Place::Media => {}
+                // After the files chosen before it that are still being read.
+                Place::Append => {
+                    let order = self.state.edit.project.new_id();
+                    self.state.edit.held.push((order, id));
+                    self.place_held();
+                }
+                place => {
+                    self.place(id, place);
+                }
             }
             return true;
         }
@@ -730,6 +742,34 @@ impl AppController {
         }
     }
 
+    /// Puts what was read for the timeline on it, in the order the files
+    /// were chosen: each waits for the files chosen before it that are
+    /// still being read.
+    fn place_held(&mut self) {
+        // Placing clears the status; a file that could not be read stays named.
+        let edit = &self.state.edit;
+        let error = edit.failed.then(|| edit.status.clone());
+        loop {
+            let edit = &mut self.state.edit;
+            let Some(&(order, media)) = edit.held.iter().min_by_key(|(order, _)| *order) else {
+                break;
+            };
+            let waits = edit
+                .importing
+                .iter()
+                .any(|(id, place)| *place == Place::Append && *id < order);
+            if waits {
+                break;
+            }
+            edit.held.retain(|(held, _)| *held != order);
+            self.place(media, Place::Append);
+        }
+        if let Some(status) = error {
+            self.state.edit.status = status;
+            self.state.edit.failed = true;
+        }
+    }
+
     fn forget_assets(&mut self, gone: impl Fn(Id) -> bool) -> Update {
         let edit = &mut self.state.edit;
         for asset in edit.project.assets.iter().filter(|a| gone(a.id)) {
@@ -806,18 +846,34 @@ impl AppController {
                         tracing::info!("Edit: added {}", asset.name);
                         // The same file may have been added twice meanwhile.
                         let same = self.known_asset(&asset.path);
-                        let id = same.unwrap_or(asset.id);
+                        let media = same.unwrap_or(asset.id);
                         if same.is_none() {
-                            self.state.edit.project.assets.push(asset);
+                            // Listed in the order chosen, too.
+                            let assets = &mut self.state.edit.project.assets;
+                            let at = assets.partition_point(|a| a.id < asset.id);
+                            assets.insert(at, asset);
                         }
-                        self.place(id, place);
+                        match place {
+                            // Files are read side by side; the clips keep the
+                            // order the files were chosen in.
+                            Place::Append => self.state.edit.held.push((id, media)),
+                            place => {
+                                self.place(media, place);
+                            }
+                        }
+                        self.place_held();
                         self.request_thumbs();
                         self.edit_changed()
                     }
-                    Err(reason) => self.edit_error(format!(
-                        "{} could not be added: {reason}",
-                        file_name_lossy(&path)
-                    )),
+                    Err(reason) => {
+                        // The files chosen after it go on without it; placing
+                        // them first keeps the reason shown.
+                        self.place_held();
+                        self.edit_error(format!(
+                            "{} could not be added: {reason}",
+                            file_name_lossy(&path)
+                        ))
+                    }
                 }
             }
             EditorEvent::Thumb {
@@ -931,6 +987,7 @@ impl AppController {
             ffmpeg,
             ffprobe,
             project: self.state.edit.project.clone(),
+            fonts: self.state.settings.edit.fonts,
             output,
         });
         let edit = &mut self.state.edit;

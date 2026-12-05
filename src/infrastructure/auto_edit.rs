@@ -1,4 +1,4 @@
-//! Auto Cut on real tools: FFmpeg measures the audio and renders the edited
+//! Convey on real tools: FFmpeg measures the audio and renders the edited
 //! video, whisper.cpp transcribes it locally.
 
 use std::path::{Path, PathBuf};
@@ -11,6 +11,7 @@ use serde::Deserialize;
 use tokio::io::{AsyncBufReadExt, AsyncReadExt, BufReader};
 use tokio::process::Command;
 
+use super::encoder::{Tries, VideoEncoder};
 use super::output::{self, OutputWorkspace};
 use super::process::{ProcessGroup, ProcessSpec};
 use super::session;
@@ -31,8 +32,6 @@ use crate::services::background::BoxFuture;
 const RATE: usize = 8_000;
 const STEP: f64 = 0.05;
 const LISTENING: &str = "Listening to the audio";
-/// [`crate::domain::captions::FONT`].
-pub(crate) const CAPTION_FONT: &[u8] = include_bytes!("../../assets/fonts/Almarai-ExtraBold.ttf");
 /// Pieces of speech recognised by one process.
 const PIECES_AT_ONCE: usize = 24;
 /// A part of a word is noticed in the middle of its sound. Measured against
@@ -172,14 +171,22 @@ pub async fn edit(
             Some(fraction as f32),
         );
     };
-    let output = render(
-        &request,
-        &kept,
-        placed.as_deref().unwrap_or(&[]),
-        &request.output,
-        &show,
-    )
-    .await?;
+    let words = placed.as_deref().unwrap_or(&[]);
+    let mut tries = Tries::start(&request.ffmpeg).await;
+    let output = loop {
+        let made = render(
+            &request,
+            &kept,
+            words,
+            &request.output,
+            &show,
+            tries.encoder(),
+        )
+        .await;
+        if !tries.again(&made) {
+            break made;
+        }
+    }?;
     let outer = usize::from(kept.first().is_some_and(|s| s.0 > 0.0))
         + usize::from(kept.last().is_some_and(|s| s.1 < request.duration));
     Ok(EditSummary {
@@ -218,7 +225,14 @@ async fn cut_by_time(
         let span = [*part];
         let mine = place(&words_within(words.as_deref().unwrap_or(&[]), *part), &span);
         let target = folder.join(part_name(&request.source, n + 1, total));
-        match render(request, &span, &mine, &target, &show).await {
+        let mut tries = Tries::start(&request.ffmpeg).await;
+        let made = loop {
+            let made = render(request, &span, &mine, &target, &show, tries.encoder()).await;
+            if !tries.again(&made) {
+                break made;
+            }
+        };
+        match made {
             Ok(file) => files.push(file),
             Err(error) => {
                 // Finished parts stay; an empty folder is of no use.
@@ -476,10 +490,7 @@ async fn transcribe_all(
         (false, true) => "Arabic and English".to_owned(),
         (false, false) => spoken.label().to_owned(),
     };
-    tracing::info!(
-        "Auto Cut: {} pieces to transcribe, {languages}",
-        chunks.len()
-    );
+    tracing::info!("Convey: {} pieces to transcribe, {languages}", chunks.len());
     let seconds: Vec<Span> = chunks.iter().map(|(span, _)| *span).collect();
     let total = length(&seconds).max(0.1);
     let at_once = match sound {
@@ -902,6 +913,7 @@ async fn render(
     words: &[Word],
     target: &Path,
     on_seconds: &(dyn Fn(f64) + Sync),
+    encoder: &VideoEncoder,
 ) -> Result<PathBuf, String> {
     let settings = &request.settings;
     let size = settings.layout.size(request.resolution);
@@ -911,9 +923,9 @@ async fn render(
     // near a filter graph.
     let scratch = session::scratch().map_err(|e| e.to_string())?;
     if !words.is_empty() {
-        tokio::fs::write(scratch.path().join("captions.ttf"), CAPTION_FONT)
-            .await
-            .map_err(|e| e.to_string())?;
+        // The two fonts of the subtitles, beside their documents.
+        super::fonts::write(scratch.path(), &request.look.fonts.faces())
+            .map_err(|e| format!("Cannot write the subtitles' fonts: {e}"))?;
     }
     let mut list = String::from("ffconcat version 1.0\n");
     let mut done = 0.0;
@@ -929,7 +941,7 @@ async fn render(
             })
             .collect();
         // Without subtitles there are no words.
-        let subtitles = match ass(&mine, settings.captions, size) {
+        let subtitles = match ass(&mine, settings.captions, request.look, size) {
             Some(text) => {
                 let path = scratch.path().join(format!("{n}.ass"));
                 tokio::fs::write(&path, text)
@@ -941,17 +953,18 @@ async fn render(
         };
         let name = format!("part{n}.mkv");
         let (start, end) = (part[0].0, part[part.len() - 1].1);
+        let mut graph = filter_graph(request, part, subtitles.as_deref());
+        let video = encoder.finish_graph(&mut graph);
         let mut spec = ffmpeg(request)
+            .args(encoder.global_args())
             .args(["-progress", "pipe:1", "-nostats"])
             .args(["-ss", &format!("{start:.6}")])
             .args(["-t", &format!("{:.6}", end - start), "-i"])
             .arg(&request.source)
             .arg("-filter_complex")
-            .arg(filter_graph(request, part, subtitles.as_deref()))
-            .args([
-                "-map", "[v]", "-c:v", "libx264", "-preset", "veryfast", "-crf", "18",
-            ])
-            .args(["-pix_fmt", "yuv420p"])
+            .arg(graph)
+            .args(["-map", video])
+            .args(encoder.codec_args())
             .args(output::keep_rate(request.frame_rate));
         if request.has_audio {
             spec = spec.args(["-map", "[a]", "-c:a", "pcm_s16le"]);
@@ -1074,7 +1087,7 @@ fn filter_graph(request: &EditRequest, part: &[Span], subtitles: Option<&Path>) 
     let framed = if subtitles.is_some() { "framed" } else { "v" };
     graph.push_str(&request.settings.layout.filter("joined", framed));
     if let Some(path) = subtitles {
-        // The font lies beside the document.
+        // The fonts lie beside the document.
         let fonts = path.parent().unwrap_or(Path::new("."));
         graph.push_str(&format!(
             ";[framed]ass=filename={}:fontsdir={}[v]",

@@ -1,16 +1,36 @@
-// 9:16 (called Studio in code): crop the face-cam that is already inside the
-// video, then compose it above a centered gameplay crop in vertical 9:16.
+// 9:16 (called Studio in code): webcams cut out of a live stream or a video,
+// and its gameplay, each a box placed anywhere on a vertical 1080×1920 frame.
+//
+// Boxes are fractions: of the video for what a webcam shows, of the frame
+// for where it goes. What is under the pointer, and where a dragged box
+// goes, are asked of Rust, which keeps webcams in their picture's shape and
+// snaps edges to the frame and the other boxes.
 
 import { Theme } from "../theme.slint";
-import { UiState, SourceStateKind } from "../state.slint";
+import {
+    UiState, SourceStateKind, StudioRectView, StudioHitView, StudioDragView, AppModeKind, SettingsSection
+} from "../state.slint";
 import { PageHeader } from "../components/page-header.slint";
 import { SourceSection } from "../components/source-section.slint";
 import { Transport } from "../components/source-card.slint";
 import { ClipRange } from "../components/clip-range.slint";
 import { QualityChoice } from "../components/options.slint";
-import { ButtonStyle, ToneButton } from "../components/controls.slint";
-import { Icons } from "../components/icons.slint";
-import { LogoMark } from "../components/sidebar.slint";
+import { ButtonStyle, IconButton, ToneButton } from "../components/controls.slint";
+import { Segmented } from "../components/segmented.slint";
+import { Icon, Icons } from "../components/icons.slint";
+
+// Each webcam's colour, the same on the video and on the frame.
+global CamTone {
+    out property <[color]> tones: [#38bdf8, #fbbf24, #34d399, #f472b6];
+}
+
+// The radius of a rounded webcam whose shorter side is `side` pixels of the
+// frame, as the export draws it (studio::rounding).
+global Rounding {
+    public pure function of(side: float) -> float {
+        return min(clamp(round(side * 0.12), 10, 56), side / 2);
+    }
+}
 
 component RangeArrow inherits Rectangle {
     in property <bool> left;
@@ -81,27 +101,510 @@ component RangeBox inherits Rectangle {
     }
 }
 
+// The number of a step, and what it is.
+component StepTitle inherits HorizontalLayout {
+    in property <int> number;
+    in property <string> text;
+    in property <string> hint;
+    height: 24px;
+    spacing: 8px;
+
+    VerticalLayout {
+        alignment: center;
+        Rectangle {
+            width: 20px;
+            height: 20px;
+            border-radius: 10px;
+            background: Theme.accent-soft;
+            Text {
+                text: root.number;
+                color: Theme.accent;
+                font-size: Theme.font-xs;
+                font-weight: 800;
+            }
+        }
+    }
+    Text {
+        text: root.text;
+        color: Theme.text;
+        font-size: Theme.font;
+        font-weight: 700;
+        vertical-alignment: center;
+    }
+    Text {
+        text: root.hint;
+        color: Theme.text-faint;
+        font-size: Theme.font-xs;
+        vertical-alignment: center;
+        horizontal-stretch: 1;
+        min-width: 0px;
+        overflow: elide;
+    }
+}
+
+// A webcam's number in its colour.
+component CamBadge inherits Rectangle {
+    in property <int> number;
+    width: 16px;
+    height: 16px;
+    border-radius: 8px;
+    background: CamTone.tones[mod(root.number - 1, 4)];
+    Text {
+        text: root.number;
+        color: #0b0f14;
+        font-size: 10px;
+        font-weight: 800;
+    }
+}
+
+// One webcam of the list: pressing it works on that one; × takes it away.
+component CamChip inherits Rectangle {
+    in property <int> index;
+    in property <bool> selected;
+    in property <bool> removable;
+    // Only the number, where the row is narrow.
+    in property <bool> compact;
+    callback picked();
+    callback removed();
+    property <color> tone: CamTone.tones[mod(root.index, 4)];
+
+    height: 28px;
+    width: row.preferred-width;
+    border-radius: 14px;
+    border-width: 1px;
+    border-color: root.selected ? root.tone : Theme.border;
+    background: root.selected ? root.tone.transparentize(0.82)
+        : touch.has-hover ? Theme.surface-raised : transparent;
+    accessible-role: tab;
+    accessible-label: "Webcam " + (root.index + 1);
+    accessible-item-selected: root.selected;
+    accessible-action-default => { root.picked(); }
+
+    touch := TouchArea {
+        mouse-cursor: pointer;
+        clicked => { root.picked(); }
+    }
+
+    row := HorizontalLayout {
+        padding-left: 6px;
+        padding-right: root.removable ? 4px : (root.compact ? 6px : 10px);
+        spacing: 6px;
+
+        VerticalLayout {
+            alignment: center;
+            CamBadge { number: root.index + 1; }
+        }
+        if !root.compact: Text {
+            text: "Webcam " + (root.index + 1);
+            color: root.selected ? Theme.text : Theme.text-muted;
+            font-size: Theme.font-sm;
+            font-weight: root.selected ? 700 : 500;
+            vertical-alignment: center;
+        }
+        if root.removable: VerticalLayout {
+            alignment: center;
+            Rectangle {
+                width: 20px;
+                height: 20px;
+                border-radius: 10px;
+                background: remove.has-hover ? Theme.surface-raised : transparent;
+                accessible-role: button;
+                accessible-label: "Remove webcam " + (root.index + 1);
+                accessible-action-default => { root.removed(); }
+
+                remove := TouchArea {
+                    mouse-cursor: pointer;
+                    clicked => { root.removed(); }
+                }
+                Icon {
+                    source: Icons.close;
+                    tint: Theme.text-muted;
+                    size: 11px;
+                }
+            }
+        }
+    }
+}
+
+// A round handle on a corner of the box being worked on.
+component Knob inherits Rectangle {
+    in property <color> tone;
+    width: 10px;
+    height: 10px;
+    border-radius: 5px;
+    background: #ffffff;
+    border-width: 2px;
+    border-color: root.tone;
+}
+
+// The video, with a box for each webcam. Pressing a box selects it and
+// dragging moves it; the selected one resizes by its corners. Dragging where
+// there is no box draws the selected webcam's box anew.
+component CamPicker inherits Rectangle {
+    // The webcam being dragged, -1 none, and where its box is meanwhile.
+    out property <int> dragging: -1;
+    out property <StudioRectView> draft;
+    // 1 moving or resizing a box, 2 drawing one.
+    property <int> mode: 0;
+    property <int> handle;
+    property <StudioRectView> from;
+    property <float> press-x;
+    property <float> press-y;
+    property <bool> drew;
+    property <StudioHitView> hit;
+    property <float> reach-x: 9px / max(1px, root.width);
+    property <float> reach-y: 9px / max(1px, root.height);
+    property <StudioHitView> over: area.has-hover && root.mode == 0
+        ? UiState.studio-crop-hit(area.mouse-x / max(1px, root.width), area.mouse-y / max(1px, root.height),
+            UiState.studio-cam, root.reach-x, root.reach-y)
+        : { which: -1, handle: 0 };
+    property <int> shown-handle: root.mode == 1 ? root.handle : root.over.which >= 0 ? root.over.handle : -1;
+
+    border-radius: Theme.radius;
+    background: Theme.player-bg;
+    border-width: 1px;
+    border-color: Theme.border;
+    clip: true;
+
+    if UiState.has-frame: Image {
+        width: parent.width;
+        height: parent.height;
+        source: UiState.video-frame;
+        image-fit: contain;
+    }
+
+    if !UiState.has-frame: Text {
+        text: UiState.preview-error != "" ? "No preview: " + UiState.preview-error
+            : UiState.source.state == SourceStateKind.ready ? UiState.preview-text
+            : "Validate a live stream or open a video";
+        width: parent.width - 24px;
+        wrap: word-wrap;
+        color: Theme.text-muted;
+        font-size: Theme.font;
+        horizontal-alignment: center;
+        vertical-alignment: center;
+    }
+
+    for cam[i] in UiState.studio-cams: crop-box := Rectangle {
+        property <StudioRectView> r: root.dragging == i ? root.draft : cam.crop;
+        property <bool> selected: i == UiState.studio-cam;
+        property <color> tone: CamTone.tones[mod(i, 4)];
+        visible: UiState.has-frame;
+        x: self.r.x * root.width;
+        y: self.r.y * root.height;
+        width: self.r.width * root.width;
+        height: self.r.height * root.height;
+        background: self.tone.transparentize(self.selected ? 0.8 : 0.9);
+        border-width: self.selected ? 2px : 1px;
+        border-color: self.selected ? self.tone : self.tone.transparentize(0.25);
+
+        CamBadge {
+            x: 3px;
+            y: 3px;
+            number: i + 1;
+        }
+        if crop-box.selected: Knob { x: -5px; y: -5px; tone: crop-box.tone; }
+        if crop-box.selected: Knob { x: crop-box.width - 5px; y: -5px; tone: crop-box.tone; }
+        if crop-box.selected: Knob { x: -5px; y: crop-box.height - 5px; tone: crop-box.tone; }
+        if crop-box.selected: Knob { x: crop-box.width - 5px; y: crop-box.height - 5px; tone: crop-box.tone; }
+    }
+
+    // One area for everything, so dragging never depends on an element that
+    // moves with the pointer.
+    area := TouchArea {
+        enabled: UiState.has-frame;
+        mouse-cursor: root.mode == 2 ? crosshair
+            : root.mode == 1 && root.handle == 0 ? move
+            : root.mode == 0 && root.over.which < 0 ? crosshair
+            : root.shown-handle == 0 ? move
+            : root.shown-handle == 1 || root.shown-handle == 4 ? nwse-resize
+            : nesw-resize;
+
+        pointer-event(event) => {
+            if (event.button == PointerEventButton.left && event.kind == PointerEventKind.down) {
+                root.press-x = clamp(self.mouse-x / root.width, 0, 1);
+                root.press-y = clamp(self.mouse-y / root.height, 0, 1);
+                root.hit = UiState.studio-crop-hit(root.press-x, root.press-y, UiState.studio-cam,
+                    root.reach-x, root.reach-y);
+                root.drew = false;
+                if (root.hit.which >= 0) {
+                    UiState.studio-cam = root.hit.which;
+                    root.handle = root.hit.handle;
+                    root.from = UiState.studio-cams[root.hit.which].crop;
+                    root.draft = root.from;
+                    root.dragging = root.hit.which;
+                    root.mode = 1;
+                } else {
+                    root.draft = UiState.studio-cams[UiState.studio-cam].crop;
+                    root.dragging = UiState.studio-cam;
+                    root.mode = 2;
+                }
+            } else if (event.kind == PointerEventKind.up || event.kind == PointerEventKind.cancel) {
+                // A click on a box only selects it; one where there is none
+                // changes nothing.
+                if (event.kind == PointerEventKind.up && root.drew) {
+                    UiState.set-studio-crop(root.dragging, root.draft);
+                }
+                root.mode = 0;
+                root.dragging = -1;
+            }
+        }
+
+        moved => {
+            if (root.mode != 0) {
+                root.drew = root.drew || abs(self.mouse-x - root.press-x * root.width) > 3px
+                    || abs(self.mouse-y - root.press-y * root.height) > 3px;
+            }
+            if (root.mode == 1 && root.drew) {
+                root.draft = UiState.studio-crop-drag(root.dragging, root.handle, root.from,
+                    self.mouse-x / root.width - root.press-x, self.mouse-y / root.height - root.press-y);
+            } else if (root.mode == 2 && root.drew) {
+                root.draft = {
+                    x: min(root.press-x, clamp(self.mouse-x / root.width, 0, 1)),
+                    y: min(root.press-y, clamp(self.mouse-y / root.height, 0, 1)),
+                    width: max(abs(clamp(self.mouse-x / root.width, 0, 1) - root.press-x), 0.02),
+                    height: max(abs(clamp(self.mouse-y / root.height, 0, 1) - root.press-y), 0.02),
+                };
+            }
+        }
+    }
+}
+
+// The 9:16 frame as it will be saved: the gameplay and each webcam where it
+// goes, on black. Pressing a box selects it and dragging moves it; the
+// selected one resizes by its corners. Edges snap to the frame's edges and
+// middle and to the other boxes, and the line snapped to shows.
+component FrameCanvas inherits Rectangle {
+    // A webcam's box being changed on the video, shown here as it changes.
+    in property <int> crop-dragging: -1;
+    in property <StudioRectView> crop-draft;
+    in property <bool> rounded;
+
+    // The gameplay's box is worked on, rather than the selected webcam's.
+    property <bool> gameplay-selected: false;
+    property <int> selected: root.gameplay-selected ? -1 : UiState.studio-cam;
+    // The box being dragged, -2 none.
+    property <int> dragging: -2;
+    property <int> handle;
+    property <StudioRectView> from;
+    property <StudioDragView> draft;
+    property <float> press-x;
+    property <float> press-y;
+    property <bool> drew;
+    property <StudioHitView> hit;
+    property <float> reach-x: 9px / max(1px, root.width);
+    property <float> reach-y: 9px / max(1px, root.height);
+    property <StudioHitView> over: area.has-hover && root.dragging == -2
+        ? UiState.studio-frame-hit(area.mouse-x / max(1px, root.width), area.mouse-y / max(1px, root.height),
+            root.selected, root.reach-x, root.reach-y)
+        : { which: -2, handle: 0 };
+    property <int> shown-handle: root.dragging != -2 ? root.handle : root.over.which >= -1 ? root.over.handle : -1;
+    // One pixel of the frame.
+    property <length> unit: root.width / 1080;
+    property <StudioRectView> game: root.dragging == -1 ? root.draft.place : UiState.studio-gameplay;
+    property <StudioRectView> chosen: root.selected == -1 ? root.game
+        : root.dragging == root.selected ? root.draft.place
+        : UiState.studio-cams[root.selected].place;
+    property <color> chosen-tone: root.selected == -1 ? #ffffff : CamTone.tones[mod(root.selected, 4)];
+
+    background: #000000;
+    border-radius: Theme.radius;
+    border-width: 1px;
+    border-color: Theme.border;
+    clip: true;
+    accessible-role: image;
+    accessible-label: "The 9:16 frame";
+
+    // The gameplay fills its box, cut at the sides or top as needed.
+    Rectangle {
+        x: root.game.x * root.width;
+        y: root.game.y * root.height;
+        width: root.game.width * root.width;
+        height: root.game.height * root.height;
+        background: #161a22;
+        clip: true;
+
+        if UiState.has-frame: Image {
+            height: max(parent.height, parent.width / UiState.video-aspect);
+            width: self.height * UiState.video-aspect;
+            x: (parent.width - self.width) / 2;
+            y: (parent.height - self.height) / 2;
+            source: UiState.video-frame;
+            image-fit: fill;
+        }
+        if !UiState.has-frame: Text {
+            text: "GAMEPLAY";
+            color: #8a93a6;
+            font-size: 9px;
+            font-weight: 800;
+        }
+    }
+
+    // Each webcam over it, later ones over earlier ones.
+    for cam[i] in UiState.studio-cams: cam-box := Rectangle {
+        property <StudioRectView> p: root.dragging == i ? root.draft.place : cam.place;
+        property <StudioRectView> crop: root.crop-dragging == i ? root.crop-draft : cam.crop;
+        x: self.p.x * root.width;
+        y: self.p.y * root.height;
+        width: self.p.width * root.width;
+        height: self.p.height * root.height;
+        border-radius: root.rounded
+            ? Rounding.of(min(self.p.width * 1080, self.p.height * 1920)) * root.unit : 0px;
+        background: #232833;
+        clip: true;
+
+        if UiState.has-frame: Image {
+            // The whole picture, large enough that the webcam's part covers
+            // the box, its middle in the middle.
+            width: max(cam-box.width / max(cam-box.crop.width, 0.001),
+                cam-box.height * UiState.video-aspect / max(cam-box.crop.height, 0.001));
+            height: self.width / UiState.video-aspect;
+            x: cam-box.width / 2 - (cam-box.crop.x + cam-box.crop.width / 2) * self.width;
+            y: cam-box.height / 2 - (cam-box.crop.y + cam-box.crop.height / 2) * self.height;
+            source: UiState.video-frame;
+            image-fit: fill;
+        }
+        if !UiState.has-frame: Text {
+            text: "WEBCAM " + (i + 1);
+            color: #8a93a6;
+            font-size: 9px;
+            font-weight: 800;
+        }
+    }
+
+    // Outlines over everything, so a covered box still shows where it is.
+    for cam[i] in UiState.studio-cams: Rectangle {
+        property <StudioRectView> p: root.dragging == i ? root.draft.place : cam.place;
+        x: self.p.x * root.width;
+        y: self.p.y * root.height;
+        width: self.p.width * root.width;
+        height: self.p.height * root.height;
+        border-radius: root.rounded
+            ? Rounding.of(min(self.p.width * 1080, self.p.height * 1920)) * root.unit : 0px;
+        border-width: i == root.selected ? 2px : 1px;
+        border-color: CamTone.tones[mod(i, 4)].transparentize(i == root.selected ? 0 : 0.35);
+
+        CamBadge {
+            x: 4px;
+            y: 4px;
+            number: i + 1;
+        }
+    }
+    if root.selected == -1: Rectangle {
+        x: root.game.x * root.width;
+        y: root.game.y * root.height;
+        width: root.game.width * root.width;
+        height: root.game.height * root.height;
+        border-width: 2px;
+        border-color: #ffffff;
+    }
+
+    // The lines a dragged box snapped to.
+    if root.dragging != -2 && root.draft.guide-x >= 0: Rectangle {
+        x: root.draft.guide-x * root.width - 0.5px;
+        y: 0;
+        width: 1px;
+        height: root.height;
+        background: #ff3ea5;
+    }
+    if root.dragging != -2 && root.draft.guide-y >= 0: Rectangle {
+        x: 0;
+        y: root.draft.guide-y * root.height - 0.5px;
+        width: root.width;
+        height: 1px;
+        background: #ff3ea5;
+    }
+
+    // The corners of the box being worked on.
+    Knob { x: root.chosen.x * root.width - 5px; y: root.chosen.y * root.height - 5px; tone: root.chosen-tone; }
+    Knob { x: (root.chosen.x + root.chosen.width) * root.width - 5px; y: root.chosen.y * root.height - 5px; tone: root.chosen-tone; }
+    Knob { x: root.chosen.x * root.width - 5px; y: (root.chosen.y + root.chosen.height) * root.height - 5px; tone: root.chosen-tone; }
+    Knob { x: (root.chosen.x + root.chosen.width) * root.width - 5px; y: (root.chosen.y + root.chosen.height) * root.height - 5px; tone: root.chosen-tone; }
+
+    // While dragging: what and how large, in pixels of the clip.
+    if root.dragging != -2 && root.drew: Rectangle {
+        x: (root.width - self.width) / 2;
+        y: 8px;
+        width: size-text.preferred-width + 14px;
+        height: 20px;
+        border-radius: 10px;
+        background: #000000b0;
+        size-text := Text {
+            text: (root.dragging == -1 ? "Gameplay" : "Webcam " + (root.dragging + 1)) + " · "
+                + round(root.draft.place.width * 1080) + " × " + round(root.draft.place.height * 1920);
+            color: #ffffff;
+            font-size: 10px;
+            font-weight: 700;
+        }
+    }
+
+    area := TouchArea {
+        mouse-cursor: root.dragging != -2 && root.handle == 0 ? move
+            : root.shown-handle == -1 ? default
+            : root.shown-handle == 0 ? move
+            : root.shown-handle == 1 || root.shown-handle == 4 ? nwse-resize
+            : nesw-resize;
+
+        pointer-event(event) => {
+            if (event.button == PointerEventButton.left && event.kind == PointerEventKind.down) {
+                root.press-x = self.mouse-x / root.width;
+                root.press-y = self.mouse-y / root.height;
+                root.hit = UiState.studio-frame-hit(root.press-x, root.press-y, root.selected,
+                    root.reach-x, root.reach-y);
+                root.drew = false;
+                if (root.hit.which >= -1) {
+                    if (root.hit.which >= 0) {
+                        UiState.studio-cam = root.hit.which;
+                        root.gameplay-selected = false;
+                    } else {
+                        root.gameplay-selected = true;
+                    }
+                    root.handle = root.hit.handle;
+                    root.from = root.hit.which == -1 ? UiState.studio-gameplay
+                        : UiState.studio-cams[root.hit.which].place;
+                    root.draft = { place: root.from, guide-x: -1, guide-y: -1 };
+                    root.dragging = root.hit.which;
+                }
+            } else if (event.kind == PointerEventKind.up || event.kind == PointerEventKind.cancel) {
+                // A click only selects.
+                if (event.kind == PointerEventKind.up && root.dragging != -2 && root.drew) {
+                    UiState.place-studio-box(root.dragging, root.draft.place);
+                }
+                root.dragging = -2;
+            }
+        }
+
+        moved => {
+            if (root.dragging != -2) {
+                root.drew = root.drew || abs(self.mouse-x - root.press-x * root.width) > 2px
+                    || abs(self.mouse-y - root.press-y * root.height) > 2px;
+                if (root.drew) {
+                    root.draft = UiState.studio-frame-drag(root.dragging, root.handle, root.from,
+                        self.mouse-x / root.width - root.press-x, self.mouse-y / root.height - root.press-y,
+                        root.reach-x, root.reach-y);
+                }
+            }
+        }
+    }
+}
+
 export component StudioPage inherits VerticalLayout {
     in property <length> preview-width: 640px;
     in property <length> preview-height: 260px;
     // A finished video: any part of it can be taken.
     property <bool> fixed: UiState.source.state == SourceStateKind.ready && !UiState.source.live;
+    property <bool> remote: UiState.source.state == SourceStateKind.ready && !UiState.source.is-local;
+    property <bool> notes: root.remote || UiState.crop-error != "";
     property <length> picture-width: min(self.preview-width, self.preview-height * UiState.video-aspect);
+    property <length> picture-height: self.picture-width / UiState.video-aspect;
+    // The frame's column is as tall as the picture's: its title, the frame
+    // and the layouts beside the title, the webcams, the picture and what is
+    // under it.
+    property <length> frame-height: root.picture-height + 2px
+        + (UiState.playback.loaded ? 32px : 0px) + (root.notes ? 38px : 0px) + (root.fixed ? 0px : 42px);
+    property <length> frame-width: root.frame-height * 9 / 16;
+    property <bool> compact: root.picture-width < 560px;
     horizontal-stretch: 1;
-
-    // Local draft geometry keeps dragging responsive. Rust receives the
-    // normalized rectangle when the pointer is released.
-    property <int> edit-mode: 0; // 0 idle, 1 create, 2 move, 3 TL, 4 TR, 5 BL, 6 BR
-    property <float> draft-x: 0.02;
-    property <float> draft-y: 0.02;
-    property <float> draft-w: 0.24;
-    property <float> draft-h: 0.30;
-    property <float> start-x: 0.02;
-    property <float> start-y: 0.02;
-    property <float> start-w: 0.24;
-    property <float> start-h: 0.30;
-    property <float> pointer-start-x: 0.0;
-    property <float> pointer-start-y: 0.0;
 
     padding-left: 20px;
     padding-right: 20px;
@@ -112,7 +615,7 @@ export component StudioPage inherits VerticalLayout {
 
     PageHeader {
         title: "9:16";
-        subtitle: "Select the streamer's webcam in a live stream or a video, then build a vertical 9:16 clip.";
+        subtitle: "Pick the webcams in a live stream or a video, arrange them with the gameplay, and save a vertical clip.";
     }
 
     SourceSection { horizontal-stretch: 1; }
@@ -123,314 +626,67 @@ export component StudioPage inherits VerticalLayout {
         alignment: center;
 
         VerticalLayout {
-            spacing: 6px;
+            spacing: 8px;
             width: root.picture-width;
             horizontal-stretch: 0;
 
-            Text {
-                text: "1. Select webcam area";
-                color: Theme.text;
-                font-size: Theme.font;
-                font-weight: 700;
+            StepTitle {
+                number: 1;
+                text: "Pick the webcams";
+                hint: root.compact ? "" : "Drag on the video to draw the selected webcam";
             }
 
             HorizontalLayout {
-                alignment: center;
-                horizontal-stretch: 1;
+                height: 30px;
+                spacing: 6px;
 
-                preview := Rectangle {
+                for cam[i] in UiState.studio-cams: VerticalLayout {
+                    alignment: center;
+                    CamChip {
+                        index: i;
+                        selected: i == UiState.studio-cam;
+                        removable: UiState.studio-cams.length > 1;
+                        compact: root.compact;
+                        picked => { UiState.studio-cam = i; }
+                        removed => { UiState.remove-studio-cam(i); }
+                    }
+                }
+                if UiState.studio-can-add-cam: VerticalLayout {
+                    alignment: center;
+                    ToneButton {
+                        text: root.compact ? "Add" : "Add webcam";
+                        accessible-label: "Add webcam";
+                        icon: Icons.plus;
+                        button-style: ButtonStyle.soft;
+                        button-height: 28px;
+                        clicked => { UiState.add-studio-cam(); }
+                    }
+                }
+                Rectangle { horizontal-stretch: 1; }
+                VerticalLayout {
+                    alignment: center;
+                    ToneButton {
+                        text: "Adjust";
+                        accessible-label: "Adjust webcam " + (UiState.studio-cam + 1);
+                        icon: Icons.zoom-in;
+                        button-style: ButtonStyle.outline;
+                        button-height: 28px;
+                        enabled: UiState.has-frame;
+                        clicked => { UiState.capture-crop-still(); }
+                    }
+                }
+            }
+
+            preview := CamPicker {
                 width: root.picture-width;
-                height: self.width / UiState.video-aspect;
-                border-radius: Theme.radius;
-                background: Theme.player-bg;
-                border-width: 1px;
-                border-color: Theme.border;
-                clip: true;
-
-                if UiState.has-frame: Image {
-                    width: parent.width;
-                    height: parent.height;
-                    source: UiState.video-frame;
-                    image-fit: contain;
-                }
-
-                if !UiState.has-frame: Text {
-                    text: UiState.preview-error != "" ? "No preview: " + UiState.preview-error
-                        : UiState.source.state == SourceStateKind.ready ? UiState.preview-text
-                        : "Validate a live stream or open a video";
-                    width: parent.width - 24px;
-                    wrap: word-wrap;
-                    color: Theme.text-muted;
-                    font-size: Theme.font;
-                    horizontal-alignment: center;
-                    vertical-alignment: center;
-                }
-
-                // Drag empty preview space to create a fresh crop.
-                create-area := TouchArea {
-                    enabled: UiState.has-frame;
-                    mouse-cursor: crosshair;
-
-                    pointer-event(event) => {
-                        if (event.kind == PointerEventKind.down && event.button == PointerEventButton.left) {
-                            root.edit-mode = 1;
-                            root.pointer-start-x = clamp(self.mouse-x / self.width, 0, 1);
-                            root.pointer-start-y = clamp(self.mouse-y / self.height, 0, 1);
-                            root.draft-x = root.pointer-start-x;
-                            root.draft-y = root.pointer-start-y;
-                            root.draft-w = 0.02;
-                            root.draft-h = 0.02;
-                        } else if (event.kind == PointerEventKind.up && event.button == PointerEventButton.left && root.edit-mode == 1) {
-                            UiState.set-studio-crop(root.draft-x, root.draft-y, root.draft-w, root.draft-h);
-                            root.edit-mode = 0;
-                        }
-                    }
-
-                    moved => {
-                        if (self.pressed && root.edit-mode == 1) {
-                            root.draft-x = min(root.pointer-start-x, clamp(self.mouse-x / self.width, 0, 1));
-                            root.draft-y = min(root.pointer-start-y, clamp(self.mouse-y / self.height, 0, 1));
-                            root.draft-w = max(
-                                max(root.pointer-start-x, clamp(self.mouse-x / self.width, 0, 1))
-                                    - min(root.pointer-start-x, clamp(self.mouse-x / self.width, 0, 1)),
-                                0.02
-                            );
-                            root.draft-h = max(
-                                max(root.pointer-start-y, clamp(self.mouse-y / self.height, 0, 1))
-                                    - min(root.pointer-start-y, clamp(self.mouse-y / self.height, 0, 1)),
-                                0.02
-                            );
-                            root.draft-w = min(root.draft-w, 1.0 - root.draft-x);
-                            root.draft-h = min(root.draft-h, 1.0 - root.draft-y);
-                        }
-                    }
-                }
-
-                if UiState.has-frame: crop-box := Rectangle {
-                    x: (root.edit-mode == 0 ? UiState.studio-crop-x : root.draft-x) * preview.width;
-                    y: (root.edit-mode == 0 ? UiState.studio-crop-y : root.draft-y) * preview.height;
-                    width: (root.edit-mode == 0 ? UiState.studio-crop-width : root.draft-w) * preview.width;
-                    height: (root.edit-mode == 0 ? UiState.studio-crop-height : root.draft-h) * preview.height;
-                    background: Theme.accent.transparentize(0.84);
-                    border-width: 2px;
-                    border-color: Theme.accent;
-
-                    Text {
-                        text: "WEBCAM";
-                        color: Theme.text;
-                        font-size: 10px;
-                        font-weight: 800;
-                    }
-
-                    // Drag inside the rectangle to move it.
-                    move-area := TouchArea {
-                        mouse-cursor: move;
-
-                        pointer-event(event) => {
-                            if (event.kind == PointerEventKind.down && event.button == PointerEventButton.left) {
-                                root.edit-mode = 2;
-                                root.start-x = UiState.studio-crop-x;
-                                root.start-y = UiState.studio-crop-y;
-                                root.start-w = UiState.studio-crop-width;
-                                root.start-h = UiState.studio-crop-height;
-                                root.draft-x = root.start-x;
-                                root.draft-y = root.start-y;
-                                root.draft-w = root.start-w;
-                                root.draft-h = root.start-h;
-                                root.pointer-start-x = (crop-box.x + self.mouse-x) / preview.width;
-                                root.pointer-start-y = (crop-box.y + self.mouse-y) / preview.height;
-                            } else if (event.kind == PointerEventKind.up && event.button == PointerEventButton.left && root.edit-mode == 2) {
-                                UiState.set-studio-crop(root.draft-x, root.draft-y, root.draft-w, root.draft-h);
-                                root.edit-mode = 0;
-                            }
-                        }
-
-                        moved => {
-                            if (self.pressed && root.edit-mode == 2) {
-                                root.draft-x = clamp(
-                                    root.start-x + (crop-box.x + self.mouse-x) / preview.width - root.pointer-start-x,
-                                    0,
-                                    1.0 - root.start-w
-                                );
-                                root.draft-y = clamp(
-                                    root.start-y + (crop-box.y + self.mouse-y) / preview.height - root.pointer-start-y,
-                                    0,
-                                    1.0 - root.start-h
-                                );
-                            }
-                        }
-                    }
-
-                    // Visible corner handles.
-                    Rectangle { x: -5px; y: -5px; width: 10px; height: 10px; border-radius: 2px; background: Theme.accent; }
-                    Rectangle { x: parent.width - 5px; y: -5px; width: 10px; height: 10px; border-radius: 2px; background: Theme.accent; }
-                    Rectangle { x: -5px; y: parent.height - 5px; width: 10px; height: 10px; border-radius: 2px; background: Theme.accent; }
-                    Rectangle { x: parent.width - 5px; y: parent.height - 5px; width: 10px; height: 10px; border-radius: 2px; background: Theme.accent; }
-
-                    // Top-left resize.
-                    tl := TouchArea {
-                        x: -8px; y: -8px; width: 16px; height: 16px;
-                        mouse-cursor: nwse-resize;
-                        pointer-event(event) => {
-                            if (event.kind == PointerEventKind.down && event.button == PointerEventButton.left) {
-                                root.edit-mode = 3;
-                                root.start-x = UiState.studio-crop-x;
-                                root.start-y = UiState.studio-crop-y;
-                                root.start-w = UiState.studio-crop-width;
-                                root.start-h = UiState.studio-crop-height;
-                                root.draft-x = root.start-x;
-                                root.draft-y = root.start-y;
-                                root.draft-w = root.start-w;
-                                root.draft-h = root.start-h;
-                            } else if (event.kind == PointerEventKind.up && event.button == PointerEventButton.left && root.edit-mode == 3) {
-                                UiState.set-studio-crop(root.draft-x, root.draft-y, root.draft-w, root.draft-h);
-                                root.edit-mode = 0;
-                            }
-                        }
-                        moved => {
-                            if (self.pressed && root.edit-mode == 3) {
-                                root.draft-x = clamp(
-                                    (crop-box.x + tl.x + self.mouse-x) / preview.width,
-                                    0,
-                                    root.start-x + root.start-w - 0.02
-                                );
-                                root.draft-y = clamp(
-                                    (crop-box.y + tl.y + self.mouse-y) / preview.height,
-                                    0,
-                                    root.start-y + root.start-h - 0.02
-                                );
-                                root.draft-w = root.start-x + root.start-w - root.draft-x;
-                                root.draft-h = root.start-y + root.start-h - root.draft-y;
-                            }
-                        }
-                    }
-
-                    // Top-right resize.
-                    tr := TouchArea {
-                        x: parent.width - 8px; y: -8px; width: 16px; height: 16px;
-                        mouse-cursor: nesw-resize;
-                        pointer-event(event) => {
-                            if (event.kind == PointerEventKind.down && event.button == PointerEventButton.left) {
-                                root.edit-mode = 4;
-                                root.start-x = UiState.studio-crop-x;
-                                root.start-y = UiState.studio-crop-y;
-                                root.start-w = UiState.studio-crop-width;
-                                root.start-h = UiState.studio-crop-height;
-                                root.draft-x = root.start-x;
-                                root.draft-y = root.start-y;
-                                root.draft-w = root.start-w;
-                                root.draft-h = root.start-h;
-                            } else if (event.kind == PointerEventKind.up && event.button == PointerEventButton.left && root.edit-mode == 4) {
-                                UiState.set-studio-crop(root.draft-x, root.draft-y, root.draft-w, root.draft-h);
-                                root.edit-mode = 0;
-                            }
-                        }
-                        moved => {
-                            if (self.pressed && root.edit-mode == 4) {
-                                root.draft-y = clamp(
-                                    (crop-box.y + tr.y + self.mouse-y) / preview.height,
-                                    0,
-                                    root.start-y + root.start-h - 0.02
-                                );
-                                root.draft-w = clamp(
-                                    (crop-box.x + tr.x + self.mouse-x) / preview.width - root.start-x,
-                                    0.02,
-                                    1.0 - root.start-x
-                                );
-                                root.draft-h = root.start-y + root.start-h - root.draft-y;
-                            }
-                        }
-                    }
-
-                    // Bottom-left resize.
-                    bl := TouchArea {
-                        x: -8px; y: parent.height - 8px; width: 16px; height: 16px;
-                        mouse-cursor: nesw-resize;
-                        pointer-event(event) => {
-                            if (event.kind == PointerEventKind.down && event.button == PointerEventButton.left) {
-                                root.edit-mode = 5;
-                                root.start-x = UiState.studio-crop-x;
-                                root.start-y = UiState.studio-crop-y;
-                                root.start-w = UiState.studio-crop-width;
-                                root.start-h = UiState.studio-crop-height;
-                                root.draft-x = root.start-x;
-                                root.draft-y = root.start-y;
-                                root.draft-w = root.start-w;
-                                root.draft-h = root.start-h;
-                            } else if (event.kind == PointerEventKind.up && event.button == PointerEventButton.left && root.edit-mode == 5) {
-                                UiState.set-studio-crop(root.draft-x, root.draft-y, root.draft-w, root.draft-h);
-                                root.edit-mode = 0;
-                            }
-                        }
-                        moved => {
-                            if (self.pressed && root.edit-mode == 5) {
-                                root.draft-x = clamp(
-                                    (crop-box.x + bl.x + self.mouse-x) / preview.width,
-                                    0,
-                                    root.start-x + root.start-w - 0.02
-                                );
-                                root.draft-w = root.start-x + root.start-w - root.draft-x;
-                                root.draft-h = clamp(
-                                    (crop-box.y + bl.y + self.mouse-y) / preview.height - root.start-y,
-                                    0.02,
-                                    1.0 - root.start-y
-                                );
-                            }
-                        }
-                    }
-
-                    // Bottom-right resize.
-                    br := TouchArea {
-                        x: parent.width - 8px; y: parent.height - 8px; width: 16px; height: 16px;
-                        mouse-cursor: nwse-resize;
-                        pointer-event(event) => {
-                            if (event.kind == PointerEventKind.down && event.button == PointerEventButton.left) {
-                                root.edit-mode = 6;
-                                root.start-x = UiState.studio-crop-x;
-                                root.start-y = UiState.studio-crop-y;
-                                root.start-w = UiState.studio-crop-width;
-                                root.start-h = UiState.studio-crop-height;
-                                root.draft-x = root.start-x;
-                                root.draft-y = root.start-y;
-                                root.draft-w = root.start-w;
-                                root.draft-h = root.start-h;
-                            } else if (event.kind == PointerEventKind.up && event.button == PointerEventButton.left && root.edit-mode == 6) {
-                                UiState.set-studio-crop(root.draft-x, root.draft-y, root.draft-w, root.draft-h);
-                                root.edit-mode = 0;
-                            }
-                        }
-                        moved => {
-                            if (self.pressed && root.edit-mode == 6) {
-                                root.draft-w = clamp(
-                                    (crop-box.x + br.x + self.mouse-x) / preview.width - root.start-x,
-                                    0.02,
-                                    1.0 - root.start-x
-                                );
-                                root.draft-h = clamp(
-                                    (crop-box.y + br.y + self.mouse-y) / preview.height - root.start-y,
-                                    0.02,
-                                    1.0 - root.start-y
-                                );
-                            }
-                        }
-                    }
-                }
-                }
+                height: root.picture-height;
             }
 
             if UiState.playback.loaded: Transport { }
 
-            HorizontalLayout {
+            if root.notes: HorizontalLayout {
+                height: 30px;
                 spacing: 8px;
-
-                ToneButton {
-                    text: "Adjust webcam";
-                    icon: Icons.clip;
-                    button-style: ButtonStyle.soft;
-                    button-height: 30px;
-                    enabled: UiState.has-frame;
-                    clicked => { UiState.capture-crop-still(); }
-                }
 
                 Text {
                     text: UiState.crop-error;
@@ -441,26 +697,25 @@ export component StudioPage inherits VerticalLayout {
                     min-width: 0px;
                     overflow: elide;
                 }
-
-                if UiState.source.state == SourceStateKind.ready && !UiState.source.is-local: VerticalLayout {
+                if root.remote: VerticalLayout {
                     alignment: center;
                     QualityChoice { live: UiState.source.live; }
                 }
             }
 
             if !root.fixed: HorizontalLayout {
-                spacing: 6px;
+                spacing: 8px;
+                height: 34px;
 
-                Text {
-                    text: "2. Choose recent range";
-                    color: Theme.text;
-                    font-size: Theme.font;
-                    font-weight: 700;
-                    vertical-alignment: center;
+                StepTitle {
+                    number: 3;
+                    text: root.compact ? "Range" : "Choose the recent range";
+                    horizontal-stretch: 0;
                 }
-
-                RangeBox { }
-
+                VerticalLayout {
+                    alignment: center;
+                    RangeBox { }
+                }
                 Text {
                     text: UiState.studio-range-note;
                     color: Theme.text-muted;
@@ -473,136 +728,42 @@ export component StudioPage inherits VerticalLayout {
             }
         }
 
-        format-preview := Rectangle {
-            // As tall as the picture and what is under it.
-            height: root.picture-width / UiState.video-aspect + 60px
-                + (UiState.playback.loaded ? 30px : 0px) + (root.fixed ? 0px : 40px);
-            width: self.height * 9.0 / 16.0;
-            border-radius: Theme.radius;
-            background: Theme.player-bg;
-            border-width: 1px;
-            border-color: Theme.border;
-            clip: true;
+        VerticalLayout {
+            spacing: 8px;
+            width: root.frame-width;
+            horizontal-stretch: 0;
 
-            VerticalLayout {
-                spacing: 0px;
-
-                webcam-preview := Rectangle {
-                    vertical-stretch: 1;
-                    background: #000000;
-                    clip: true;
-                    property <float> crop-aspect:
-                        (UiState.studio-crop-width * UiState.video-aspect)
-                        / max(UiState.studio-crop-height, 0.001);
-                    property <length> fitted-width:
-                        min(self.width, self.height * self.crop-aspect);
-                    property <length> fitted-height:
-                        min(self.height, self.width / self.crop-aspect);
-
-                    if UiState.has-frame: crop-viewport := Rectangle {
-                        x: (parent.width - self.width) / 2;
-                        y: (parent.height - self.height) / 2;
-                        width: webcam-preview.fitted-width;
-                        height: webcam-preview.fitted-height;
-                        clip: true;
-
-                        Image {
-                            width: parent.width / max(UiState.studio-crop-width, 0.02);
-                            height: parent.height / max(UiState.studio-crop-height, 0.02);
-                            x: -UiState.studio-crop-x * self.width;
-                            y: -UiState.studio-crop-y * self.height;
-                            source: UiState.video-frame;
-                            image-fit: fill;
-                        }
-                    }
-
-                    if !UiState.has-frame: Text {
-                        text: "WEBCAM CROP";
-                        color: Theme.text-muted;
-                        font-size: 9px;
-                        font-weight: 800;
-                    }
-
-                    // Both names, placed as names_ass draws them (1080 wide).
-                    property <length> unit: self.width / 1080;
-                    if UiState.username != "": Rectangle {
-                        Text {
-                            x: 56 * webcam-preview.unit - self.width / 2;
-                            y: (parent.height - self.height) / 2;
-                            width: parent.height * 0.94;
-                            height: 80 * webcam-preview.unit;
-                            text: UiState.username;
-                            color: #ffffff;
-                            font-size: 46 * webcam-preview.unit;
-                            font-weight: 700;
-                            horizontal-alignment: center;
-                            vertical-alignment: center;
-                            overflow: elide;
-                            transform-rotation: -90deg;
-                        }
-                        // The tile in the export's one colour.
-                        LogoMark {
-                            x: 992 * webcam-preview.unit;
-                            y: 118 * webcam-preview.unit;
-                            size: 64 * webcam-preview.unit;
-                            background: #636ff6;
-                            border-radius: self.size * 14 / 64;
-                            border-width: 0px;
-                        }
-                        Text {
-                            x: 1024 * webcam-preview.unit - self.width / 2;
-                            y: 284 * webcam-preview.unit - self.height / 2;
-                            width: 300 * webcam-preview.unit;
-                            height: 80 * webcam-preview.unit;
-                            text: "Cliptera";
-                            color: #ffffff;
-                            font-size: 46 * webcam-preview.unit;
-                            font-weight: 700;
-                            horizontal-alignment: center;
-                            vertical-alignment: center;
-                            transform-rotation: 90deg;
-                        }
-                    }
-                }
-
-                gameplay-preview := Rectangle {
-                    vertical-stretch: 3;
-                    background: #000000;
-                    clip: true;
-
-                    if UiState.has-frame: Image {
-                        // 16:9 source scaled by height, then centered. This
-                        // mirrors the FFmpeg gameplay crop used for export.
-                        height: max(parent.height,parent.width / UiState.video-aspect);
-                        width: self.height * UiState.video-aspect;
-                        y: (parent.height - self.height) / 2;
-                        x: (parent.width - self.width) / 2;
-                        source: UiState.video-frame;
-                        image-fit: fill;
-                    }
-
-                    if !UiState.has-frame: Text {
-                        text: format-preview.width < 150px ? "GAMEPLAY" : "CENTERED GAMEPLAY";
-                        color: Theme.text-muted;
-                        font-size: 9px;
-                        font-weight: 800;
-                    }
-                }
+            StepTitle {
+                number: 2;
+                text: root.frame-width < 210px ? "Arrange" : "Arrange the clip";
             }
 
-            Rectangle {
-                x: 8px;
-                // The names take the top.
-                y: parent.height - self.height - 8px;
-                width: format-label.preferred-width + 12px;
-                height: 20px;
-                border-radius: 10px;
-                background: Theme.accent.transparentize(0.15);
-                format-label := Text {
-                    text: format-preview.width < 150px ? "9:16" : "9:16 · 1080×1920";
-                    color: Theme.text-on-accent;
-                    font-size: 9px;
-                    font-weight: 800;
+            format-preview := FrameCanvas {
+                width: root.frame-width;
+                height: root.frame-height;
+                crop-dragging: preview.dragging;
+                crop-draft: preview.draft;
+                rounded: UiState.studio-rounded;
+            }
+
+            HorizontalLayout {
+                spacing: 6px;
+                Segmented {
+                    options: ["Split", "Overlay"];
+                    selected: UiState.studio-arrangement;
+                    segment-width: (root.frame-width - 28px - 6px - 6px) / 2;
+                    accessible-label: "Layout";
+                    activated(i) => { UiState.arrange-studio(i); }
+                }
+                // Webcam corners are in Settings → 9:16.
+                IconButton {
+                    icon: Icons.settings;
+                    label: "9:16 settings";
+                    size: 28px;
+                    clicked => {
+                        UiState.settings-section = SettingsSection.studio;
+                        UiState.set-mode(AppModeKind.settings);
+                    }
                 }
             }
         }

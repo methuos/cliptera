@@ -7,7 +7,10 @@
 use std::path::PathBuf;
 
 use super::editor::EditAction;
-use crate::domain::{AutoEditSettings, RenderMode, ThemeMode, Timecode, VideoQuality};
+use crate::domain::{
+    Arrangement, AutoEditSettings, EditSettings, Place, RenderMode, StudioBox, StudioCrop,
+    StudioSettings, SubtitleSettings, ThemeMode, Timecode, VideoQuality,
+};
 use crate::services::background::ServiceEvent;
 
 use super::state::AppMode;
@@ -18,10 +21,6 @@ use super::state::AppMode;
 #[derive(Debug, Clone, PartialEq)]
 pub enum Action {
     SetTheme(ThemeMode),
-    /// From the welcome screen; empty removes the name.
-    SetUsername(String),
-    /// The welcome screen was closed without changing the name.
-    SkipUsername,
     SetDefaultRenderMode(RenderMode),
     SetVideoQuality(VideoQuality),
     SetAudioOnly(bool),
@@ -44,7 +43,7 @@ pub enum Action {
     OpenDroppedFiles(Vec<PathBuf>),
     /// Background work reported a result.
     Service(ServiceEvent),
-    /// Switch between Clip / Download / Record / 9:16 / Auto Cut / Edit.
+    /// Switch between Clip / Download / Record / 9:16 / Convey / Edit.
     SetMode(AppMode),
     /// The Source URL text changed. Detection is offline and immediate.
     UrlEdited(String),
@@ -59,13 +58,29 @@ pub enum Action {
     StartDownload,
     StartRecording,
     CancelOnlineOperation,
-    /// Selects the streamer webcam/face-cam rectangle from the watched frame.
+    /// The part of the watched video webcam `cam` is, as fractions of the
+    /// frame.
     SetStudioCrop {
-        x: f32,
-        y: f32,
-        width: f32,
-        height: f32,
+        cam: usize,
+        crop: StudioCrop,
     },
+    /// A box of the 9:16 frame moved or resized by hand.
+    PlaceStudioBox {
+        which: StudioBox,
+        place: Place,
+    },
+    AddStudioCam,
+    RemoveStudioCam(usize),
+    /// Lays the 9:16 frame out in a ready-made way.
+    ArrangeStudio(Arrangement),
+    /// The watched video's width over its height, from its pictures.
+    SetStudioSourceAspect(f32),
+    /// Settings → 9:16.
+    SetStudioSettings(StudioSettings),
+    /// Settings → Edit.
+    SetEditSettings(EditSettings),
+    /// Settings → Convey.
+    SetSubtitleSettings(SubtitleSettings),
     /// The next longer (`true`) or shorter Studio range.
     StepStudioRange(bool),
     /// Saves the latest live seconds, as long as the Studio range, as a 9:16
@@ -75,6 +90,8 @@ pub enum Action {
     SetOutputDirectory(Option<PathBuf>),
     /// Video is decoded on the graphics card where it can be (`true`).
     SetHardwareDecoding(bool),
+    /// Exports encode video on the graphics card where it can (`true`).
+    SetHardwareEncoding(bool),
     /// The optional output file name changed.
     OutputNameEdited(String),
     /// Plays, or pauses if playing. Restarts from the beginning at the end.
@@ -91,23 +108,12 @@ pub enum Action {
     /// Handle drag; a fraction (0..1) of the active source's duration.
     SetSelectionStartFraction(f32),
     SetSelectionEndFraction(f32),
-    /// Typed into the exact-time fields.
-    SelectionStartEdited(String),
-    SelectionEndEdited(String),
-    /// What an exact-time field holds while it is being typed.
-    SelectionTyped {
-        text: String,
-        start: bool,
-    },
-    /// The keyboard left an exact-time field.
-    SelectionFieldLeft {
-        start: bool,
-    },
     /// Loads an online preview again that failed.
     RetryPreview,
-    /// Keyboard `I`: set the selection start to the current playback position.
+    /// Start here (keyboard `I`): the Clip Range starts at the playhead. A
+    /// live stream has no Clip Range.
     MarkSelectionStart,
-    /// Keyboard `O`: set the selection end to the current playback position.
+    /// End here (keyboard `O`): the Clip Range ends at the playhead.
     MarkSelectionEnd,
     /// Select the trailing N seconds ending at the current playhead. This is
     /// optimized for creator workflows where an event just happened.
@@ -138,7 +144,7 @@ pub enum Action {
         line: usize,
         text: String,
     },
-    /// What the Real words box holds: the subtitles say exactly these words,
+    /// What the Lyrics box holds: the subtitles say exactly these words,
     /// timed by the voice. Empty, they say what was heard.
     SetRealText(String),
     CancelAutoEdit,
@@ -189,7 +195,7 @@ pub enum Update {
     Selection,
     /// The active render changed.
     Render,
-    /// Auto Cut state.
+    /// Convey state.
     Auto,
     /// Edit: anything but the playhead.
     Edit,

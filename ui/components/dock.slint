@@ -159,7 +159,7 @@ component AutoActions inherits HorizontalLayout {
     spacing: 8px;
     ToneButton {
         text: UiState.auto-options.cut == 2 ? "Save with subtitles"
-            : UiState.auto-options.cut == 1 ? "Cut video" : "Auto cut";
+            : UiState.auto-options.cut == 1 ? "Cut video" : "Cut pauses";
         icon: Icons.auto;
         tone: Theme.mode-auto;
         enabled: UiState.auto-can-start;
@@ -172,9 +172,11 @@ component AutoActions inherits HorizontalLayout {
         button-style: ButtonStyle.soft;
         clicked => { UiState.auto-cancel(); }
     }
-    // Subtitles to check before cutting.
+    // Subtitles to check before cutting. Narrow windows have room for a
+    // word on each button.
     if UiState.auto-check == SubtitleCheck.unwritten && !UiState.auto-busy: ToneButton {
-        text: "Write subtitles";
+        text: Metrics.wide ? "Write subtitles" : "Write";
+        accessible-label: "Write subtitles";
         icon: Icons.text;
         tone: Theme.mode-auto;
         button-style: ButtonStyle.outline;
@@ -183,7 +185,8 @@ component AutoActions inherits HorizontalLayout {
     }
     if !UiState.auto-speech-ready && UiState.auto-options.subtitles: ToneButton {
         // The download size, where there is room for it.
-        text: Metrics.wide ? "Set up subtitles (" + UiState.auto-setup-size + ")" : "Set up subtitles";
+        text: Metrics.wide ? "Set up subtitles (" + UiState.auto-setup-size + ")" : "Set up";
+        accessible-label: "Set up subtitles";
         icon: Icons.download;
         button-style: ButtonStyle.outline;
         enabled: !UiState.auto-busy;

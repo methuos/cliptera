@@ -1,11 +1,21 @@
-//! Streamer-oriented crop geometry.
+//! The 9:16 composition: webcams cut out of the video, and the gameplay,
+//! each a box placed anywhere on the vertical frame.
 //!
-//! Coordinates are normalized to the source video frame so the UI can select
-//! a webcam region without knowing the source resolution.
+//! Crops are fractions of the source frame, so the UI can select a webcam
+//! without knowing the source resolution. Places are fractions of the
+//! 1080×1920 frame.
 
 use serde::{Deserialize, Serialize};
 
-use super::captions::{clean, FONT};
+/// The frame every 9:16 clip is made at, in pixels.
+pub const FRAME: (u32, u32) = (1080, 1920);
+/// The most webcams one clip shows.
+pub const MAX_CAMS: usize = 4;
+/// The frame's width over its height.
+const FRAME_ASPECT: f32 = 1080.0 / 1920.0;
+/// The tallest the webcams get when laid out across the top, in pixels: a
+/// quarter of the frame, as 9:16 clips have always had.
+const TOP_ROW: f32 = 480.0;
 
 #[derive(Debug, Clone, Copy, PartialEq, Serialize, Deserialize)]
 #[serde(default)]
@@ -45,32 +55,113 @@ impl StudioCrop {
         }
     }
 
-    /// Filter graph composing the face-cam above gameplay at 1080×1920.
-    /// `names` is the escaped path of a folder holding [`NAMES_FILE`], made
-    /// by [`names_ass`], and its font and nothing else: FFmpeg reads every
-    /// file there. They are drawn over the sides of the webcam area, whose
-    /// size is the same with and without them.
-    pub fn filter(self, input: &str, output: &str, names: Option<&str>) -> String {
+    /// FFmpeg's crop of this part of the picture. Video needs even edges.
+    /// Odd ones move inwards, so no line of gameplay shows beside the webcam.
+    fn crop_filter(self) -> String {
         let crop = Self::new(self.x, self.y, self.width, self.height);
-        let names = names.map_or(String::new(), |dir| {
-            format!(",ass=filename={dir}/{NAMES_FILE}:fontsdir={dir}")
-        });
-        // Video needs even edges. Odd ones move inwards, so no line of
-        // gameplay shows beside the webcam.
         let low = |size, at: f32| format!("ceil({size}*{at}/2-0.01)*2");
         let high = |size, at: f32| format!("floor({size}*{at}/2+0.01)*2");
         format!(
-            "[{input}]split=2[game-src][cam-src];\
-             [game-src]scale=1080:1440:force_original_aspect_ratio=increase,crop=1080:1440,setsar=1[game];\
-             [cam-src]crop={right}-{left}:{bottom}-{top}:{left}:{top},\
-             scale=1080:480:force_original_aspect_ratio=decrease,\
-             pad=1080:480:(ow-iw)/2:(oh-ih)/2:black,setsar=1{names}[cam];\
-             [cam][game]vstack=inputs=2[{output}]",
+            "crop={right}-{left}:{bottom}-{top}:{left}:{top}",
             left = low("iw", crop.x),
             top = low("ih", crop.y),
             right = high("iw", crop.x + crop.width),
             bottom = high("ih", crop.y + crop.height),
         )
+    }
+
+    /// Moved, or resized by a corner, by (`dx`, `dy`) of the picture.
+    pub fn dragged(self, handle: Handle, (dx, dy): (f32, f32)) -> Self {
+        const SMALLEST: f32 = 0.02;
+        if handle == Handle::Move {
+            let x = (self.x + dx).clamp(0.0, 1.0 - self.width);
+            let y = (self.y + dy).clamp(0.0, 1.0 - self.height);
+            return Self::new(x, y, self.width, self.height);
+        }
+        let (sx, sy) = handle.sides();
+        let (mut left, mut top) = (self.x, self.y);
+        let (mut right, mut bottom) = (self.x + self.width, self.y + self.height);
+        if sx < 0 {
+            left = (left + dx).clamp(0.0, right - SMALLEST);
+        } else {
+            right = (right + dx).clamp(left + SMALLEST, 1.0);
+        }
+        if sy < 0 {
+            top = (top + dy).clamp(0.0, bottom - SMALLEST);
+        } else {
+            bottom = (bottom + dy).clamp(top + SMALLEST, 1.0);
+        }
+        Self::new(left, top, right - left, bottom - top)
+    }
+
+    fn rect(self) -> Rect {
+        Rect {
+            x: self.x,
+            y: self.y,
+            width: self.width,
+            height: self.height,
+        }
+    }
+}
+
+/// What a pointer takes hold of to change a box.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum Handle {
+    Move,
+    TopLeft,
+    TopRight,
+    BottomLeft,
+    BottomRight,
+}
+
+impl Handle {
+    pub const CORNERS: [Self; 4] = [
+        Self::TopLeft,
+        Self::TopRight,
+        Self::BottomLeft,
+        Self::BottomRight,
+    ];
+
+    /// The sides it moves, across and down: -1 the left or top, 1 the right
+    /// or bottom, 0 for moving the whole box.
+    fn sides(self) -> (i8, i8) {
+        match self {
+            Self::Move => (0, 0),
+            Self::TopLeft => (-1, -1),
+            Self::TopRight => (1, -1),
+            Self::BottomLeft => (-1, 1),
+            Self::BottomRight => (1, 1),
+        }
+    }
+}
+
+/// A box as fractions of what it lies on.
+#[derive(Debug, Clone, Copy, PartialEq)]
+struct Rect {
+    x: f32,
+    y: f32,
+    width: f32,
+    height: f32,
+}
+
+impl Rect {
+    fn contains(self, (x, y): (f32, f32)) -> bool {
+        x >= self.x && x <= self.x + self.width && y >= self.y && y <= self.y + self.height
+    }
+
+    /// The corner within `reach` of (x, y). Inside a small box a corner
+    /// reaches a third of it at most, which leaves its middle to move it by.
+    fn corner(self, (x, y): (f32, f32), (reach_x, reach_y): (f32, f32)) -> Option<Handle> {
+        let near = |at: f32, from: f32, to: f32, side: i8, reach: f32| {
+            let corner = if side < 0 { from } else { to };
+            let inward = if side < 0 { at - corner } else { corner - at };
+            inward >= -reach && inward <= reach.min((to - from) / 3.0)
+        };
+        Handle::CORNERS.into_iter().find(|handle| {
+            let (sx, sy) = handle.sides();
+            near(x, self.x, self.x + self.width, sx, reach_x)
+                && near(y, self.y, self.y + self.height, sy, reach_y)
+        })
     }
 }
 
@@ -209,120 +300,597 @@ fn border(
     Some(low + inner.unwrap_or(best))
 }
 
-/// What a Studio export draws.
-#[derive(Debug, Clone, PartialEq)]
-pub struct StudioComposition {
-    pub crop: StudioCrop,
-    /// Empty draws no name.
-    pub username: String,
+/// A box on the 9:16 frame, as fractions of its width and height.
+#[derive(Debug, Clone, Copy, PartialEq)]
+pub struct Place {
+    pub x: f32,
+    pub y: f32,
+    pub width: f32,
+    pub height: f32,
 }
 
-impl From<StudioCrop> for StudioComposition {
-    fn from(crop: StudioCrop) -> Self {
+impl Place {
+    /// The whole frame.
+    pub const FULL: Self = Self {
+        x: 0.0,
+        y: 0.0,
+        width: 1.0,
+        height: 1.0,
+    };
+    /// The narrowest a box gets, as a share of the frame's width.
+    pub const SMALLEST: f32 = 0.06;
+
+    /// Kept whole inside the frame, and no smaller than [`Self::SMALLEST`]
+    /// on either side.
+    pub fn new(x: f32, y: f32, width: f32, height: f32) -> Self {
+        let number = |v: f32, or: f32| if v.is_finite() { v } else { or };
+        let width = number(width, 1.0).clamp(Self::SMALLEST, 1.0);
+        let height = number(height, 1.0).clamp(Self::SMALLEST * FRAME_ASPECT, 1.0);
         Self {
-            crop,
-            username: String::new(),
+            x: number(x, 0.0).clamp(0.0, 1.0 - width),
+            y: number(y, 0.0).clamp(0.0, 1.0 - height),
+            width,
+            height,
+        }
+    }
+
+    fn rect(self) -> Rect {
+        Rect {
+            x: self.x,
+            y: self.y,
+            width: self.width,
+            height: self.height,
+        }
+    }
+
+    /// In pixels of the frame, every edge even: x, y, width and height.
+    pub fn pixels(self) -> (u32, u32, u32, u32) {
+        let even =
+            |v: f32, size: u32| (((v * size as f32) / 2.0).round().max(0.0) as u32 * 2).min(size);
+        let (fw, fh) = FRAME;
+        let (left, top) = (even(self.x, fw).min(fw - 2), even(self.y, fh).min(fh - 2));
+        let right = even(self.x + self.width, fw).max(left + 2);
+        let bottom = even(self.y + self.height, fh).max(top + 2);
+        (left, top, right - left, bottom - top)
+    }
+
+    /// The same middle, `aspect` (width over height, in pixels) wide, as
+    /// wide as it was unless that doesn't fit the frame.
+    fn with_aspect(self, aspect: f32) -> Self {
+        let (fw, fh) = (FRAME.0 as f32, FRAME.1 as f32);
+        let (cx, cy) = (self.x + self.width / 2.0, self.y + self.height / 2.0);
+        let mut width = self.width * fw;
+        let mut height = width / aspect;
+        if height > fh {
+            height = fh;
+            width = height * aspect;
+        }
+        Self::new(
+            cx - width / fw / 2.0,
+            cy - height / fh / 2.0,
+            width / fw,
+            height / fh,
+        )
+    }
+}
+
+/// A webcam: the part of the video it is, and where it goes on the frame.
+#[derive(Debug, Clone, Copy, PartialEq)]
+pub struct Cam {
+    pub crop: StudioCrop,
+    pub place: Place,
+}
+
+/// A ready-made layout.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
+pub enum Arrangement {
+    /// The webcams side by side across the top, the gameplay under them.
+    #[default]
+    Top,
+    /// The gameplay fills the frame, the webcams small across its top.
+    Over,
+}
+
+impl Arrangement {
+    pub const ALL: [Self; 2] = [Self::Top, Self::Over];
+}
+
+/// One box of the frame.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum StudioBox {
+    Gameplay,
+    Cam(usize),
+}
+
+/// A box being dragged on the frame: where it goes, and the lines it
+/// snapped to, to show them.
+#[derive(Debug, Clone, Copy, PartialEq)]
+pub struct Dragged {
+    pub place: Place,
+    /// A line down the frame, as a fraction of its width.
+    pub guide_x: Option<f32>,
+    /// A line across the frame, as a fraction of its height.
+    pub guide_y: Option<f32>,
+}
+
+/// The shift that brings one of `points` onto one of `lines`, the smallest
+/// within `reach`, and that line.
+fn nearest(points: &[f32], lines: &[f32], reach: f32) -> (f32, Option<f32>) {
+    let mut best: (f32, Option<f32>) = (0.0, None);
+    for point in points {
+        for line in lines {
+            let shift = line - point;
+            if shift.abs() <= reach && best.1.is_none_or(|_| shift.abs() < best.0.abs()) {
+                best = (shift, Some(*line));
+            }
+        }
+    }
+    best
+}
+
+/// Every box of a 9:16 clip. Webcams keep their picture's shape on the
+/// frame; the gameplay fills its box, cut at the sides or top as needed.
+#[derive(Debug, Clone, PartialEq)]
+pub struct StudioLayout {
+    /// At least one; later ones are drawn over earlier ones.
+    pub cams: Vec<Cam>,
+    pub gameplay: Place,
+    /// Width over height of the video the webcams are cut from.
+    pub source_aspect: f32,
+    /// The layout the boxes still follow, if none was moved by hand: adding
+    /// or changing a webcam lays them out that way again.
+    pub arrangement: Option<Arrangement>,
+}
+
+impl Default for StudioLayout {
+    fn default() -> Self {
+        let mut layout = Self {
+            cams: vec![Cam {
+                crop: StudioCrop::default(),
+                place: Place::FULL,
+            }],
+            gameplay: Place::FULL,
+            source_aspect: 16.0 / 9.0,
+            arrangement: None,
+        };
+        layout.arrange(Arrangement::Top);
+        layout
+    }
+}
+
+impl StudioLayout {
+    /// Width over height of `crop` on the frame.
+    pub fn aspect(&self, crop: StudioCrop) -> f32 {
+        let aspect = crop.width * self.source_aspect / crop.height.max(0.001);
+        if aspect.is_finite() {
+            aspect.clamp(0.1, 10.0)
+        } else {
+            1.0
+        }
+    }
+
+    /// Lays every box out anew, and keeps to it until one is moved.
+    pub fn arrange(&mut self, arrangement: Arrangement) {
+        let (fw, fh) = (FRAME.0 as f32, FRAME.1 as f32);
+        let aspects: Vec<f32> = self.cams.iter().map(|cam| self.aspect(cam.crop)).collect();
+        match arrangement {
+            Arrangement::Top => {
+                // One row as wide as the frame, no taller than a quarter.
+                let row = (fw / aspects.iter().sum::<f32>()).min(TOP_ROW);
+                let mut x = (fw - row * aspects.iter().sum::<f32>()) / 2.0;
+                for (cam, aspect) in self.cams.iter_mut().zip(&aspects) {
+                    let width = row * aspect;
+                    cam.place = Place::new(x / fw, 0.0, width / fw, row / fh);
+                    x += width;
+                }
+                self.gameplay = Place::new(0.0, row / fh, 1.0, 1.0 - row / fh);
+            }
+            Arrangement::Over => {
+                let margin = 40.0;
+                let n = self.cams.len().max(1) as f32;
+                let width = ((fw - margin * (n + 1.0)) / n).min(fw * 0.42);
+                // As wide as the others unless that makes it too tall.
+                let widths: Vec<f32> = aspects
+                    .iter()
+                    .map(|aspect| width.min(fh * 0.3 * aspect))
+                    .collect();
+                let row = widths.iter().sum::<f32>() + margin * (n - 1.0);
+                let mut x = (fw - row) / 2.0;
+                for (cam, (aspect, width)) in self.cams.iter_mut().zip(aspects.iter().zip(&widths))
+                {
+                    cam.place = Place::new(x / fw, margin / fh, width / fw, width / aspect / fh);
+                    x += width + margin;
+                }
+                self.gameplay = Place::FULL;
+            }
+        }
+        self.arrangement = Some(arrangement);
+    }
+
+    /// After a webcam or the video changed: laid out again where the boxes
+    /// follow a layout, otherwise each webcam keeps its middle and width.
+    fn refit(&mut self) {
+        match self.arrangement {
+            Some(arrangement) => self.arrange(arrangement),
+            None => {
+                for i in 0..self.cams.len() {
+                    let aspect = self.aspect(self.cams[i].crop);
+                    self.cams[i].place = self.cams[i].place.with_aspect(aspect);
+                }
+            }
+        }
+    }
+
+    /// The part of the video webcam `cam` shows.
+    pub fn set_crop(&mut self, cam: usize, crop: StudioCrop) -> bool {
+        let Some(slot) = self.cams.get_mut(cam) else {
+            return false;
+        };
+        let crop = StudioCrop::new(crop.x, crop.y, crop.width, crop.height);
+        if slot.crop == crop {
+            return false;
+        }
+        slot.crop = crop;
+        self.refit();
+        true
+    }
+
+    /// A box moved or resized by hand. A webcam keeps its picture's shape.
+    pub fn place(&mut self, which: StudioBox, place: Place) -> bool {
+        let place = Place::new(place.x, place.y, place.width, place.height);
+        let changed = match which {
+            StudioBox::Gameplay => std::mem::replace(&mut self.gameplay, place) != place,
+            StudioBox::Cam(i) => {
+                let Some(crop) = self.cams.get(i).map(|cam| cam.crop) else {
+                    return false;
+                };
+                let place = place.with_aspect(self.aspect(crop));
+                std::mem::replace(&mut self.cams[i].place, place) != place
+            }
+        };
+        if changed {
+            self.arrangement = None;
+        }
+        changed
+    }
+
+    /// Another webcam, beside the last one on the video: its number, or
+    /// `None` when there are as many as a clip shows.
+    pub fn add_cam(&mut self) -> Option<usize> {
+        if self.cams.len() >= MAX_CAMS {
+            return None;
+        }
+        let last = self
+            .cams
+            .last()
+            .map_or(StudioCrop::default(), |cam| cam.crop);
+        let crop = if last.x + 2.0 * last.width + 0.02 <= 1.0 {
+            StudioCrop::new(last.x + last.width + 0.02, last.y, last.width, last.height)
+        } else if last.y + 2.0 * last.height + 0.02 <= 1.0 {
+            StudioCrop::new(last.x, last.y + last.height + 0.02, last.width, last.height)
+        } else {
+            StudioCrop::new(0.38, 0.35, last.width.min(0.24), last.height.min(0.3))
+        };
+        // In the middle of the frame, over everything, unless laid out.
+        let place = Place::new(0.3, 0.42, 0.4, 0.16).with_aspect(self.aspect(crop));
+        self.cams.push(Cam { crop, place });
+        self.refit();
+        Some(self.cams.len() - 1)
+    }
+
+    /// Takes a webcam away. The last one stays.
+    pub fn remove_cam(&mut self, cam: usize) -> bool {
+        if self.cams.len() <= 1 || cam >= self.cams.len() {
+            return false;
+        }
+        self.cams.remove(cam);
+        self.refit();
+        true
+    }
+
+    /// The shape of the video the webcams are cut from.
+    pub fn set_source_aspect(&mut self, aspect: f32) -> bool {
+        if !aspect.is_finite() || aspect <= 0.0 || (aspect - self.source_aspect).abs() < 0.001 {
+            return false;
+        }
+        self.source_aspect = aspect.clamp(0.1, 10.0);
+        self.refit();
+        true
+    }
+
+    /// Lines a box being moved snaps to: the frame's edges and middle, and
+    /// the edges of every other box. Fractions of the frame's width and
+    /// height.
+    pub fn guides(&self, moving: StudioBox) -> (Vec<f32>, Vec<f32>) {
+        let mut across = vec![0.0, 0.5, 1.0];
+        let mut down = vec![0.0, 0.5, 1.0];
+        let mut add = |place: Place| {
+            across.extend([place.x, place.x + place.width]);
+            down.extend([place.y, place.y + place.height]);
+        };
+        if moving != StudioBox::Gameplay {
+            add(self.gameplay);
+        }
+        for (i, cam) in self.cams.iter().enumerate() {
+            if moving != StudioBox::Cam(i) {
+                add(cam.place);
+            }
+        }
+        for lines in [&mut across, &mut down] {
+            lines.sort_by(f32::total_cmp);
+            lines.dedup_by(|a, b| (*a - *b).abs() < 0.001);
+        }
+        (across, down)
+    }
+
+    /// Where `which` is on the frame.
+    pub fn place_of(&self, which: StudioBox) -> Option<Place> {
+        match which {
+            StudioBox::Gameplay => Some(self.gameplay),
+            StudioBox::Cam(i) => self.cams.get(i).map(|cam| cam.place),
+        }
+    }
+
+    /// What is under the point `at` of the frame: a corner of the box
+    /// `selected` within `reach`, or else the topmost box there.
+    pub fn hit(
+        &self,
+        at: (f32, f32),
+        selected: Option<StudioBox>,
+        reach: (f32, f32),
+    ) -> Option<(StudioBox, Handle)> {
+        let corner = selected.and_then(|which| {
+            let place = self.place_of(which)?;
+            Some((which, place.rect().corner(at, reach)?))
+        });
+        corner.or_else(|| {
+            let cams = (0..self.cams.len()).rev().map(StudioBox::Cam);
+            let mut boxes = cams.chain([StudioBox::Gameplay]);
+            let which =
+                boxes.find(|which| self.place_of(*which).is_some_and(|p| p.rect().contains(at)))?;
+            Some((which, Handle::Move))
+        })
+    }
+
+    /// Where `which`, at `from` when it was taken by `handle`, goes when the
+    /// pointer has moved (`dx`, `dy`). Its edges and middle snap to the
+    /// frame's and to the other boxes' edges within `reach`. A webcam keeps
+    /// its picture's shape.
+    pub fn drag(
+        &self,
+        which: StudioBox,
+        handle: Handle,
+        from: Place,
+        (dx, dy): (f32, f32),
+        reach: (f32, f32),
+    ) -> Dragged {
+        let (across, down) = self.guides(which);
+        let from = Place::new(from.x, from.y, from.width, from.height);
+        if handle == Handle::Move {
+            let (width, height) = (from.width, from.height);
+            let x = (from.x + dx).clamp(0.0, 1.0 - width);
+            let y = (from.y + dy).clamp(0.0, 1.0 - height);
+            let (shift_x, guide_x) = nearest(&[x, x + width / 2.0, x + width], &across, reach.0);
+            let (shift_y, guide_y) = nearest(&[y, y + height / 2.0, y + height], &down, reach.1);
+            return Dragged {
+                place: Place::new(x + shift_x, y + shift_y, width, height),
+                guide_x,
+                guide_y,
+            };
+        }
+        let (sx, sy) = handle.sides();
+        let crop = match which {
+            StudioBox::Cam(i) => self.cams.get(i).map(|cam| cam.crop),
+            StudioBox::Gameplay => None,
+        };
+        let Some(crop) = crop else {
+            return free_resize(from, (sx, sy), (dx, dy), (&across, &down), reach);
+        };
+        // Width over height, as fractions of the frame.
+        let shape = self.aspect(crop) / FRAME_ASPECT;
+        // The corner across stays where it is.
+        let anchor_x = if sx < 0 { from.x + from.width } else { from.x };
+        let anchor_y = if sy < 0 { from.y + from.height } else { from.y };
+        let (sx, sy) = (f32::from(sx), f32::from(sy));
+        // The width the pointer asks for, across or down: the larger.
+        let by_x = (from.width + sx * dx).max(0.0);
+        let by_y = (from.height + sy * dy).max(0.0) * shape;
+        let room_x = if sx < 0.0 { anchor_x } else { 1.0 - anchor_x };
+        let room_y = (if sy < 0.0 { anchor_y } else { 1.0 - anchor_y }) * shape;
+        let room = room_x.min(room_y);
+        let smallest = Place::SMALLEST
+            .max(Place::SMALLEST * FRAME_ASPECT * shape)
+            .min(room);
+        let mut width = by_x.max(by_y).clamp(smallest, room);
+        // The side that moves snaps, across or down, whichever is closer.
+        let (shift_x, line_x) = nearest(&[anchor_x + sx * width], &across, reach.0);
+        let (shift_y, line_y) = nearest(&[anchor_y + sy * width / shape], &down, reach.1);
+        let snapped_x = (width + sx * shift_x).clamp(smallest, room);
+        let snapped_y = (width + sy * shift_y * shape).clamp(smallest, room);
+        let (mut guide_x, mut guide_y) = (None, None);
+        match (line_x, line_y) {
+            (Some(_), Some(_)) if shift_x.abs() / reach.0 <= shift_y.abs() / reach.1 => {
+                (width, guide_x) = (snapped_x, line_x);
+            }
+            (Some(_), None) => (width, guide_x) = (snapped_x, line_x),
+            (_, Some(_)) => (width, guide_y) = (snapped_y, line_y),
+            (None, None) => {}
+        }
+        let height = width / shape;
+        Dragged {
+            place: Place::new(
+                if sx < 0.0 { anchor_x - width } else { anchor_x },
+                if sy < 0.0 {
+                    anchor_y - height
+                } else {
+                    anchor_y
+                },
+                width,
+                height,
+            ),
+            guide_x,
+            guide_y,
+        }
+    }
+
+    /// The webcam picked at the point `at` of the video: a corner of webcam
+    /// `selected` within `reach`, or else the last webcam there.
+    pub fn crop_hit(
+        &self,
+        at: (f32, f32),
+        selected: usize,
+        reach: (f32, f32),
+    ) -> Option<(usize, Handle)> {
+        let corner = self
+            .cams
+            .get(selected)
+            .and_then(|cam| Some((selected, cam.crop.rect().corner(at, reach)?)));
+        corner.or_else(|| {
+            let cam = (0..self.cams.len())
+                .rev()
+                .find(|i| self.cams[*i].crop.rect().contains(at))?;
+            Some((cam, Handle::Move))
+        })
+    }
+}
+
+/// A box of any shape resized by its corner `sides`; the sides that move
+/// snap to `lines` within `reach`.
+fn free_resize(
+    from: Place,
+    (sx, sy): (i8, i8),
+    (dx, dy): (f32, f32),
+    (across, down): (&[f32], &[f32]),
+    reach: (f32, f32),
+) -> Dragged {
+    let smallest = (Place::SMALLEST, Place::SMALLEST * FRAME_ASPECT);
+    let (mut left, mut top) = (from.x, from.y);
+    let (mut right, mut bottom) = (from.x + from.width, from.y + from.height);
+    let (guide_x, guide_y);
+    if sx < 0 {
+        let moved = (left + dx).clamp(0.0, right - smallest.0);
+        let (shift, line) = nearest(&[moved], across, reach.0);
+        (left, guide_x) = ((moved + shift).clamp(0.0, right - smallest.0), line);
+    } else {
+        let moved = (right + dx).clamp(left + smallest.0, 1.0);
+        let (shift, line) = nearest(&[moved], across, reach.0);
+        (right, guide_x) = ((moved + shift).clamp(left + smallest.0, 1.0), line);
+    }
+    if sy < 0 {
+        let moved = (top + dy).clamp(0.0, bottom - smallest.1);
+        let (shift, line) = nearest(&[moved], down, reach.1);
+        (top, guide_y) = ((moved + shift).clamp(0.0, bottom - smallest.1), line);
+    } else {
+        let moved = (bottom + dy).clamp(top + smallest.1, 1.0);
+        let (shift, line) = nearest(&[moved], down, reach.1);
+        (bottom, guide_y) = ((moved + shift).clamp(top + smallest.1, 1.0), line);
+    }
+    Dragged {
+        place: Place::new(left, top, right - left, bottom - top),
+        guide_x,
+        guide_y,
+    }
+}
+
+/// The corners of the webcams on the frame.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Default, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum CamCorners {
+    #[default]
+    Sharp,
+    Rounded,
+}
+
+impl CamCorners {
+    pub const ALL: [Self; 2] = [Self::Sharp, Self::Rounded];
+
+    /// The radius of a rounded webcam `width` by `height` pixels.
+    pub fn radius(self, width: u32, height: u32) -> Option<u32> {
+        match self {
+            Self::Sharp => None,
+            Self::Rounded => Some(rounding(width.min(height) as f32) as u32),
         }
     }
 }
 
-const MAX_USERNAME_CHARS: usize = 30;
-
-/// The name as it is saved, previewed and drawn.
-pub fn clean_username(text: &str) -> String {
-    clean(text)
-        .chars()
-        .take(MAX_USERNAME_CHARS)
-        .collect::<String>()
-        .trim_end()
-        .to_owned()
+/// The radius of rounded corners on a box whose shorter side is `side`
+/// pixels of the frame. The 9:16 page draws its preview with it too.
+pub fn rounding(side: f32) -> f32 {
+    (side * 0.12).round().clamp(10.0, 56.0).min(side / 2.0)
 }
 
-/// The document of [`names_ass`] in the folder given to [`StudioCrop::filter`].
-pub const NAMES_FILE: &str = "names.ass";
+/// What a 9:16 export draws.
+#[derive(Debug, Clone, PartialEq, Default)]
+pub struct StudioComposition {
+    pub layout: StudioLayout,
+    pub corners: CamCorners,
+}
 
-/// ASS document for the 1080×480 webcam area: `username` up the left side and
-/// the Cliptera logo and name down the right. `None` without a username.
-pub fn names_ass(username: &str) -> Option<String> {
-    let name = clean_username(username);
-    if name.is_empty() {
-        return None;
-    }
-    // Long names shrink to stay on one line inside the webcam area.
-    let ems: f32 = name
-        .chars()
-        .map(|c| if c.is_ascii() { 0.62 } else { 1.0 })
-        .sum();
-    let size = (440.0 / ems).min(60.0) as u32;
-    // assets/icon.svg, 64 units wide: the tile in one colour, the C with
-    // play, and the clip cut out of the C. libass centres a drawing by its
-    // size alone, so each starts at 0 0 and is placed by its centre; no
-    // curve's control point lies outside its shape. The tile is centred at
-    // 1024,150.
-    const TILE: &str = "m 14 0 l 50 0 b 58 0 64 6 64 14 l 64 50 b 64 58 58 64 50 64 \
-                        l 14 64 b 6 64 0 58 0 50 l 0 14 b 0 6 6 0 14 0";
-    const C_AND_PLAY: &str = "m 28.38 4.37 b 25.25 1.56 21.2 0 17 0 b 7.61 0 0 7.61 0 17 \
-                              b 0 26.39 7.61 34 17 34 b 21.2 34 25.25 32.44 28.38 29.63 \
-                              l 24.03 24.8 b 22.1 26.54 19.59 27.5 17 27.5 \
-                              b 11.2 27.5 6.5 22.8 6.5 17 b 6.5 11.2 11.2 6.5 17 6.5 \
-                              b 19.59 6.5 22.1 7.46 24.03 9.2 \
-                              m 23.81 16.2 l 15.19 11.22 b 14.26 10.68 13.8 10.95 13.8 12.02 \
-                              l 13.8 21.98 b 13.8 23.05 14.26 23.32 15.19 22.78 l 23.81 17.8 \
-                              b 24.74 17.27 24.74 16.73 23.81 16.2";
-    const CLIP: &str = "m 5.63 17 b 7.12 14.42 7.91 11.48 7.91 8.5 b 7.91 5.52 7.12 2.58 5.63 0 \
-                        l 0 3.25 b 0.92 4.85 1.41 6.66 1.41 8.5 b 1.41 10.34 0.92 12.15 0 13.75";
-    // The outline keeps the text readable over a webcam that fills the width.
-    let mut doc = format!(
-        "[Script Info]\nScriptType: v4.00+\nPlayResX: 1080\nPlayResY: 480\nWrapStyle: 2\n\
-         ScaledBorderAndShadow: yes\n\n\
-         [V4+ Styles]\nFormat: Name, Fontname, Fontsize, PrimaryColour, SecondaryColour, \
-         OutlineColour, BackColour, Bold, Italic, Underline, StrikeOut, ScaleX, ScaleY, Spacing, \
-         Angle, BorderStyle, Outline, Shadow, Alignment, MarginL, MarginR, MarginV, Encoding\n\
-         Style: Name,{FONT},{size},&H00FFFFFF,&H00FFFFFF,&H00000000,&H00000000,-1,0,0,0,100,100,0,\
-         0,1,3,0,5,0,0,0,-1\n\n\
-         [Events]\nFormat: Layer, Start, End, Style, Name, MarginL, MarginR, MarginV, Effect, Text\n"
-    );
-    for text in [
-        format!("{{\\pos(56,240)\\frz90}}{name}"),
-        // #636ff6, between the two ends of the icon's gradient.
-        format!("{{\\pos(1024,150)\\bord0\\c&HF66F63&\\p1}}{TILE}"),
-        format!("{{\\pos(1019.09,150)\\bord0\\p1}}{C_AND_PLAY}"),
-        // #fcd34d
-        format!("{{\\pos(1039.15,147.4)\\bord0\\c&H4DD3FC&\\p1}}{CLIP}"),
-        "{\\pos(1024,284)\\frz-90\\fs60}Cliptera".to_owned(),
-    ] {
-        doc.push_str(&format!(
-            "Dialogue: 0,0:00:00.00,99:00:00.00,Name,,0,0,0,,{text}\n"
+impl StudioComposition {
+    /// Filter graph turning `[input]` into the 1080×1920 `[output]`: the
+    /// gameplay on black, the webcams over it in order.
+    pub fn filter(&self, input: &str, output: &str) -> String {
+        let (fw, fh) = FRAME;
+        let cams = &self.layout.cams;
+        let mut graph = format!("[{input}]split={}[game-src]", cams.len() + 1);
+        for i in 0..cams.len() {
+            graph.push_str(&format!("[cam{i}-src]"));
+        }
+        let (x, y, w, h) = self.layout.gameplay.pixels();
+        graph.push_str(&format!(
+            ";[game-src]scale={w}:{h}:force_original_aspect_ratio=increase,crop={w}:{h},setsar=1"
         ));
+        if (w, h) != (fw, fh) {
+            graph.push_str(&format!(",pad={fw}:{fh}:{x}:{y}:black"));
+        }
+        let mut under = if cams.is_empty() {
+            output.to_owned()
+        } else {
+            "layer0".to_owned()
+        };
+        graph.push_str(&format!("[{under}]"));
+        for (i, cam) in cams.iter().enumerate() {
+            let (x, y, w, h) = cam.place.pixels();
+            graph.push_str(&format!(
+                ";[cam{i}-src]{},scale={w}:{h}:force_original_aspect_ratio=increase,\
+                 crop={w}:{h},setsar=1",
+                cam.crop.crop_filter()
+            ));
+            let cam_label = match self.corners.radius(w, h) {
+                None => format!("cam{i}"),
+                Some(r) => {
+                    // A mask of one frame, repeated: transparent outside the
+                    // rounded corners.
+                    let inside = |at: &str, size: u32| {
+                        format!("max(max({r}-{at}-0.5\\,{at}+0.5-{size}+{r})\\,0)")
+                    };
+                    graph.push_str(&format!(
+                        ",format=yuva420p[cam{i}];\
+                         color=c=white:s={w}x{h}:r=1:d=1,format=gray,\
+                         geq=lum='255*clip({r}-hypot({}\\,{})+0.5\\,0\\,1)'[mask{i}];\
+                         [cam{i}][mask{i}]alphamerge",
+                        inside("X", w),
+                        inside("Y", h),
+                    ));
+                    format!("cam{i}-round")
+                }
+            };
+            graph.push_str(&format!("[{cam_label}]"));
+            let next = if i + 1 == cams.len() {
+                output.to_owned()
+            } else {
+                format!("layer{}", i + 1)
+            };
+            graph.push_str(&format!(";[{under}][{cam_label}]overlay={x}:{y}[{next}]"));
+            under = next;
+        }
+        graph
     }
-    Some(doc)
 }
 
 #[cfg(test)]
 mod tests {
     use super::*;
-
-    #[test]
-    fn usernames_are_cleaned_and_cannot_inject_markup() {
-        assert_eq!(clean_username("  @streamer \n"), "@streamer");
-        assert_eq!(clean_username(&"x".repeat(80)).len(), 30);
-        assert_eq!(names_ass(" {} "), None);
-        let doc = names_ass("{\\an8}me\nDialogue: x").unwrap();
-        assert!(doc.contains("\\frz90}an8meDialogue: x\n"), "{doc}");
-        assert_eq!(doc.matches("\nDialogue: ").count(), 5);
-    }
-
-    #[test]
-    fn names_never_change_the_webcam_size() {
-        let crop = StudioCrop::default();
-        let plain = crop.filter("0:v", "v", None);
-        let named = crop.filter("0:v", "v", Some("/tmp/n"));
-        assert_eq!(
-            named.replace(",ass=filename=/tmp/n/names.ass:fontsdir=/tmp/n", ""),
-            plain
-        );
-        assert_ne!(named, plain);
-    }
 
     /// Gameplay noise of the given strength with a webcam painted over it.
     fn frame(noise: u32, cam: Option<[usize; 4]>, frame: usize) -> Vec<u8> {
@@ -439,5 +1007,146 @@ mod tests {
         assert_eq!(crop.y, 0.95);
         assert!(crop.x + crop.width <= 1.0 + f32::EPSILON);
         assert!(crop.y + crop.height <= 1.0 + f32::EPSILON);
+    }
+
+    fn pixels(place: Place) -> (u32, u32, u32, u32) {
+        place.pixels()
+    }
+
+    #[test]
+    fn one_webcam_starts_as_9_16_clips_always_looked() {
+        // The default box on a 16:9 video, fitted into the top quarter.
+        let layout = StudioLayout::default();
+        assert_eq!(layout.arrangement, Some(Arrangement::Top));
+        // 480 × 0.24 × 16/9 / 0.3 = 683 wide, in the middle.
+        assert_eq!(pixels(layout.cams[0].place), (198, 0, 684, 480));
+        assert_eq!(pixels(layout.gameplay), (0, 480, 1080, 1440));
+        let graph = StudioComposition::default().filter("0:v", "v");
+        // 0.02 + 0.3 in f32 is 0.32000002: FFmpeg rounds it to even pixels.
+        assert_eq!(
+            graph,
+            "[0:v]split=2[game-src][cam0-src];\
+             [game-src]scale=1080:1440:force_original_aspect_ratio=increase,crop=1080:1440,\
+             setsar=1,pad=1080:1920:0:480:black[layer0];\
+             [cam0-src]crop=floor(iw*0.26/2+0.01)*2-ceil(iw*0.02/2-0.01)*2:\
+             floor(ih*0.32000002/2+0.01)*2-ceil(ih*0.02/2-0.01)*2:ceil(iw*0.02/2-0.01)*2:\
+             ceil(ih*0.02/2-0.01)*2,scale=684:480:force_original_aspect_ratio=increase,\
+             crop=684:480,setsar=1[cam0];[layer0][cam0]overlay=198:0[v]"
+        );
+    }
+
+    #[test]
+    fn webcams_across_the_top_fill_its_width_and_keep_their_shape() {
+        let mut layout = StudioLayout::default();
+        assert_eq!(layout.add_cam(), Some(1));
+        // Two 4:3 webcams: 540 wide each, 405 high, the gameplay under them.
+        for cam in 0..2 {
+            layout.set_crop(cam, StudioCrop::new(0.1 * cam as f32, 0.0, 0.3, 0.4));
+        }
+        assert_eq!(pixels(layout.cams[0].place), (0, 0, 540, 406));
+        assert_eq!(pixels(layout.cams[1].place), (540, 0, 540, 406));
+        assert_eq!(pixels(layout.gameplay), (0, 406, 1080, 1514));
+        // Four at most.
+        assert!(layout.add_cam().is_some() && layout.add_cam().is_some());
+        assert_eq!(layout.add_cam(), None);
+        assert_eq!(layout.cams.len(), MAX_CAMS);
+        // The last one stays.
+        while layout.remove_cam(0) {}
+        assert_eq!(layout.cams.len(), 1);
+        assert!(!layout.remove_cam(0));
+    }
+
+    #[test]
+    fn over_the_gameplay_the_webcams_are_small_across_its_top() {
+        let mut layout = StudioLayout::default();
+        layout.add_cam();
+        layout.arrange(Arrangement::Over);
+        assert_eq!(layout.gameplay, Place::FULL);
+        let (a, b) = (pixels(layout.cams[0].place), pixels(layout.cams[1].place));
+        assert_eq!((a.1, b.1), (40, 40));
+        assert!(a.0 + a.2 + 40 <= b.0 + 1, "{a:?} {b:?}");
+        assert_eq!(a.0, 1080 - (b.0 + b.2), "centred");
+    }
+
+    #[test]
+    fn a_box_moved_by_hand_stays_where_it_was_put() {
+        let mut layout = StudioLayout::default();
+        let aspect = layout.aspect(layout.cams[0].crop);
+        // Dragged into the middle and made wider: still the webcam's shape.
+        assert!(layout.place(StudioBox::Cam(0), Place::new(0.2, 0.3, 0.6, 0.1)));
+        assert_eq!(layout.arrangement, None);
+        let place = layout.cams[0].place;
+        let shown = place.width * 1080.0 / (place.height * 1920.0);
+        assert!((shown - aspect).abs() < 0.01, "{shown} {aspect}");
+        assert!((place.x + place.width / 2.0 - 0.5).abs() < 0.001);
+        // A new crop keeps its middle and width, not the layout.
+        layout.set_crop(0, StudioCrop::new(0.0, 0.0, 0.2, 0.4));
+        let moved = layout.cams[0].place;
+        assert!((moved.width - place.width).abs() < 0.001);
+        assert!((moved.y + moved.height / 2.0 - (place.y + place.height / 2.0)).abs() < 0.001);
+        // The gameplay takes any shape, inside the frame.
+        layout.place(StudioBox::Gameplay, Place::new(0.5, 0.5, 0.8, 0.8));
+        assert_eq!(layout.gameplay, Place::new(0.2, 0.2, 0.8, 0.8));
+        assert!(!layout.place(StudioBox::Cam(7), Place::FULL));
+    }
+
+    #[test]
+    fn boxes_never_leave_the_frame_and_have_even_edges() {
+        for place in [
+            Place::new(-1.0, 2.0, 5.0, 0.0),
+            Place::new(0.97, 0.99, 0.333, 0.177),
+            Place::new(f32::NAN, 0.5, f32::INFINITY, 0.3),
+        ] {
+            let (x, y, w, h) = place.pixels();
+            assert!(x + w <= 1080 && y + h <= 1920, "{place:?}");
+            assert!([x, y, w, h].iter().all(|v| v % 2 == 0), "{place:?}");
+            assert!(w >= 64 && h >= 64, "{place:?}");
+        }
+    }
+
+    #[test]
+    fn a_new_video_shape_refits_the_webcams() {
+        let mut layout = StudioLayout::default();
+        assert!(!layout.set_source_aspect(16.0 / 9.0));
+        assert!(layout.set_source_aspect(4.0 / 3.0));
+        // Narrower now, so shorter on the 480 row: still the full row high.
+        let (_, _, w, h) = pixels(layout.cams[0].place);
+        assert_eq!(h, 480);
+        assert!((w as f32 / h as f32 - layout.aspect(layout.cams[0].crop)).abs() < 0.01);
+        assert!(!layout.set_source_aspect(f32::NAN));
+    }
+
+    #[test]
+    fn a_moving_box_snaps_to_the_frame_and_the_others_not_itself() {
+        let layout = StudioLayout::default();
+        let (across, down) = layout.guides(StudioBox::Cam(0));
+        assert_eq!(across, [0.0, 0.5, 1.0]);
+        assert!(down.contains(&0.25), "the gameplay's top: {down:?}");
+        let (across, _) = layout.guides(StudioBox::Gameplay);
+        let left = layout.cams[0].place.x;
+        assert!(across.contains(&left), "the webcam's left: {across:?}");
+    }
+
+    #[test]
+    fn rounded_webcams_are_masked_and_sharp_ones_are_not() {
+        let mut composition = StudioComposition::default();
+        assert!(!composition.filter("0:v", "v").contains("alphamerge"));
+        composition.corners = CamCorners::Rounded;
+        composition.layout.add_cam();
+        let graph = composition.filter("0:v", "v");
+        assert_eq!(graph.matches("alphamerge").count(), 2, "{graph}");
+        // Two webcams of the default shape share the width: 540 × 380.
+        assert!(
+            graph.contains("color=c=white:s=540x380:r=1:d=1,format=gray"),
+            "{graph}"
+        );
+        assert!(graph.contains("geq=lum='255*clip(46-hypot("), "{graph}");
+        assert!(
+            graph.ends_with("[layer1][cam1-round]overlay=540:0[v]"),
+            "{graph}"
+        );
+        assert_eq!(CamCorners::Rounded.radius(682, 480), Some(56));
+        assert_eq!(CamCorners::Rounded.radius(200, 120), Some(14));
+        assert_eq!(CamCorners::Sharp.radius(682, 480), None);
     }
 }

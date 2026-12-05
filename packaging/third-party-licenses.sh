@@ -1,7 +1,8 @@
 #!/usr/bin/env bash
 # Writes the licenses of everything built into Cliptera besides its own code
-# (the Rust crates, and the Almarai font used for subtitles) to one text
-# file. The packages ship it beside the program, as those licenses require.
+# (the Rust crates, and the fonts of Edit's texts and Convey's subtitles) to
+# one text file. The packages ship it beside the program, as those licenses
+# require.
 #
 # Needs cargo-about: cargo install --locked cargo-about --features cli
 # Usage: bash packaging/third-party-licenses.sh <output file>
@@ -22,9 +23,21 @@ fi
 cd "$root"
 cargo about generate --locked --fail --config about.toml \
     --output-file "$output" packaging/third-party-licenses.hbs
-{
-    printf '\n%s\n' "================================================================================"
-    printf '%s\n' "Almarai font (assets/fonts/Almarai-ExtraBold.ttf), used for subtitles"
-    printf '%s\n\n' "SIL Open Font License 1.1"
-    cat assets/fonts/OFL.txt
-} >>"$output"
+# Each font's license is named after it: Montserrat-OFL.txt covers
+# Montserrat-ExtraBold.ttf.
+for license in assets/fonts/licenses/*.txt; do
+    name=$(basename "$license" .txt)
+    font=${name%%-*}
+    case $name in
+        *-OFL) kind="SIL Open Font License 1.1" ;;
+        *-Apache-2.0) kind="Apache License 2.0" ;;
+        *) echo "Unknown font license: $license" >&2; exit 1 ;;
+    esac
+    files=$(cd assets/fonts && ls "$font"-*.ttf)
+    {
+        printf '\n%s\n' "================================================================================"
+        printf '%s\n' "$font font (assets/fonts/$files), used for texts and subtitles"
+        printf '%s\n\n' "$kind"
+        cat "$license"
+    } >>"$output"
+done

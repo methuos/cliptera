@@ -5,8 +5,9 @@ use std::path::{Path, PathBuf};
 use std::process::Command;
 
 use cliptera::domain::editor::{
-    Aspect, Asset, EditProject, Filter, Fit, Music, Quality, TextStyle, Timeline,
+    Aspect, Asset, EditClip, EditProject, Filter, Fit, Music, Quality, TextStyle, Timeline,
 };
+use cliptera::domain::ClipLayout;
 use cliptera::infrastructure::editor::{export, import, thumb};
 use cliptera::infrastructure::output;
 use cliptera::services::editor::{ExportRequest, ImportRequest, ThumbsRequest};
@@ -121,6 +122,7 @@ fn render(project: &EditProject, output: &Path) -> Result<PathBuf, String> {
             ffmpeg: "ffmpeg".into(),
             ffprobe: "ffprobe".into(),
             project: project.clone(),
+            fonts: Default::default(),
             output: output.to_owned(),
         },
         &|_, fraction| assert!((0.0..=1.0).contains(&fraction)),
@@ -320,7 +322,7 @@ fn looks_texts_fades_shape_and_music_are_rendered() {
         fade_out: true,
     });
     // Over both clips, as a box so that its colour can be measured.
-    project.add_text(2.0);
+    project.add_text(2.0, 0xFFFFFF);
     let text = &mut project.timeline.texts[0];
     text.end = 6.0;
     text.text = "مرحبا Hello".into();
@@ -381,4 +383,56 @@ fn many_clips_join_without_drift() {
     let error = render(&project, &dir.path().join("gone.mp4")).unwrap_err();
     assert!(error.contains("was deleted"), "{error}");
     assert!(!dir.path().join("gone.mp4").exists());
+}
+
+/// The colours of a frame of `colour` (640×360) after `filter`, which reads
+/// `[in]` and writes `[out]`, at `points`.
+fn filtered(colour: &str, filter: &str, points: &[(u32, u32)]) -> Vec<[u8; 3]> {
+    points
+        .iter()
+        .map(|(x, y)| {
+            let out = Command::new("ffmpeg")
+                .args(["-v", "error", "-f", "lavfi", "-i"])
+                .arg(format!("color=c={colour}:s=640x360:d=0.1"))
+                .arg("-filter_complex")
+                .arg(format!(
+                    "[0:v]null[in];{filter};[out]format=rgb24,crop=1:1:{x}:{y}[px]"
+                ))
+                .args(["-map", "[px]", "-frames:v", "1", "-f", "rawvideo", "pipe:1"])
+                .output()
+                .unwrap();
+            assert!(
+                out.status.success(),
+                "{}",
+                String::from_utf8_lossy(&out.stderr)
+            );
+            out.stdout[..3].try_into().unwrap()
+        })
+        .collect()
+}
+
+#[test]
+fn blurred_backgrounds_keep_the_colours_of_frames_the_card_decoded() {
+    if !available() {
+        return;
+    }
+    // Frames decoded on the graphics card come as NV12. Both blurred
+    // backgrounds, Edit's and Convey's, are the picture's colour at their
+    // left and right, whatever form the frames come in.
+    let orange = [200, 100, 50];
+    let edit = EditClip::default().picture((360, 640), Fit::Blur, "");
+    let convey = ClipLayout::Blur.filter("in", "out");
+    for form in ["yuv420p", "nv12"] {
+        let edit = format!("[in]format={form},{edit}[out]");
+        for seen in filtered("0xC86432", &edit, &[(8, 8), (351, 8), (351, 631)]) {
+            assert!(near(seen, orange), "Edit, {form}: {seen:?}");
+        }
+        let convey = format!(
+            "[in]format={form}[src];{}",
+            convey.replacen("[in]", "[src]", 1)
+        );
+        for seen in filtered("0xC86432", &convey, &[(8, 8), (1071, 8), (1071, 1911)]) {
+            assert!(near(seen, orange), "Convey, {form}: {seen:?}");
+        }
+    }
 }

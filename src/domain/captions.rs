@@ -1,9 +1,10 @@
-//! Burned-in captions (ASS) and the output layouts of Auto Cut. Pure text
+//! Burned-in captions (ASS) and the output layouts of Convey. Pure text
 //! and arithmetic.
 
 use serde::{Deserialize, Serialize};
 
 use super::auto_edit::Word;
+use super::fonts::Fonts;
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Default, Serialize, Deserialize)]
 #[serde(rename_all = "snake_case")]
@@ -17,6 +18,64 @@ pub enum CaptionStyle {
 
 impl CaptionStyle {
     pub const ALL: [Self; 3] = [Self::Clean, Self::Bold, Self::Karaoke];
+}
+
+/// What is behind the subtitles.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Default, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum CaptionBackground {
+    /// White letters with a black outline.
+    #[default]
+    None,
+    /// Light letters on a dark box.
+    Dark,
+    /// Dark letters on a light box.
+    Light,
+}
+
+impl CaptionBackground {
+    pub const ALL: [Self; 3] = [Self::None, Self::Dark, Self::Light];
+
+    /// The letters', the word being said's, the outline's or box's and the
+    /// shadow's colours, as ASS writes them (alpha, blue, green, red).
+    fn colours(self) -> Colours {
+        match self {
+            Self::None => Colours {
+                text: "&H00FFFFFF",
+                said: "&H2CE5FF&",
+                back: "&H00000000",
+                shadow: "&H96000000",
+            },
+            // A little of the video shows through the dark box.
+            Self::Dark => Colours {
+                text: "&H00FFFFFF",
+                said: "&H2CE5FF&",
+                back: "&H26000000",
+                shadow: "&H00000000",
+            },
+            Self::Light => Colours {
+                text: "&H00141414",
+                said: "&HD9286D&",
+                back: "&H00FFFFFF",
+                shadow: "&H00000000",
+            },
+        }
+    }
+}
+
+struct Colours {
+    text: &'static str,
+    /// Karaoke's colour for the word being said.
+    said: &'static str,
+    back: &'static str,
+    shadow: &'static str,
+}
+
+/// How subtitles look: Settings → Convey.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
+pub struct CaptionLook {
+    pub background: CaptionBackground,
+    pub fonts: Fonts,
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Default, Serialize, Deserialize)]
@@ -47,10 +106,12 @@ impl ClipLayout {
     /// Filter graph turning `[input]` into `[output]`.
     pub fn filter(self, input: &str, output: &str) -> String {
         match self {
+            // boxblur blurs each plane by itself: a video whose two colour
+            // planes are one (NV12) would come out half grey, half green.
             Self::Blur => format!(
                 "[{input}]split=2[bg-src][fg-src];\
                  [bg-src]scale=270:480:force_original_aspect_ratio=increase,crop=270:480,\
-                 boxblur=12:2,scale=1080:1920,setsar=1[bg];\
+                 format=yuv420p,boxblur=12:2,scale=1080:1920,setsar=1[bg];\
                  [fg-src]scale=1080:1920:force_original_aspect_ratio=decrease,setsar=1[fg];\
                  [bg][fg]overlay=(W-w)/2:(H-h)/2[{output}]"
             ),
@@ -78,11 +139,14 @@ fn is_mostly_arabic(words: &[Word]) -> bool {
     arabic > words.iter().filter(latin).count()
 }
 
-/// The bundled font (assets/fonts): equally bold in Arabic and Latin.
-pub const FONT: &str = "Almarai ExtraBold";
-
-/// The ASS document, or `None` when there is nothing to draw.
-pub fn ass(words: &[Word], style: CaptionStyle, (width, height): (u32, u32)) -> Option<String> {
+/// The ASS document, or `None` when there is nothing to draw. Its fonts are
+/// the two of `look`, which FFmpeg must be given.
+pub fn ass(
+    words: &[Word],
+    style: CaptionStyle,
+    look: CaptionLook,
+    (width, height): (u32, u32),
+) -> Option<String> {
     let mut events = String::new();
     let portrait = height > width;
     // Plain subtitles on a wide frame read better as longer lines.
@@ -99,25 +163,46 @@ pub fn ass(words: &[Word], style: CaptionStyle, (width, height): (u32, u32)) -> 
     };
     let lines = group(words, limits);
     let mostly_arabic = is_mostly_arabic(words);
+    // Type is sized from the narrow edge so it fits every layout.
+    let unit = f64::from(width.min(height)) / 1080.0;
+    let px = |v: f64| (v * unit).round().max(1.0) as u32;
+    let (size, outline) = match style {
+        CaptionStyle::Clean => (70.0, 5.0),
+        _ => (98.0, 8.0),
+    };
+    let colours = look.background.colours();
     let mut free = 0.0;
     for (i, line) in lines.iter().enumerate() {
         let next = lines.get(i + 1).and_then(|l| l.first()).map(|w| w.start);
         // An Arabic sentence may begin with an English word.
         let right_to_left =
             line.iter().any(|w| is_arabic(&w.text)) && (mostly_arabic || is_mostly_arabic(line));
-        let mark = if right_to_left { RIGHT_TO_LEFT } else { "" };
-        free = caption_events(&mut events, line, (free, next), style, mark);
+        // One font a line: the Arabic one where it has Arabic, its English
+        // words included.
+        let said: String = line.iter().map(|w| w.text.as_str()).collect();
+        let face = look.fonts.face_for(&said);
+        let mark = format!(
+            "{{\\fn{}\\fs{:.0}}}{}",
+            face.family,
+            face.ass_size(size * unit),
+            if right_to_left { RIGHT_TO_LEFT } else { "" }
+        );
+        let paint = Paint {
+            style,
+            text: colours.text,
+            said: colours.said,
+        };
+        free = caption_events(&mut events, line, (free, next), paint, &mark);
     }
     if events.is_empty() {
         return None;
     }
-    // Type is sized from the narrow edge so it fits every layout.
-    let unit = f64::from(width.min(height)) / 1080.0;
-    let px = |v: f64| (v * unit).round().max(1.0) as u32;
-    let (size, outline, colour) = match style {
-        CaptionStyle::Clean => (70.0, 5.0, "&H00FFFFFF"),
-        _ => (98.0, 8.0, "&H00FFFFFF"),
+    // A box is drawn around each row, padded; it casts no shadow.
+    let (border_style, border, shadow) = match look.background {
+        CaptionBackground::None => (1, px(outline), 2),
+        _ => (3, px(size * 0.2), 0),
     };
+    let font = look.fonts.latin.face().family;
     // Portrait players cover the bottom with their own controls.
     let bottom = if portrait {
         f64::from(height) * 0.22
@@ -132,11 +217,13 @@ pub fn ass(words: &[Word], style: CaptionStyle, (width, height): (u32, u32)) -> 
          Format: Name, Fontname, Fontsize, PrimaryColour, SecondaryColour, OutlineColour, \
          BackColour, Bold, Italic, Underline, StrikeOut, ScaleX, ScaleY, Spacing, Angle, \
          BorderStyle, Outline, Shadow, Alignment, MarginL, MarginR, MarginV, Encoding\n\
-         Style: Caption,{FONT},{},{colour},&H000000FF,&H00000000,&H96000000,-1,0,0,0,100,100,0,0,1,{},2,2,{m},{m},{bottom},-1\n\
+         Style: Caption,{font},{},{},&H000000FF,{},{},0,0,0,0,100,100,0,0,{border_style},{border},{shadow},2,{m},{m},{bottom},-1\n\
          \n\
          [Events]\nFormat: Layer, Start, End, Style, Name, MarginL, MarginR, MarginV, Effect, Text\n{events}",
         px(size),
-        px(outline),
+        colours.text,
+        colours.back,
+        colours.shadow,
         m = px(80.0),
     ))
 }
@@ -330,15 +417,24 @@ fn line_cost(line: &[Word], next: Option<&Word>, limits: Limits) -> f64 {
 /// Quick reading, in characters a second.
 const READING: f64 = 17.0;
 
+/// How a caption's words are coloured.
+#[derive(Clone, Copy)]
+struct Paint {
+    style: CaptionStyle,
+    text: &'static str,
+    said: &'static str,
+}
+
 /// Writes one caption between the one before, which is gone at `free`, and the
 /// next one; `mark` begins its text. Returns when it is gone itself.
 fn caption_events(
     out: &mut String,
     line: &[Word],
     (free, next): (f64, Option<f64>),
-    style: CaptionStyle,
+    paint: Paint,
     mark: &str,
 ) -> f64 {
+    let style = paint.style;
     let text: Vec<String> = line
         .iter()
         .enumerate()
@@ -390,7 +486,9 @@ fn caption_events(
             .enumerate()
             .map(|(j, t)| {
                 if i == j {
-                    format!("{{\\c&H2CE5FF&}}{t}{{\\c&HFFFFFF&}}")
+                    // The letters' colour, as \\c writes it: no alpha.
+                    let back = format!("&H{}&", &paint.text[4..]);
+                    format!("{{\\c{}}}{t}{{\\c{back}}}", paint.said)
                 } else {
                     t.clone()
                 }
@@ -437,6 +535,24 @@ pub(super) fn clean(text: &str) -> String {
 mod tests {
     use super::*;
 
+    const LOOK: CaptionLook = CaptionLook {
+        background: CaptionBackground::None,
+        fonts: Fonts {
+            latin: crate::domain::fonts::LatinFont::Montserrat,
+            arabic: crate::domain::fonts::ArabicFont::Almarai,
+        },
+    };
+
+    /// `line` without the font each caption begins with.
+    fn unfonted(line: &str) -> String {
+        let mut out = line.to_owned();
+        while let Some(at) = out.find("{\\fn") {
+            let end = out[at..].find('}').map_or(out.len(), |end| at + end + 1);
+            out.replace_range(at..end, "");
+        }
+        out
+    }
+
     fn word(text: &str, start: f64, end: f64) -> Word {
         Word {
             text: text.into(),
@@ -450,11 +566,12 @@ mod tests {
         let doc = ass(
             &[word("{\\an8}hi\nDialogue:", 0.0, 1.0)],
             CaptionStyle::Clean,
+            LOOK,
             (1080, 1920),
         )
         .unwrap();
         let events = doc.split("[Events]").nth(1).unwrap();
-        let events = events.replace("{\\fad(60,60)}", "");
+        let events = unfonted(&events.replace("{\\fad(60,60)}", ""));
         assert!(!events.contains('{') && !events.contains('\\'));
         assert_eq!(events.matches("\nDialogue: ").count(), 1);
     }
@@ -467,7 +584,7 @@ mod tests {
             word("Now.", 0.5, 0.7),
             word("Later.", 5.0, 5.1),
         ];
-        let doc = ass(&words, CaptionStyle::Clean, (1080, 1920)).unwrap();
+        let doc = ass(&words, CaptionStyle::Clean, LOOK, (1080, 1920)).unwrap();
         assert!(doc.contains("0:00:00.00,0:00:00.45"), "{doc}");
         assert!(doc.contains("0:00:00.45,0:00:01.35"), "{doc}");
         assert!(doc.contains("0:00:04.95,0:00:05.85"), "{doc}");
@@ -482,14 +599,11 @@ mod tests {
     }
 
     fn lines(text: &str, style: CaptionStyle, size: (u32, u32)) -> Vec<String> {
-        let doc = ass(&spoken(text), style, size).unwrap();
+        let doc = ass(&spoken(text), style, LOOK, size).unwrap();
         doc.lines()
             .filter(|line| line.starts_with("Dialogue: "))
             .map(|line| line.rsplit(",,0,0,0,,").next().unwrap().to_owned())
-            .map(|line| {
-                line.replace("{\\fad(60,60)}", "")
-                    .replace(RIGHT_TO_LEFT, "")
-            })
+            .map(|line| unfonted(&line.replace("{\\fad(60,60)}", "")).replace(RIGHT_TO_LEFT, ""))
             .collect()
     }
 
@@ -608,7 +722,7 @@ mod tests {
     #[test]
     fn arabic_sentences_are_read_from_the_right_whatever_they_begin_with() {
         let marked = |text: &str, style| -> Vec<bool> {
-            let doc = ass(&spoken(text), style, WIDE).unwrap();
+            let doc = ass(&spoken(text), style, LOOK, WIDE).unwrap();
             doc.lines()
                 .filter(|line| line.starts_with("Dialogue: "))
                 .map(|line| line.contains(RIGHT_TO_LEFT))
@@ -621,8 +735,11 @@ mod tests {
             let english = marked("okay guys يلا let's push mid right now", style);
             assert!(english.iter().all(|marked| !marked), "{style:?}");
         }
-        let doc = ass(&spoken("okay يا شباب"), CaptionStyle::Karaoke, WIDE).unwrap();
-        assert!(doc.contains(",,0,0,0,,\u{200f}{\\c&H2CE5FF&}OKAY"), "{doc}");
+        let doc = ass(&spoken("okay يا شباب"), CaptionStyle::Karaoke, LOOK, WIDE).unwrap();
+        assert!(
+            doc.contains(",,0,0,0,,{\\fnAlmarai ExtraBold\\fs98}\u{200f}{\\c&H2CE5FF&}OKAY"),
+            "{doc}"
+        );
     }
 
     #[test]
@@ -631,21 +748,21 @@ mod tests {
         let words: Vec<Word> = (0..6)
             .map(|i| word("words", f64::from(i) * 0.08, f64::from(i) * 0.08 + 0.08))
             .collect();
-        let doc = ass(&words, CaptionStyle::Clean, WIDE).unwrap();
+        let doc = ass(&words, CaptionStyle::Clean, LOOK, WIDE).unwrap();
         assert!(doc.contains("0:00:00.00,0:00:01.98"), "{doc}");
     }
 
     #[test]
     fn karaoke_states_are_contiguous_and_no_words_draw_nothing() {
         let words = [word("hello", 0.0, 0.4), word("there", 0.6, 1.0)];
-        let doc = ass(&words, CaptionStyle::Karaoke, (1080, 1920)).unwrap();
+        let doc = ass(&words, CaptionStyle::Karaoke, LOOK, (1080, 1920)).unwrap();
         assert!(doc.contains("0:00:00.00,0:00:00.60"), "{doc}");
         assert!(doc.contains("0:00:00.60,0:00:01.25"), "{doc}");
         assert!(doc.lines().any(|l| l.starts_with("Style: Caption")));
         for style in doc.lines().filter(|l| l.starts_with("Style: ")) {
             assert!(style.ends_with(",-1"), "direction must follow the text");
         }
-        assert_eq!(ass(&[], CaptionStyle::Bold, (1080, 1920)), None);
+        assert_eq!(ass(&[], CaptionStyle::Bold, LOOK, (1080, 1920)), None);
     }
 
     #[test]
@@ -654,7 +771,7 @@ mod tests {
             .map(|i| word("abc", f64::from(i) * 0.3, f64::from(i) * 0.3 + 0.3))
             .collect();
         let lines = |style, size| {
-            ass(&words, style, size)
+            ass(&words, style, LOOK, size)
                 .unwrap()
                 .matches("Dialogue")
                 .count()
@@ -670,5 +787,78 @@ mod tests {
             let (w, h) = layout.size(Some((1281, 721)));
             assert_eq!((w % 2, h % 2), (0, 0));
         }
+    }
+
+    #[test]
+    fn a_box_behind_the_words_takes_the_other_brightness() {
+        let words = [word("hello", 0.0, 0.4), word("there", 0.6, 1.0)];
+        let style = |background, caption| {
+            let look = CaptionLook { background, ..LOOK };
+            let doc = ass(&words, caption, look, TALL).unwrap();
+            let style = doc
+                .lines()
+                .find(|l| l.starts_with("Style: Caption"))
+                .unwrap();
+            (style.to_owned(), doc)
+        };
+        // Outlined white letters, as before: no box.
+        let (none, _) = style(CaptionBackground::None, CaptionStyle::Clean);
+        assert!(
+            none.contains(",&H00FFFFFF,&H000000FF,&H00000000,&H96000000,0,"),
+            "{none}"
+        );
+        assert!(none.contains(",0,0,1,5,2,2,"), "{none}");
+        // Light letters on a dark box, padded, with no shadow box.
+        let (dark, _) = style(CaptionBackground::Dark, CaptionStyle::Clean);
+        assert!(
+            dark.contains(",&H00FFFFFF,&H000000FF,&H26000000,&H00000000,0,"),
+            "{dark}"
+        );
+        assert!(dark.contains(",0,0,3,14,0,2,"), "{dark}");
+        // Dark letters on a light box; the word being said in violet, then
+        // dark again.
+        let (light, doc) = style(CaptionBackground::Light, CaptionStyle::Karaoke);
+        assert!(
+            light.contains(",&H00141414,&H000000FF,&H00FFFFFF,&H00000000,0,"),
+            "{light}"
+        );
+        assert!(
+            doc.contains("{\\c&HD9286D&}HELLO{\\c&H141414&} THERE"),
+            "{doc}"
+        );
+    }
+
+    #[test]
+    fn each_line_is_set_in_its_language_s_font_at_one_letter_height() {
+        use crate::domain::fonts::{ArabicFont, LatinFont};
+        let look = CaptionLook {
+            background: CaptionBackground::None,
+            fonts: Fonts {
+                latin: LatinFont::BebasNeue,
+                arabic: ArabicFont::Changa,
+            },
+        };
+        let mut words = spoken("Let's go now.");
+        words.extend(spoken("يلا يا شباب").into_iter().map(|mut w| {
+            w.start += 5.0;
+            w.end += 5.0;
+            w
+        }));
+        let doc = ass(&words, CaptionStyle::Clean, look, TALL).unwrap();
+        let events: Vec<&str> = doc.lines().filter(|l| l.starts_with("Dialogue")).collect();
+        // Bebas Neue: a short line, so 70 × 0.4587 / 0.700 × 1.300.
+        assert!(
+            events[0].contains("{\\fnBebas Neue\\fs60}"),
+            "{}",
+            events[0]
+        );
+        // Changa: tall lines, so a larger size for the same letters.
+        assert!(
+            events[1].contains("{\\fnChanga ExtraBold\\fs104}"),
+            "{}",
+            events[1]
+        );
+        // The style names the English font; nothing asks libass for bold.
+        assert!(doc.contains("Style: Caption,Bebas Neue,70,"), "{doc}");
     }
 }

@@ -1,9 +1,10 @@
 //! Settings: what the Settings page sets, kept between sessions, and the
 //! other pages' last choices, kept only while Cliptera runs.
 //!
-//! Every start is clean: the file holds the theme, the username, the output
-//! folder and the graphics card and update choices, never what was opened, a
-//! page's last choices or how the window was left. Those fields are
+//! Every start is clean: the file holds the theme, the output folder, the
+//! graphics card and update choices and each section's settings (9:16, Edit
+//! and Convey), never what was opened, a page's last choices or how the
+//! window was left. Those fields are
 //! `#[serde(skip)]`: never written, and ignored in a file an older version
 //! wrote. [`Settings::kept`] is what the file holds.
 //!
@@ -15,9 +16,10 @@ use std::path::PathBuf;
 
 use serde::{Deserialize, Serialize};
 
-use super::captions::{CaptionStyle, ClipLayout};
+use super::captions::{CaptionBackground, CaptionLook, CaptionStyle, ClipLayout};
 use super::clip::RenderMode;
-use super::studio::StudioCrop;
+use super::fonts::Fonts;
+use super::studio::{CamCorners, StudioLayout};
 
 /// How the window looks. Light and Dark are solid; the other four paint the
 /// window with a gradient and are dark underneath.
@@ -207,14 +209,26 @@ impl CutMode {
     /// What its button says.
     pub fn action(self) -> &'static str {
         match self {
-            Self::Pauses => "Auto cut",
+            Self::Pauses => "Cut pauses",
             Self::ByTime => "Cut video",
             Self::Whole => "Save with subtitles",
         }
     }
 }
 
-/// Choices on the Auto Cut page.
+/// What a video's subtitles are made from.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Default, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum SubtitleKind {
+    /// What is sung: the lyrics pasted for it, each word timed by the voice.
+    /// Without lyrics, what is heard.
+    Song,
+    /// What is said, heard in Arabic or English.
+    #[default]
+    Podcast,
+}
+
+/// Choices on the Convey page.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(default)]
 pub struct AutoEditSettings {
@@ -223,6 +237,8 @@ pub struct AutoEditSettings {
     pub part_seconds: u32,
     pub layout: ClipLayout,
     pub subtitles: bool,
+    /// Song or podcast, when there are subtitles.
+    pub kind: SubtitleKind,
     pub captions: CaptionStyle,
     pub language: SubtitleLanguage,
     pub normalize_audio: bool,
@@ -242,6 +258,7 @@ impl Default for AutoEditSettings {
             part_seconds: 60,
             layout: ClipLayout::default(),
             subtitles: true,
+            kind: SubtitleKind::default(),
             captions: CaptionStyle::default(),
             language: SubtitleLanguage::default(),
             normalize_audio: true,
@@ -276,27 +293,71 @@ impl Recent {
     }
 }
 
+/// Settings → 9:16.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Default, Serialize, Deserialize)]
+#[serde(default)]
+pub struct StudioSettings {
+    pub corners: CamCorners,
+}
+
+/// Settings → Edit: how the texts added in Edit look.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(default)]
+pub struct EditSettings {
+    pub fonts: Fonts,
+    /// What colour a new text is, `0xRRGGBB`.
+    pub text_color: u32,
+}
+
+impl Default for EditSettings {
+    fn default() -> Self {
+        Self {
+            fonts: Fonts::default(),
+            text_color: 0xFFFFFF,
+        }
+    }
+}
+
+/// Settings → Convey: how subtitles look.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Default, Serialize, Deserialize)]
+#[serde(default)]
+pub struct SubtitleSettings {
+    pub background: CaptionBackground,
+    pub fonts: Fonts,
+}
+
+impl SubtitleSettings {
+    pub fn look(&self) -> CaptionLook {
+        CaptionLook {
+            background: self.background,
+            fonts: self.fonts,
+        }
+    }
+}
+
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
 #[serde(default)]
 pub struct Settings {
     pub schema_version: u32,
     pub theme: ThemeMode,
-    /// Drawn on Studio exports; empty draws nothing.
-    pub username: String,
-    /// The welcome screen has been answered or skipped.
-    pub username_asked: bool,
-    /// The last webcam box used on 9:16. Not saved.
+    /// The webcams and gameplay last laid out on 9:16. Not saved.
     #[serde(skip)]
-    pub studio_crop: StudioCrop,
+    pub studio_layout: StudioLayout,
+    pub studio: StudioSettings,
+    pub edit: EditSettings,
+    pub subtitles: SubtitleSettings,
     pub output: OutputSettings,
     /// Video is decoded on the graphics card where it can be, which leaves
     /// the processor mostly free. Off, or where it can't, the processor
     /// decodes it.
     pub hardware_decoding: bool,
+    /// Exports encode video on the graphics card where it can, several times
+    /// faster. Off, or where it can't, the processor encodes it.
+    pub hardware_encoding: bool,
     /// The Download and Record pages' last choices. Not saved.
     #[serde(skip)]
     pub download: DownloadSettings,
-    /// Auto Cut's last choices. Not saved.
+    /// Convey's last choices. Not saved.
     #[serde(skip)]
     pub auto_edit: AutoEditSettings,
     pub tools: ToolPaths,
@@ -334,7 +395,7 @@ impl Settings {
     /// other pages' choices.
     pub fn kept(&self) -> Settings {
         Settings {
-            studio_crop: StudioCrop::default(),
+            studio_layout: StudioLayout::default(),
             output: OutputSettings {
                 default_mode: RenderMode::default(),
                 ..self.output.clone()
@@ -365,11 +426,13 @@ impl Default for Settings {
         Self {
             schema_version: Self::SCHEMA_VERSION,
             theme: ThemeMode::default(),
-            username: String::new(),
-            username_asked: false,
-            studio_crop: StudioCrop::default(),
+            studio_layout: StudioLayout::default(),
+            studio: StudioSettings::default(),
+            edit: EditSettings::default(),
+            subtitles: SubtitleSettings::default(),
             output: OutputSettings::default(),
             hardware_decoding: true,
+            hardware_encoding: true,
             download: DownloadSettings::default(),
             auto_edit: AutoEditSettings::default(),
             tools: ToolPaths::default(),
@@ -387,11 +450,19 @@ mod tests {
     fn round_trips_through_json() {
         let settings = Settings {
             theme: ThemeMode::Dark,
+            edit: EditSettings {
+                fonts: Fonts {
+                    latin: crate::domain::fonts::LatinFont::Anton,
+                    arabic: crate::domain::fonts::ArabicFont::Cairo,
+                },
+                text_color: 0xFFE52C,
+            },
             output: OutputSettings {
                 directory: Some(PathBuf::from("/tmp/clips")),
                 ..OutputSettings::default()
             },
             hardware_decoding: false,
+            hardware_encoding: false,
             tools: ToolPaths {
                 ffmpeg: Some(PathBuf::from("/opt/ffmpeg/bin/ffmpeg")),
                 ffprobe: None,
@@ -402,16 +473,25 @@ mod tests {
         let json = serde_json::to_string_pretty(&settings).unwrap();
         assert!(json.contains("\"theme\": \"dark\""));
         assert!(json.contains("\"hardware_decoding\": false"));
+        assert!(json.contains("\"hardware_encoding\": false"));
         let back: Settings = serde_json::from_str(&json).unwrap();
         assert_eq!(back, settings);
     }
 
     #[test]
     fn only_what_the_settings_page_sets_is_written() {
+        let mut layout = StudioLayout::default();
+        layout.add_cam();
         let mut settings = Settings {
-            username: "@me".into(),
+            studio: StudioSettings {
+                corners: CamCorners::Rounded,
+            },
+            subtitles: SubtitleSettings {
+                background: CaptionBackground::Light,
+                ..SubtitleSettings::default()
+            },
             hardware_decoding: false,
-            studio_crop: StudioCrop::new(0.1, 0.2, 0.3, 0.4),
+            studio_layout: layout,
             output: OutputSettings {
                 directory: Some(PathBuf::from("/v")),
                 default_mode: RenderMode::Accurate,
@@ -433,7 +513,8 @@ mod tests {
         });
         let json = serde_json::to_string(&settings).unwrap();
         for gone in [
-            "studio_crop",
+            "studio_layout",
+            "cams",
             "default_mode",
             "download",
             "auto_edit",
@@ -446,7 +527,8 @@ mod tests {
         let back: Settings = serde_json::from_str(&json).unwrap();
         assert_eq!(back, settings.kept());
         assert_ne!(back, settings);
-        assert_eq!(back.username, "@me");
+        assert_eq!(back.studio.corners, CamCorners::Rounded);
+        assert_eq!(back.subtitles.background, CaptionBackground::Light);
         assert_eq!(back.output.directory, Some(PathBuf::from("/v")));
         assert!(!back.hardware_decoding, "Settings' own choice is kept");
     }
@@ -468,13 +550,13 @@ mod tests {
         )
         .unwrap();
         assert_eq!(old.schema_version, 3);
+        // The username drawn on 9:16 clips is gone; saved again, it goes.
+        assert!(!serde_json::to_string(&old).unwrap().contains("username"));
         old.migrate();
         assert_eq!(
             old,
             Settings {
                 theme: ThemeMode::Emerald,
-                username: "@me".into(),
-                username_asked: true,
                 output: OutputSettings {
                     directory: Some(PathBuf::from("/home/me/Videos")),
                     ..OutputSettings::default()
@@ -526,8 +608,10 @@ mod tests {
         assert_eq!(settings.output, OutputSettings::default());
         assert_eq!(settings.download, DownloadSettings::default());
         assert_eq!(settings.schema_version, Settings::SCHEMA_VERSION);
-        assert!(settings.username.is_empty() && !settings.username_asked);
-        assert_eq!(settings.studio_crop, StudioCrop::default());
+        assert_eq!(settings.studio_layout, StudioLayout::default());
+        assert_eq!(settings.edit.text_color, 0xFFFFFF);
+        assert_eq!(settings.subtitles.background, CaptionBackground::None);
+        assert_eq!(settings.studio.corners, CamCorners::Sharp);
         assert!(settings.hardware_decoding);
     }
 
@@ -625,9 +709,10 @@ mod tests {
     #[test]
     fn the_removed_system_theme_opens_dark_and_keeps_the_rest() {
         let settings: Settings =
-            serde_json::from_str(r#"{ "theme": "system", "username": "@me" }"#).unwrap();
+            serde_json::from_str(r#"{ "theme": "system", "output": { "directory": "/v" } }"#)
+                .unwrap();
         assert_eq!(settings.theme, ThemeMode::Dark);
-        assert_eq!(settings.username, "@me");
+        assert_eq!(settings.output.directory, Some(PathBuf::from("/v")));
         // Saved again under the theme it is now.
         assert!(serde_json::to_string(&settings)
             .unwrap()

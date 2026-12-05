@@ -85,8 +85,7 @@ fn an_online_video_is_clipped_made_vertical_and_downloaded() {
     });
     rig.shot("vod-clip");
 
-    rig.fill("Clip start", "00:00:13.500");
-    rig.fill("Clip end", "00:00:17.000");
+    rig.choose(13.5, 17.0);
     rig.click("Start Clip");
     // It waits on pages that show something else, and is still there after.
     rig.tab("Edit");
@@ -116,10 +115,7 @@ fn an_online_video_is_clipped_made_vertical_and_downloaded() {
         s.active_source()
             .is_some_and(|source| source.duration().is_some())
     });
-    rig.app
-        .dispatch(Action::SelectionStartEdited("00:00:13.500".into()));
-    rig.app
-        .dispatch(Action::SelectionEndEdited("00:00:17.000".into()));
+    rig.choose(13.5, 17.0);
     rig.pump(Duration::from_millis(400));
     rig.shot("vod-vertical");
     rig.click("Save 9:16 Clip");

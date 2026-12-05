@@ -5,8 +5,10 @@
 pub mod auto_edit;
 pub mod desktop;
 pub mod editor;
+pub mod encoder;
 pub mod ffmpeg;
 pub mod ffprobe;
+pub mod fonts;
 pub mod logging;
 pub mod mpv;
 pub mod process;

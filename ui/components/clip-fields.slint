@@ -1,115 +1,41 @@
-// Exact timecode inputs and the output file name.
-//
-// Exact range controls for creator clipping. Rust owns validation and keeps
-// the handles from crossing; the UI stays responsive while dragging.
+// The clip's file name, under the Clip Range, which chooses the part and
+// shows its start and end; and why that part can't be clipped yet.
 
 import { Theme } from "../theme.slint";
 import { UiState } from "../state.slint";
 import { Icons } from "icons.slint";
-import { FieldLabel, InputField, SyncedField } from "controls.slint";
-
-// Follows the selection, except while something is being typed into it. What
-// is typed is selected as soon as it is a time in range.
-component TimeField inherits InputField {
-    in property <string> value;
-    in property <bool> is-start;
-    property <int> settled: UiState.selection-settled;
-
-    width: 136px;
-    mono: true;
-    enabled: UiState.timeline.selectable;
-    invalid: self.is-start ? UiState.start-invalid : UiState.end-invalid;
-    placeholder: "00:00:00.000";
-    accessible-role: text-input;
-
-    init => { self.text = self.value; }
-    changed settled => { self.text = self.value; }
-    changed value => {
-        if (!self.has-focus) {
-            self.text = self.value;
-        }
-    }
-    edited(text) => {
-        // Reject letters/signs as they are typed or pasted; keep the
-        // caret untouched for valid input.
-        if (UiState.sanitize-time(text) != text) {
-            self.text = UiState.sanitize-time(text);
-        }
-        UiState.selection-typed(self.text, self.is-start);
-    }
-    accepted(text) => {
-        if (self.is-start) {
-            UiState.selection-start-edited(text);
-        } else {
-            UiState.selection-end-edited(text);
-        }
-    }
-    changed has-focus => {
-        if (!self.has-focus) {
-            UiState.selection-field-left(self.is-start);
-        }
-    }
-}
+import { FieldLabel, SyncedField } from "controls.slint";
 
 export component ClipFields inherits VerticalLayout {
     spacing: 6px;
 
-    HorizontalLayout {
-        spacing: 10px;
-
-        if !UiState.timeline.live: VerticalLayout {
-            spacing: 4px;
+    VerticalLayout {
+        spacing: 4px;
+        HorizontalLayout {
+            spacing: 8px;
             FieldLabel {
-                text: "Clip start";
+                text: "Output filename (optional)";
             }
-            TimeField {
-                is-start: true;
-                value: UiState.timeline.start;
-                accessible-label: "Clip start";
+            Text {
+                text: UiState.output-name-error;
+                color: Theme.danger;
+                font-size: Theme.font-xs;
+                horizontal-alignment: right;
+                horizontal-stretch: 1;
+                min-width: 0px;
+                overflow: elide;
             }
         }
-
-        if !UiState.timeline.live: VerticalLayout {
-            spacing: 4px;
-            FieldLabel {
-                text: "Clip end";
-            }
-            TimeField {
-                is-start: false;
-                value: UiState.timeline.end;
-                accessible-label: "Clip end";
-            }
-        }
-
-        VerticalLayout {
-            spacing: 4px;
-            horizontal-stretch: 1;
-            HorizontalLayout {
-                spacing: 8px;
-                FieldLabel {
-                    text: "Output filename (optional)";
-                }
-                Text {
-                    text: UiState.output-name-error;
-                    color: Theme.danger;
-                    font-size: Theme.font-xs;
-                    horizontal-alignment: right;
-                    horizontal-stretch: 1;
-                    min-width: 0px;
-                    overflow: elide;
-                }
-            }
-            SyncedField {
-                has-icon: true;
-                icon: Icons.file;
-                value: UiState.output-name;
-                placeholder: UiState.output-name-placeholder;
-                invalid: UiState.output-name-error != "";
-                accessible-role: text-input;
-                accessible-label: "Output filename";
-                edited(text) => {
-                    UiState.output-name-edited(text);
-                }
+        SyncedField {
+            has-icon: true;
+            icon: Icons.file;
+            value: UiState.output-name;
+            placeholder: UiState.output-name-placeholder;
+            invalid: UiState.output-name-error != "";
+            accessible-role: text-input;
+            accessible-label: "Output filename";
+            edited(text) => {
+                UiState.output-name-edited(text);
             }
         }
     }

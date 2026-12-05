@@ -9,6 +9,20 @@
 // Until Cliptera is ready, the loading screen covers all of it.
 
 import { ScrollView } from "std-widgets.slint";
+// The fonts texts and subtitles are drawn on video with (assets/fonts), for
+// the previews of Settings and Edit.
+import "../assets/fonts/Montserrat-ExtraBold.ttf";
+import "../assets/fonts/Poppins-ExtraBold.ttf";
+import "../assets/fonts/TikTokSans-ExtraBold.ttf";
+import "../assets/fonts/BebasNeue-Regular.ttf";
+import "../assets/fonts/Anton-Regular.ttf";
+import "../assets/fonts/LuckiestGuy-Regular.ttf";
+import "../assets/fonts/Almarai-ExtraBold.ttf";
+import "../assets/fonts/Cairo-ExtraBold.ttf";
+import "../assets/fonts/Tajawal-ExtraBold.ttf";
+import "../assets/fonts/Changa-ExtraBold.ttf";
+import "../assets/fonts/Lalezar-Regular.ttf";
+import "../assets/fonts/ElMessiri-Bold.ttf";
 import { Theme, ThemeMode, Metrics } from "theme.slint";
 import {
     UiState, RenderModeChoice, VideoQualityChoice, MediaStatusKind, MediaView,
@@ -22,7 +36,6 @@ import {
 } from "edit-state.slint";
 import { Sidebar } from "components/sidebar.slint";
 import { ModeTabs } from "components/mode-tabs.slint";
-import { UsernameDialog } from "components/username-dialog.slint";
 import { CropEditor } from "components/crop-editor.slint";
 import { ClipPage } from "pages/clip-page.slint";
 import { DownloadPage } from "pages/download-page.slint";
@@ -87,7 +100,8 @@ export component AppWindow inherits Window {
         self.studio-preview-width = clamp((self.width - self.sidebar-width - 132px) / 1.32, 240px, 800px);
     }
     function update-height() {
-        self.studio-preview-height = clamp(self.height - (self.fixed-source ? 540px : 420px), 140px, 480px);
+        // Less the webcams' row above the picture.
+        self.studio-preview-height = clamp(self.height - (self.fixed-source ? 578px : 458px), 140px, 480px);
         Metrics.tall = self.height >= 960px;
         Metrics.roomy = self.height >= 640px;
     }
@@ -97,7 +111,9 @@ export component AppWindow inherits Window {
             || UiState.mode == AppModeKind.settings) {
             return false;
         }
-        if (UiState.mode == AppModeKind.clip || UiState.mode == AppModeKind.studio) {
+        // The Clip Range's keys, where there is one: a live stream has none.
+        if ((UiState.mode == AppModeKind.clip || UiState.mode == AppModeKind.studio)
+            && !UiState.timeline.live) {
             if (event.text == "i" || event.text == "I") {
                 UiState.mark-selection-start();
                 return true;
@@ -111,7 +127,7 @@ export component AppWindow inherits Window {
                 return true;
             }
         }
-        // Auto Cut doesn't show an online source.
+        // Convey doesn't show an online source.
         if (!UiState.playback.loaded || UiState.source.state != SourceStateKind.ready) {
             return false;
         }
@@ -375,17 +391,6 @@ export component AppWindow inherits Window {
         }
     }
 
-    // Once the loading screen is gone: the field takes the keyboard.
-    if UiState.username-prompt && !UiState.loading.shown: UsernameDialog {
-        width: 100%;
-        height: 100%;
-        closed => {
-            UiState.username-prompt = false;
-            // The field is gone; give the keyboard back to the shortcuts.
-            shortcuts.focus();
-        }
-    }
-
     if UiState.shortcuts-open: ShortcutsDialog {
         width: 100%;
         height: 100%;
@@ -408,7 +413,7 @@ export component AppWindow inherits Window {
     property <bool> subtitle-lines: UiState.auto-check == SubtitleCheck.written;
     changed subtitle-lines => {
         if (self.subtitle-lines) {
-            // The lines just written are at the end of Auto Cut's page.
+            // The lines just written are at the end of Convey's page.
             show-subtitle-lines.running = UiState.mode == AppModeKind.auto;
         } else {
             // A subtitle line being corrected may be gone with the list.
@@ -454,8 +459,8 @@ export component AppWindow inherits Window {
     }
     property <bool> loading-shown: UiState.loading.shown;
     changed loading-shown => {
-        // It had the keyboard. The welcome screen's field takes it itself.
-        if (!self.loading-shown && !UiState.username-prompt) {
+        // It had the keyboard.
+        if (!self.loading-shown) {
             shortcuts.focus();
         }
     }

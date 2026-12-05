@@ -25,28 +25,102 @@
 </p>
 
 <p align="center">
-  <img src="docs/images/clip.png" width="860" alt="The Clip page: a video, with the part to keep marked between a start and an end handle">
+  <img src="docs/images/clip.png" alt="The Clip page: a stream with two webcams, and the part to keep marked between a start and an end handle">
 </p>
 
-## What you can do
+## Six tools in one window
 
-- **Clip:** save the best part of a video or a live stream. Mark the start and
-  the end, or, on a live stream, type how many minutes to keep, such as the
-  last 2.
-- **Download:** save a whole video, or only its sound, in the quality you choose.
-- **Record:** record a live stream to your computer. If the stream or your
-  internet drops, Cliptera reconnects and keeps recording.
-- **9:16:** make vertical videos for TikTok, YouTube Shorts and Instagram Reels,
-  with the streamer's webcam on top and the game below.
-- **Auto Cut:** remove the silent pauses from a video, add Arabic or English
-  subtitles, or split a long video into parts of the length you choose.
-- **Edit:** trim and join clips, add text and music, and export in 16:9, 9:16,
-  1:1 or 4:5.
+<table>
+  <tr>
+    <td width="33%" valign="top">
+      <b>Clip</b><br>
+      Save the best part of a video or a live stream. Mark the start and the
+      end, or, on a live stream, type how many minutes to keep, such as the
+      last 2.
+    </td>
+    <td width="33%" valign="top">
+      <b>Download</b><br>
+      Save a whole video, or only its sound, in the quality you choose.
+    </td>
+    <td width="33%" valign="top">
+      <b>Record</b><br>
+      Record a live stream to your computer. If the stream or your internet
+      drops, Cliptera reconnects and keeps recording.
+    </td>
+  </tr>
+  <tr>
+    <td valign="top">
+      <b>9:16</b><br>
+      Make vertical videos for TikTok, YouTube Shorts and Instagram Reels: up
+      to four webcams from the stream and the game, each placed and sized
+      anywhere on the frame.
+    </td>
+    <td valign="top">
+      <b>Convey</b><br>
+      Remove the silent pauses from a video, or split a long one into parts,
+      and add subtitles: a song's lyrics or what is said in a podcast, in
+      Arabic or English.
+    </td>
+    <td valign="top">
+      <b>Edit</b><br>
+      Trim and join clips, add text in the fonts of reels (Arabic too) and
+      music, and export in 16:9, 9:16, 1:1 or 4:5.
+    </td>
+  </tr>
+</table>
 
 Cliptera works with links from **YouTube, Twitch, Kick, TikTok, Instagram,
 Facebook** and many other sites, and with video files on your computer.
 
-### Why Cliptera
+## A closer look
+
+### 9:16: vertical videos from a stream
+
+Draw a box around each webcam on the video. On the vertical frame beside it,
+move and resize the webcams and the game. Each webcam keeps its shape, and its
+corners can be sharp or rounded.
+
+<p align="center">
+  <img src="docs/images/vertical.png" alt="The 9:16 page: boxes around two webcams on the video on the left, and the vertical video they make on the right">
+</p>
+
+### Convey: cut the pauses, add subtitles
+
+Choose what to cut and which subtitles the video gets. For a song, paste the
+lyrics: each line is timed to the voice and shown just as you wrote it. For a
+podcast, Cliptera writes down what is said. Before the video is cut, you can
+read every line and correct any word. Convey can also make the video vertical
+and even out quiet and loud voices.
+
+<p align="center">
+  <img src="docs/images/convey.png" alt="The Convey page: choices for cutting, layout and subtitles, with Song chosen and two lines of lyrics pasted in">
+</p>
+
+### Edit: clips, text and music on a timeline
+
+Put clips in order, trim and split them, and change their speed, sound and
+colours. Add music, and texts in English or Arabic, each with its own colour
+and style. Then export for any platform: 16:9, 9:16, 1:1 or 4:5.
+
+<p align="center">
+  <img src="docs/images/edit.png" alt="The Edit page: a vertical video with an Arabic and an English text, above a timeline with three clips, two texts and a song">
+</p>
+
+### Settings: make it yours
+
+Choose a theme, the fonts and colour of texts and subtitles, and the corners
+of the webcams on 9:16.
+
+<p align="center">
+  <img src="docs/images/settings.png" alt="Settings, Appearance: six themes to choose from, Light, Dark, Crimson, Neon, Obsidian and Emerald">
+</p>
+
+<sub>The screenshots show scenes from <a href="https://durian.blender.org"><i>Sintel</i></a>,
+© copyright Blender Foundation | durian.blender.org, under
+<a href="https://creativecommons.org/licenses/by/3.0/">CC BY 3.0</a>. The scenes were cut,
+cropped and combined for these pictures.</sub>
+
+## Why Cliptera
 
 - **Sets itself up.** On first start, Cliptera downloads the media tools it needs
   (FFmpeg, yt-dlp and the mpv player) by itself.
@@ -56,8 +130,8 @@ Facebook** and many other sites, and with video files on your computer.
   video on another.
 - **Recordings are not lost.** After a crash or a power cut, the footage is
   saved the next time Cliptera starts.
-- **Light on your computer.** Videos are decoded on the graphics card, which
-  leaves the processor mostly free.
+- **Light on your computer.** Videos are decoded and exported on the graphics
+  card, which leaves the processor mostly free.
 - **Starts fresh.** Every start is clean: nothing from last time is left open
   or left behind on your disk. Only your Settings are kept.
 - **Private.** No account and no uploads. Even subtitles are made on your
@@ -70,11 +144,17 @@ Facebook** and many other sites, and with video files on your computer.
 
 Download the newest version from the
 **[Releases page](https://github.com/methuos/cliptera/releases)**. Open
-**Assets** under the version and choose the file for your system.
+**Assets** under the version and choose the file for your system:
 
-### Windows 10 and 11 (64-bit)
+| Your system | File to download |
+| --- | --- |
+| Windows 10 and 11 (64-bit) | `Cliptera-<version>-windows-x64-setup.exe` |
+| Ubuntu, Debian and Linux Mint | `cliptera_<version>_amd64.deb` |
+| Fedora, Arch, openSUSE and other Linux | `cliptera-<version>-linux-x86_64.tar.gz` |
 
-1. Download `Cliptera-<version>-windows-x64-setup.exe` and open it.
+### Windows 10 and 11
+
+1. Open the `Cliptera-<version>-windows-x64-setup.exe` you downloaded.
 2. Windows may say **"Windows protected your PC"**, because Cliptera is new and
    not signed yet. Click **More info**, then **Run anyway**.
 3. Follow the installer. It downloads the media tools Cliptera needs, so keep the
@@ -117,7 +197,9 @@ stops with "Not found in archive". To remove Cliptera, delete the
 `~/Applications/cliptera` folder and the file
 `~/.local/share/applications/cliptera.desktop`.
 
-### Check a download
+<details>
+<summary><b>Check a download</b> (optional)</summary>
+<br>
 
 Each file has a `.sha256` file next to it. Download both into the same folder
 and check that the file arrived complete and unchanged:
@@ -136,11 +218,13 @@ Every file is built by GitHub Actions from the released source code. With the
 gh attestation verify cliptera_*_amd64.deb --repo methuos/cliptera
 ```
 
+</details>
+
 ## How to use
 
 1. **Open a video.** Paste a link into the box at the top and press **Validate**,
    or press **Open local file** to choose a video on your computer.
-2. **Choose a page** at the top: Clip, Download, Record, 9:16, Auto Cut or Edit.
+2. **Choose a page** at the top: Clip, Download, Record, 9:16, Convey or Edit.
 3. **Press the main button** at the bottom of the page, such as **Start Clip**
    or **Start Recording**.
 
@@ -149,22 +233,8 @@ has buttons to show the file in its folder or to open it in Edit.
 
 Clips of files on your computer are saved next to the original, and online
 videos go to your Downloads folder. To choose another folder, open
-**Settings → Output location**. Press **F1** to see all keyboard shortcuts.
-
-## Screenshots
-
-**9:16.** Draw a box around the streamer's webcam. Cliptera places it above the
-game in a vertical video.
-
-![The 9:16 page: a box around the webcam on the left, and the vertical video it makes on the right](docs/images/vertical.png)
-
-**Auto Cut.** Choose what to cut and how the subtitles look.
-
-![The Auto Cut page: choices for cutting, layout, subtitle style and language](docs/images/auto-cut.png)
-
-**Edit.** Clips, text and music on a timeline. Arabic text works too.
-
-![The Edit page: a timeline with three clips, two texts and a song](docs/images/edit.png)
+**Settings → General → Output location**. Press **F1** to see all keyboard
+shortcuts.
 
 ## Updates
 
@@ -189,8 +259,8 @@ Cliptera runs on your computer. It has no account and no ads, and it collects no
 data about you. It goes online only to:
 
 - open the links you give it,
-- download its media tools and, when you set up subtitles, the speech
-  recognition,
+- download its media tools and, when you set it up, the speech recognition for
+  subtitles,
 - check for a new version (you can turn this off).
 
 Subtitles are made on your computer. Your videos and their sound are never
@@ -198,15 +268,13 @@ uploaded.
 
 ## System requirements
 
-- **Windows:** Windows 10 or 11, 64-bit.
-- **Linux:** 64-bit Ubuntu 24.04, Linux Mint 22, Debian 13, Fedora 40 or newer,
-  or another system with glibc 2.39 or later.
-- **Internet** the first time, to download the media tools, and for online
-  videos.
-- **Disk space:** about 1 GB for the media tools. Subtitles need up to 3 GB more.
-- **For the most accurate subtitles:** Linux with an NVIDIA graphics card with
-  3 GB of memory or more. Without one, subtitles still work, but they are less
-  accurate and take longer.
+| | What you need |
+| --- | --- |
+| **Windows** | Windows 10 or 11, 64-bit |
+| **Linux** | 64-bit Ubuntu 24.04, Linux Mint 22, Debian 13, Fedora 40 or newer, or another system with glibc 2.39 or later |
+| **Internet** | The first time, to download the media tools, and for online videos |
+| **Disk space** | About 1 GB for the media tools. Subtitles need up to 3 GB more |
+| **Graphics card** | For the most accurate subtitles: an NVIDIA card with 3 GB of memory or more (on Windows, a GTX 10 series card or newer). Without one, subtitles still work, but they are less accurate and take longer |
 
 ## Feedback and help
 
@@ -265,14 +333,18 @@ Cliptera is written in [Rust](https://www.rust-lang.org) with the
 [mpv](https://mpv.io) to play them and
 [whisper.cpp](https://github.com/ggml-org/whisper.cpp) to write subtitles.
 Icons come from [Lucide](https://lucide.dev) and
-[Simple Icons](https://simpleicons.org), and subtitles use the
-[Almarai](https://fonts.google.com/specimen/Almarai) font.
+[Simple Icons](https://simpleicons.org). Texts and subtitles use fonts from
+[Google Fonts](https://fonts.google.com): Montserrat, Poppins, TikTok Sans,
+Bebas Neue, Anton and Luckiest Guy for English, and Almarai, Cairo, Tajawal,
+Changa, Lalezar and El Messiri for Arabic.
 
 ## License
 
 Cliptera is free software under the
-[GNU General Public License, version 3 or later](LICENSE). The bundled font
-(Almarai, SIL Open Font License) and icons keep their own licenses; see
-[`assets/`](assets). The Rust libraries Cliptera is built with keep theirs too:
-`THIRD-PARTY-LICENSES.txt`, installed with Cliptera, lists them all. FFmpeg,
-yt-dlp, mpv and whisper.cpp are separate programs under their own licenses.
+[GNU General Public License, version 3 or later](LICENSE). The bundled fonts
+(SIL Open Font License, and Apache 2.0 for Luckiest Guy) and icons keep their
+own licenses; see [`assets/`](assets) and
+[`assets/fonts`](assets/fonts/README.md). The Rust libraries Cliptera is built
+with keep theirs too: `THIRD-PARTY-LICENSES.txt`, installed with Cliptera,
+lists them all with the fonts' licenses. FFmpeg, yt-dlp, mpv and whisper.cpp are
+separate programs under their own licenses, and the speech models keep theirs.

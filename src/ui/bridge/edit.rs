@@ -9,7 +9,10 @@ use slint::{Color, SharedString};
 use super::*;
 use crate::app::editor::{EditAction, EditParam, EditorState, Selected};
 use crate::app::state::{AppMode, AppState};
-use crate::domain::editor::{Aspect, EditClip, Filter, Fit, Id, Quality, TextStyle, TEXT_COLORS};
+use crate::domain::editor::{
+    Aspect, EditClip, Filter, Fit, Id, Quality, TextStyle, LETTERS, TEXT_COLORS,
+};
+use crate::domain::fonts::Fonts;
 use crate::ui::generated as ui;
 use ui::{EditChoice, EditCommand, EditKind, EditNumber, EditUi};
 
@@ -220,7 +223,7 @@ impl Bridge {
             self.sync_edit_timeline(&ui, state);
         }
         if changed || position {
-            self.sync_edit_position(&ui, &state.edit);
+            self.sync_edit_position(&ui, &state.edit, state.settings.edit.fonts);
         }
     }
 
@@ -361,7 +364,9 @@ impl Bridge {
                     ui.set_text(ui::EditTextProps {
                         text: text.text.as_str().into(),
                         size: text.size as f32,
-                        color: text.color as i32,
+                        color: rgb(text.rgb()),
+                        // Typed in Settings, rather than one of the colours.
+                        custom: !TEXT_COLORS.contains(&text.rgb()),
                         style: index_of(&TextStyle::ALL, text.style),
                     });
                 }
@@ -416,7 +421,8 @@ impl Bridge {
         ui.set_preview_text(preview_text(edit).into());
     }
 
-    fn sync_edit_position(&self, ui: &EditUi, edit: &EditorState) {
+    /// Texts are shown in `fonts`, as they are exported.
+    fn sync_edit_position(&self, ui: &EditUi, edit: &EditorState, fonts: Fonts) {
         let timeline = &edit.project.timeline;
         let t = edit.position;
         ui.set_position(t as f32);
@@ -431,16 +437,21 @@ impl Bridge {
             .texts
             .iter()
             .filter(|text| text.start <= at && at < text.end)
-            .map(|text| ui::EditOverlayView {
-                id: text.id as i32,
-                text: text.text.as_str().into(),
-                x: text.x as f32,
-                y: text.y as f32,
-                size: text.size as f32,
-                color: rgb(text.rgb()),
-                back: rgb(text.back()),
-                style: index_of(&TextStyle::ALL, text.style),
-                selected: edit.selected == Selected::Text(text.id),
+            .map(|text| {
+                let face = fonts.face_for(&text.text);
+                ui::EditOverlayView {
+                    id: text.id as i32,
+                    text: text.text.as_str().into(),
+                    x: text.x as f32,
+                    y: text.y as f32,
+                    letters: (text.size * LETTERS) as f32,
+                    family: face.family.into(),
+                    em: (1.0 / face.letter) as f32,
+                    color: rgb(text.rgb()),
+                    back: rgb(text.back()),
+                    style: index_of(&TextStyle::ALL, text.style),
+                    selected: edit.selected == Selected::Text(text.id),
+                }
             })
             .collect();
         update(&self.edit.overlays, overlays);

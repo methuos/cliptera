@@ -64,6 +64,7 @@ fn request(source: &Path, duration: f64, output: PathBuf) -> EditRequest {
             ..Default::default()
         },
         subtitles: Subtitles::Off,
+        look: Default::default(),
         output,
     }
 }

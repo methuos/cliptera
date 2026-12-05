@@ -1,8 +1,9 @@
-//! Auto Cut: cut the quiet parts of the open local video and subtitle it.
+//! Convey: cut the quiet parts of the open local video, or cut it by time,
+//! and subtitle it: a song with its lyrics, or what is said.
 
 use super::*;
 use crate::app::state::{AutoTask, KeptTranscript};
-use crate::domain::{correction, lyrics, AutoEditSettings, CutMode};
+use crate::domain::{correction, lyrics, AutoEditSettings, CutMode, SubtitleKind};
 use crate::services::auto_edit::{
     output_name, parts_folder, subtitled_name, AutoEditEvent, AutoEditUpdate, EditRequest,
     EditSummary, Subtitles,
@@ -18,8 +19,22 @@ impl AppController {
         if self.state.auto.task.is_some() {
             return Update::Nothing;
         }
+        let kind = self.state.settings.auto_edit.kind;
         self.update_settings(|s| s.auto_edit = settings);
+        // The lines to check show the lyrics for a song, what was heard for
+        // a podcast.
+        if settings.kind != kind {
+            self.show_lyrics();
+        }
         Update::Auto
+    }
+
+    /// The lyrics pasted for the video: only Song subtitles show them.
+    fn lyrics(&self) -> String {
+        match self.state.settings.auto_edit.kind {
+            SubtitleKind::Song => self.state.auto.real_text.clone(),
+            SubtitleKind::Podcast => String::new(),
+        }
     }
 
     pub(super) fn set_part_length(&mut self, text: String) -> Update {
@@ -40,12 +55,12 @@ impl AppController {
     /// longer applies. One that is still being cut goes on.
     pub(super) fn forget_auto_result(&mut self) {
         let auto = &mut self.state.auto;
-        // Another page's video is not Auto Cut's.
+        // Another page's video is not Convey's.
         if auto.task.is_none() && self.state.source_page == AppMode::Auto {
             auto.status.clear();
             auto.failed = false;
             auto.output = None;
-            // The real words were the last video's.
+            // The lyrics were the last video's.
             if auto.real_for.take().is_some() {
                 auto.real_text.clear();
             }
@@ -54,14 +69,14 @@ impl AppController {
 
     fn auto_error(&mut self, message: impl Into<String>) -> Update {
         let message = message.into();
-        tracing::warn!("Auto Cut: {message}");
+        tracing::warn!("Convey: {message}");
         self.state.auto.status = message;
         self.state.auto.failed = true;
         Update::Auto
     }
 
     fn begin(&mut self, task: AutoTask, status: &str) -> Update {
-        tracing::info!("Auto Cut: {status}");
+        tracing::info!("Convey: {status}");
         self.state.auto.task = Some(task);
         self.state.auto.source = match task {
             AutoTask::Editing | AutoTask::Writing => {
@@ -91,7 +106,7 @@ impl AppController {
         let settings = self.state.settings.auto_edit;
         let by_time = settings.cut == CutMode::ByTime;
         if !media.has_video() {
-            return self.auto_error("Auto Cut needs a video");
+            return self.auto_error("Convey needs a video");
         }
         if !media.has_audio() && !(by_time && !settings.wants_subtitles()) {
             return self.auto_error("Pauses and subtitles need a video with sound");
@@ -105,13 +120,13 @@ impl AppController {
         if by_time && duration.as_secs_f64() / f64::from(settings.part_seconds.max(1)) > 1000.0 {
             return self.auto_error("That makes over 1000 parts; choose a longer length");
         }
-        let text = self.state.auto.real_text.clone();
+        let text = self.lyrics();
         let artist = artist_of(&media.path);
         let sung = lyrics::sung(&text, artist.as_deref());
         let real = !sung.text.is_empty();
         if real && settings.wants_subtitles() {
             let words = sung.text.split_whitespace().count();
-            tracing::info!("Auto Cut: the subtitles show the {words} words pasted");
+            tracing::info!("Convey: the subtitles show the {words} words of the lyrics");
         }
         let subtitles = if !settings.wants_subtitles() {
             Subtitles::Off
@@ -163,6 +178,7 @@ impl AppController {
             has_audio: media.has_audio(),
             settings,
             subtitles,
+            look: self.state.settings.subtitles.look(),
             output: directory.join(match settings.cut {
                 CutMode::Pauses => output_name(&media.path),
                 CutMode::ByTime => parts_folder(&media.path),
@@ -211,6 +227,7 @@ impl AppController {
             has_audio: true,
             settings: self.state.settings.auto_edit,
             subtitles: Subtitles::Transcribe(tools),
+            look: self.state.settings.subtitles.look(),
             // Nothing is saved.
             output: PathBuf::new(),
             source: media.path,
@@ -237,7 +254,7 @@ impl AppController {
         }
     }
 
-    /// What the Real words box holds. The subtitles of a video already heard
+    /// What the Lyrics box holds. The subtitles of a video already heard
     /// show it at once, timed by the voice; otherwise the cut does.
     pub(super) fn set_real_text(&mut self, text: String) -> Update {
         if self.state.auto.task.is_some() || self.state.auto.real_text == text {
@@ -246,11 +263,21 @@ impl AppController {
         self.state.auto.real_text = text;
         let media = self.state.loaded_media().map(|m| m.path.clone());
         self.state.auto.real_for.clone_from(&media);
-        let Some(media) = media else {
+        // A podcast's lines are what was heard: the lyrics wait for Song.
+        if self.state.settings.auto_edit.kind != SubtitleKind::Song {
+            return Update::Nothing;
+        }
+        self.show_lyrics()
+    }
+
+    /// Shows the lyrics (none for a podcast) in the lines of the open
+    /// video's transcript, if it has one for the language chosen.
+    fn show_lyrics(&mut self) -> Update {
+        let Some(media) = self.state.loaded_media().map(|m| m.path.clone()) else {
             return Update::Nothing;
         };
         let language = self.state.settings.auto_edit.language;
-        let text = &self.state.auto.real_text;
+        let text = self.lyrics();
         let artist = artist_of(&media);
         match self.state.auto.transcript.as_mut() {
             Some(kept) if kept.source == media && kept.transcript.serves(language) => {
@@ -261,7 +288,7 @@ impl AppController {
                     kept.paste_note =
                         Some("A long text: it is timed when the video is cut.".into());
                 } else {
-                    show_text(kept, text, artist.as_deref());
+                    show_text(kept, &text, artist.as_deref());
                 }
                 Update::Auto
             }
@@ -288,7 +315,7 @@ impl AppController {
             AutoTask::Installing => "Cancelled. What was downloaded is kept for the next time.",
         }
         .into();
-        tracing::warn!("Auto Cut cancelled");
+        tracing::warn!("Convey cancelled");
         Update::Auto
     }
 
@@ -305,9 +332,12 @@ impl AppController {
                 return Update::Auto;
             }
             AutoEditUpdate::Transcribed(transcript) => {
-                // The real words, if pasted, go in at once, timed the same
+                // A song's lyrics, if pasted, go in at once, timed the same
                 // way as the cut that may be running.
-                let text = auto.real_text.clone();
+                let text = match self.state.settings.auto_edit.kind {
+                    SubtitleKind::Song => auto.real_text.clone(),
+                    SubtitleKind::Podcast => String::new(),
+                };
                 let duration = auto.duration;
                 auto.transcript = auto.source.clone().map(|path| {
                     let artist = artist_of(&path);
@@ -350,13 +380,13 @@ impl AppController {
         auto.task = None;
         auto.progress = None;
         if auto.failed {
-            tracing::error!("Auto Cut: {}", auto.status);
+            tracing::error!("Convey: {}", auto.status);
             let status = auto.status.clone();
             if self.state.mode != AppMode::Auto {
-                self.problem("Auto Cut didn't finish", &status);
+                self.problem("Convey didn't finish", &status);
             }
         } else {
-            tracing::info!("Auto Cut: {}", auto.status);
+            tracing::info!("Convey: {}", auto.status);
         }
         self.auto_edit.finish();
         self.refresh_speech();

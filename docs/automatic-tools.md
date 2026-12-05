@@ -80,13 +80,17 @@ cliptera --update-tools
 
 ## Speech recognition for subtitles
 
-Auto Cut's subtitles are not part of this setup: they are installed only when the
-user presses **Set up subtitles**, into `tools/speech/`. On Linux x86_64 with an
-NVIDIA driver 525 or newer and a card of 3 GB or more (Maxwell or newer), that is
-whisper.cpp 1.9.3 built for CUDA 12.9 (`whisper.cpp=1.9.3=h45f7d0b_0` from
-conda-forge, about 800 MB) in `speech/env-card`, the large-v3 model and a base
-model that tells languages apart, both checksummed and fetched from commits pinned
-on Hugging Face (downloads go on where they stopped).
+Convey's subtitles are not part of this setup: they are installed only when the
+user presses **Set up subtitles**, into `tools/speech/`. On x86_64 with an
+NVIDIA driver 525 or newer and a card of 3 GB or more (Maxwell or newer on Linux;
+Pascal or newer on Windows, which is what that build is made for), that is
+whisper.cpp 1.9.3 built for CUDA 12.9 from conda-forge
+(`whisper.cpp=1.9.3=h45f7d0b_0` on Linux, about 800 MB;
+`whisper.cpp=1.9.3=h4d4711a_0` on Windows, about 740 MB) in `speech/env-card`,
+the large-v3 model and a base model that tells languages apart, both checksummed
+and fetched from commits pinned on Hugging Face (downloads go on where they
+stopped). The card is found through `/proc/driver/nvidia/version` on Linux and
+`nvidia-smi.exe` in `System32` on Windows.
 A short test on the card follows. If the card can't be used for good, the setup
 says so once (`speech/without-card`, until another driver comes) and installs
 the portable build for processors with the small model instead (`speech/env`).

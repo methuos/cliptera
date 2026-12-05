@@ -137,7 +137,6 @@ impl Rig {
         // Online media is kept on disk here, not in the user's cache folder.
         std::env::set_var("CLIPTERA_CACHE_DIR", dir.path().join("cache"));
         let mut settings = Settings {
-            username_asked: true,
             output: OutputSettings {
                 directory: Some(dir.path().join("out")),
                 ..Default::default()
@@ -419,6 +418,22 @@ impl Rig {
         for pixel in picture.as_slice() {
             file.write_all(&[pixel.r, pixel.g, pixel.b]).unwrap();
         }
+    }
+
+    /// Chooses `from`..`to` seconds of the open source on the Clip Range, as
+    /// dragging its handles does.
+    pub fn choose(&self, from: f64, to: f64) {
+        use cliptera::app::Action;
+        let length = self
+            .app
+            .with_state(|s| s.active_source().and_then(|source| source.duration()))
+            .expect("a source with a length")
+            .as_secs_f64();
+        self.app.dispatch(Action::ResetSelection);
+        self.app
+            .dispatch(Action::SetSelectionStartFraction((from / length) as f32));
+        self.app
+            .dispatch(Action::SetSelectionEndFraction((to / length) as f32));
     }
 
     pub fn saved(&self) -> Vec<String> {

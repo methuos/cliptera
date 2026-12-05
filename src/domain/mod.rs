@@ -11,6 +11,7 @@ pub mod clip;
 pub mod correction;
 pub mod editor;
 pub mod feedback;
+pub mod fonts;
 pub mod job;
 pub mod lyrics;
 pub mod media;
@@ -23,16 +24,19 @@ pub mod transcript;
 pub mod update;
 
 pub use auto_edit::{Loudness, Word};
-pub use captions::{CaptionStyle, ClipLayout};
+pub use captions::{CaptionBackground, CaptionLook, CaptionStyle, ClipLayout};
 pub use clip::{Clip, RenderMode};
 pub use job::{JobId, Progress};
 pub use media::Media;
 pub use playback::{Playback, PlaybackStatus};
 pub use settings::{
-    AutoEditSettings, CutMode, DownloadSettings, Recent, Settings, SubtitleLanguage, ThemeMode,
-    VideoQuality,
+    AutoEditSettings, CutMode, DownloadSettings, EditSettings, Recent, Settings, StudioSettings,
+    SubtitleKind, SubtitleLanguage, SubtitleSettings, ThemeMode, VideoQuality,
 };
 pub use source::{MediaSource, RemoteMediaInfo, RemoteMediaSource, SourcePlatform, SourceUrl};
-pub use studio::{SnappedEdges, StudioComposition, StudioCrop};
+pub use studio::{
+    Arrangement, CamCorners, Dragged, Handle, Place, SnappedEdges, StudioBox, StudioComposition,
+    StudioCrop, StudioLayout,
+};
 pub use time::{TimeRange, Timecode};
 pub use transcript::Heard;

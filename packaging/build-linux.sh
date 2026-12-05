@@ -18,8 +18,9 @@ install -Dm755 "$binary" "$package/bin/cliptera"
 install -Dm644 packaging/cliptera.desktop "$package/share/applications/cliptera.desktop"
 install -Dm644 assets/icon.svg "$package/share/icons/hicolor/scalable/apps/cliptera.svg"
 install -m644 LICENSE README.md "$package/"
-# The subtitle font is built into the program, and so are the Rust crates.
-install -Dm644 assets/fonts/OFL.txt "$package/licenses/Almarai-OFL.txt"
+# The fonts of texts and subtitles are built into the program, and so are
+# the Rust crates.
+install -Dm644 -t "$package/licenses/fonts" assets/fonts/licenses/*.txt
 bash packaging/third-party-licenses.sh "$package/licenses/THIRD-PARTY-LICENSES.txt"
 sed 's#../docs/automatic-tools.md#docs/automatic-tools.md#g' packaging/README.md > "$package/INSTALL.md"
 install -Dm644 docs/automatic-tools.md "$package/docs/automatic-tools.md"
@@ -39,7 +40,7 @@ if command -v dpkg-deb >/dev/null && [[ "$arch" == x86_64 || "$arch" == aarch64 
     mkdir -p "$deb/DEBIAN" "$deb/usr" "$deb/usr/share/doc/cliptera"
     cp -a "$package/bin" "$package/share" "$deb/usr/"
     cp LICENSE README.md "$deb/usr/share/doc/cliptera/"
-    cp assets/fonts/OFL.txt "$deb/usr/share/doc/cliptera/Almarai-OFL.txt"
+    cp -a "$package/licenses/fonts" "$deb/usr/share/doc/cliptera/"
     cp "$package/licenses/THIRD-PARTY-LICENSES.txt" "$deb/usr/share/doc/cliptera/"
     cp -a "$package/docs" "$deb/usr/share/doc/cliptera/"
     cat > "$deb/DEBIAN/control" <<EOF

@@ -341,7 +341,11 @@ fn texts_are_typed_placed_and_styled_as_single_undo_steps() {
     let shown = text(&h).unwrap();
     assert_eq!((shown.x, shown.y, shown.size), (1.0, 0.25, 0.25));
     assert!(shown.end > shown.start && shown.start == 2.0);
-    assert!(shown.color < 6);
+    // Past the last colour: the last.
+    assert_eq!(
+        shown.color,
+        *crate::domain::editor::TEXT_COLORS.last().unwrap()
+    );
     // The text keys trim the selected text to the playhead.
     h.edit(E::TimeText(id, 2.0, 8.0));
     h.edit(E::Seek(3.0));
@@ -557,4 +561,77 @@ fn a_file_deleted_while_editing_stops_the_preview_and_says_so() {
         "{}",
         edit.status
     );
+}
+
+#[test]
+fn files_chosen_together_join_the_timeline_in_the_order_chosen() {
+    use crate::services::editor::EditorEvent;
+    let dir = tempfile::tempdir().unwrap();
+    let mut h = Harness::new(vec!["ffprobe", "ffmpeg"], Ok(bare_media("x.mp4", 1_000)));
+    h.settle_tools(2);
+    h.controller.dispatch(Action::SetMode(AppMode::Edit));
+    let names = ["first.mp4", "bad.mp4", "third.mp4", "fourth.mp4"];
+    h.edit(E::AddFiles(
+        names.iter().map(|name| video_file(&dir, name)).collect(),
+    ));
+    // They are read side by side: a long file chosen first is read last.
+    let mut read = Vec::new();
+    while read.len() < names.len() {
+        let event = h
+            .events
+            .recv_timeout(Duration::from_secs(5))
+            .expect("background event");
+        match event {
+            ServiceEvent::Editor(EditorEvent::Imported { id, path, result }) => {
+                read.push((id, path, result))
+            }
+            other => {
+                h.controller.dispatch(Action::Service(other));
+            }
+        }
+    }
+    read.sort_by_key(|(id, ..)| std::cmp::Reverse(*id));
+    let clips = |h: &Harness| -> Vec<String> {
+        let project = &h.controller.state.edit.project;
+        let name = |clip: &crate::domain::editor::EditClip| {
+            project.asset(clip.asset).map(|a| a.name.clone())
+        };
+        project.timeline.clips.iter().filter_map(name).collect()
+    };
+    let last = read.len() - 1;
+    for (n, (id, path, result)) in read.into_iter().enumerate() {
+        h.controller.dispatch(Action::Service(ServiceEvent::Editor(
+            EditorEvent::Imported { id, path, result },
+        )));
+        if n < last {
+            assert!(clips(&h).is_empty(), "before the first: {:?}", clips(&h));
+        }
+    }
+    let edit = &h.controller.state.edit;
+    assert!(edit.importing.is_empty() && edit.held.is_empty());
+    assert_eq!(clips(&h), ["first.mp4", "third.mp4", "fourth.mp4"]);
+    let listed: Vec<&str> = edit
+        .project
+        .assets
+        .iter()
+        .map(|a| a.name.as_str())
+        .collect();
+    assert_eq!(listed, ["first.mp4", "third.mp4", "fourth.mp4"]);
+    // Placing the others doesn't hide the file that could not be read.
+    assert!(
+        edit.failed && edit.status.contains("bad.mp4"),
+        "{}",
+        edit.status
+    );
+
+    // A file already listed waits its turn too.
+    h.edit(E::ClearTimeline);
+    h.edit(E::AddFiles(vec![
+        video_file(&dir, "new.mp4"),
+        dir.path().join("third.mp4"),
+    ]));
+    assert!(clips(&h).is_empty(), "{:?}", clips(&h));
+    h.imported();
+    assert_eq!(clips(&h), ["new.mp4", "third.mp4"]);
+    assert!(h.controller.state.edit.held.is_empty());
 }

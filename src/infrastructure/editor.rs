@@ -8,6 +8,7 @@ use serde::Deserialize;
 use tokio::process::Command;
 
 use super::auto_edit::{execute, filter_path, rendered_seconds};
+use super::encoder::{Tries, VideoEncoder};
 use super::output::{self, OutputWorkspace};
 use super::process::{self, ProcessSpec};
 use super::session;
@@ -226,109 +227,130 @@ pub async fn export(
         );
     };
 
-    let work = OutputWorkspace::new(request.output.parent().unwrap_or(Path::new(".")))?;
-    // Outside the output folder, whose name is the user's and goes nowhere
-    // near a filter graph.
-    let scratch = session::scratch().map_err(|e| e.to_string())?;
-    let mut list = String::from("ffconcat version 1.0\n");
-    let mut done = 0u64;
-    for (n, part) in pieces.chunks(CLIPS_PER_PART).enumerate() {
-        let frames: u64 = part.iter().map(|p| p.frames).sum();
-        let from = length(done);
-        let texts = texts_ass(&timeline.texts, (from, from + length(frames)), canvas);
-        let texts = match texts {
-            Some(doc) => {
-                let path = scratch.path().join(format!("{n}.ass"));
-                tokio::fs::write(&path, doc)
-                    .await
-                    .map_err(|e| e.to_string())?;
-                Some(path)
-            }
-            None => None,
-        };
-        let mut spec = ffmpeg(&request.ffmpeg).args(["-progress", "pipe:1", "-nostats"]);
-        for piece in part {
-            spec = spec
-                .args(["-ss", &seconds(piece.start())])
-                // A little more than needed; the graph cuts exactly.
-                .args(["-t", &seconds(piece.clip.end - piece.clip.start + 0.5)])
-                .arg("-i")
-                .arg(piece.asset.file());
+    let render = async |encoder: &VideoEncoder| -> Result<PathBuf, String> {
+        let work = OutputWorkspace::new(request.output.parent().unwrap_or(Path::new(".")))?;
+        // Outside the output folder, whose name is the user's and goes nowhere
+        // near a filter graph.
+        let scratch = session::scratch().map_err(|e| e.to_string())?;
+        // The texts' two fonts, beside their documents.
+        if !timeline.texts.is_empty() {
+            super::fonts::write(scratch.path(), &request.fonts.faces())
+                .map_err(|e| format!("Cannot write the texts' fonts: {e}"))?;
         }
-        let name = format!("part{n}.mkv");
-        let spec = spec
-            .arg("-filter_complex")
-            .arg(graph(project, part, rate, canvas, texts.as_deref()))
-            .args(["-map", "[v]", "-map", "[a]"])
-            .args(["-c:v", "libx264", "-preset", "veryfast", "-crf", "18"])
-            .args(output::keep_rate(Some(rate)))
-            .args(["-pix_fmt", "yuv420p", "-c:a", "pcm_s16le"])
-            .arg(work.path(&name));
-        tracing::debug!(command = %spec.display(), "Rendering edit");
-        execute(
-            &mut Command::from(spec.to_command()),
-            RENDER_TIMEOUT,
-            |line| {
-                if let Some(seconds) = rendered_seconds(line) {
-                    show(from + seconds);
+        let mut list = String::from("ffconcat version 1.0\n");
+        let mut done = 0u64;
+        for (n, part) in pieces.chunks(CLIPS_PER_PART).enumerate() {
+            let frames: u64 = part.iter().map(|p| p.frames).sum();
+            let from = length(done);
+            let shown = (from, from + length(frames));
+            let texts = texts_ass(&timeline.texts, shown, canvas, request.fonts);
+            let texts = match texts {
+                Some(doc) => {
+                    let path = scratch.path().join(format!("{n}.ass"));
+                    tokio::fs::write(&path, doc)
+                        .await
+                        .map_err(|e| e.to_string())?;
+                    Some(path)
                 }
-            },
-        )
-        .await?;
-        list.push_str(&format!("file {name}\n"));
-        done += frames;
-    }
+                None => None,
+            };
+            let mut spec = ffmpeg(&request.ffmpeg).args(encoder.global_args()).args([
+                "-progress",
+                "pipe:1",
+                "-nostats",
+            ]);
+            for piece in part {
+                spec = spec
+                    .args(["-ss", &seconds(piece.start())])
+                    // A little more than needed; the graph cuts exactly.
+                    .args(["-t", &seconds(piece.clip.end - piece.clip.start + 0.5)])
+                    .arg("-i")
+                    .arg(piece.asset.file());
+            }
+            let name = format!("part{n}.mkv");
+            let mut filters = graph(project, part, rate, canvas, texts.as_deref());
+            let video = encoder.finish_graph(&mut filters);
+            let spec = spec
+                .arg("-filter_complex")
+                .arg(filters)
+                .args(["-map", video, "-map", "[a]"])
+                .args(encoder.codec_args())
+                .args(output::keep_rate(Some(rate)))
+                .args(["-c:a", "pcm_s16le"])
+                .arg(work.path(&name));
+            tracing::debug!(command = %spec.display(), "Rendering edit");
+            execute(
+                &mut Command::from(spec.to_command()),
+                RENDER_TIMEOUT,
+                |line| {
+                    if let Some(seconds) = rendered_seconds(line) {
+                        show(from + seconds);
+                    }
+                },
+            )
+            .await?;
+            list.push_str(&format!("file {name}\n"));
+            done += frames;
+        }
 
-    report("Finishing".into(), 1.0);
-    tokio::fs::write(work.path("parts.txt"), list)
-        .await
-        .map_err(|e| e.to_string())?;
-    // Run inside the folder with bare names: the concat reader treats its
-    // list's path as a URL, so `#` or `?` in a folder name would break it.
-    let mut spec = ffmpeg(&request.ffmpeg).args(["-f", "concat", "-i", "parts.txt"]);
-    let mut sound = String::from("[0:a:0]aresample=async=1,aresample=48000");
-    if let Some((music, asset)) = music {
-        // Absolute, because the command runs in another folder.
-        let path = std::path::absolute(asset.file()).map_err(|e| e.to_string())?;
-        spec = spec.args(["-stream_loop", "-1", "-i"]).arg(path);
-        let fade = if music.fade_out {
-            let fade = MUSIC_FADE.min(total);
-            format!(",afade=t=out:st={:.6}:d={fade:.6}", total - fade)
-        } else {
-            String::new()
-        };
-        sound.push_str(&format!(
-            "[clips];[1:a:0]aresample=48000,aformat=channel_layouts=stereo,\
+        report("Finishing".into(), 1.0);
+        tokio::fs::write(work.path("parts.txt"), list)
+            .await
+            .map_err(|e| e.to_string())?;
+        // Run inside the folder with bare names: the concat reader treats its
+        // list's path as a URL, so `#` or `?` in a folder name would break it.
+        let mut spec = ffmpeg(&request.ffmpeg).args(["-f", "concat", "-i", "parts.txt"]);
+        let mut sound = String::from("[0:a:0]aresample=async=1,aresample=48000");
+        if let Some((music, asset)) = music {
+            // Absolute, because the command runs in another folder.
+            let path = std::path::absolute(asset.file()).map_err(|e| e.to_string())?;
+            spec = spec.args(["-stream_loop", "-1", "-i"]).arg(path);
+            let fade = if music.fade_out {
+                let fade = MUSIC_FADE.min(total);
+                format!(",afade=t=out:st={:.6}:d={fade:.6}", total - fade)
+            } else {
+                String::new()
+            };
+            sound.push_str(&format!(
+                "[clips];[1:a:0]aresample=48000,aformat=channel_layouts=stereo,\
              volume={:.3},atrim=duration={total:.6}{fade}[music];\
              [clips][music]amix=inputs=2:duration=first:normalize=0,alimiter=limit=0.95:level=0",
-            music.volume
-        ));
-    }
-    sound.push_str("[a]");
-    let spec = spec
-        .args(["-filter_complex", &sound])
-        .args(["-map", "0:v:0", "-c:v", "copy", "-map", "[a]"])
-        .args(["-c:a", "aac", "-b:a", "192k"])
-        .args(["-movflags", "+faststart", "edited.mp4"]);
-    let mut command = Command::from(spec.to_command());
-    command.current_dir(work.directory.path());
-    execute(&mut command, RENDER_TIMEOUT, |_| {}).await?;
+                music.volume
+            ));
+        }
+        sound.push_str("[a]");
+        let spec = spec
+            .args(["-filter_complex", &sound])
+            .args(["-map", "0:v:0", "-c:v", "copy", "-map", "[a]"])
+            .args(["-c:a", "aac", "-b:a", "192k"])
+            .args(["-movflags", "+faststart", "edited.mp4"]);
+        let mut command = Command::from(spec.to_command());
+        command.current_dir(work.directory.path());
+        execute(&mut command, RENDER_TIMEOUT, |_| {}).await?;
 
-    let staged = work.path("edited.mp4");
-    let media = output::verify(&request.ffprobe, &staged, None, false).await?;
-    if media.resolution() != Some(canvas) {
-        return Err(format!(
-            "The exported video is not {}×{} as requested",
-            canvas.0, canvas.1
-        ));
+        let staged = work.path("edited.mp4");
+        let media = output::verify(&request.ffprobe, &staged, None, false).await?;
+        if media.resolution() != Some(canvas) {
+            return Err(format!(
+                "The exported video is not {}×{} as requested",
+                canvas.0, canvas.1
+            ));
+        }
+        let actual = media.duration.map_or(0.0, |d| d.as_secs_f64());
+        if (actual - total).abs() > 0.5 {
+            return Err(format!(
+                "The exported video is {actual:.1} s long, expected {total:.1} s"
+            ));
+        }
+        work.publish(&staged, &request.output)
+    };
+    let mut tries = Tries::start(&request.ffmpeg).await;
+    loop {
+        let made = render(tries.encoder()).await;
+        if !tries.again(&made) {
+            break made;
+        }
     }
-    let actual = media.duration.map_or(0.0, |d| d.as_secs_f64());
-    if (actual - total).abs() > 0.5 {
-        return Err(format!(
-            "The exported video is {actual:.1} s long, expected {total:.1} s"
-        ));
-    }
-    work.publish(&staged, &request.output)
 }
 
 /// Cuts, shapes and joins one part's clips and draws its texts.
@@ -396,7 +418,15 @@ fn graph(
         joined.push_str(&format!("[v{i}][a{i}]"));
     }
     let (video, draw) = match texts {
-        Some(path) => ("[j]", format!(";[j]ass=filename={}[v]", filter_path(path))),
+        // The fonts lie beside the document.
+        Some(path) => (
+            "[j]",
+            format!(
+                ";[j]ass=filename={}:fontsdir={}[v]",
+                filter_path(path),
+                filter_path(path.parent().unwrap_or(Path::new(".")))
+            ),
+        ),
         None => ("[v]", String::new()),
     };
     format!(

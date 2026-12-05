@@ -10,7 +10,7 @@ use crate::domain::correction::{self, Line};
 use crate::domain::source::{RemoteMediaSource, SourceUrl, UrlError};
 use crate::domain::update::UpdateStatus;
 use crate::domain::{
-    JobId, Media, MediaSource, Playback, Progress, Settings, StudioCrop, TimeRange, Timecode,
+    JobId, Media, MediaSource, Playback, Progress, Settings, StudioComposition, TimeRange, Timecode,
 };
 use crate::services::auto_edit::{SpeechSetup, Transcript};
 use crate::services::media::{MediaLoadError, MediaRequestId};
@@ -27,7 +27,7 @@ pub enum AppMode {
     Studio,
     Auto,
     Edit,
-    /// Shows no source: what plays there waits, as on Auto Cut and Edit.
+    /// Shows no source: what plays there waits, as on Convey and Edit.
     Settings,
 }
 
@@ -54,7 +54,7 @@ impl AppMode {
             AppMode::Download => "Download",
             AppMode::Record => "Record",
             AppMode::Studio => "9:16",
-            AppMode::Auto => "Auto Cut",
+            AppMode::Auto => "Convey",
             AppMode::Edit => "Edit",
             AppMode::Settings => "Settings",
         }
@@ -127,12 +127,12 @@ pub struct KeptTranscript {
     pub lines: Vec<Line>,
     /// The video's time, from 0 to its end.
     pub span: (f64, f64),
-    /// The lines as heard (and corrected) while the real words are shown in
-    /// their place; back when the box is emptied.
+    /// The lines as heard (and corrected) while a song's lyrics are shown in
+    /// their place; back when the box is emptied or Podcast is chosen.
     pub before_paste: Option<Vec<Line>>,
-    /// How the real words were timed, shown under them.
+    /// How the lyrics were timed, shown under them.
     pub paste_note: Option<String>,
-    /// The real words the lines show, if any.
+    /// The lyrics the lines show, if any.
     pub matched_text: Option<String>,
 }
 
@@ -174,8 +174,8 @@ pub struct AutoEditState {
     pub transcript: Option<KeptTranscript>,
     /// The part length being typed while it isn't a valid length.
     pub part_text: Option<String>,
-    /// The words really said, pasted or typed: the subtitles show exactly
-    /// them, timed by the voice.
+    /// A song's lyrics, pasted or typed: with Song chosen, the subtitles
+    /// show exactly them, timed by the voice.
     pub real_text: String,
     /// The video they were written for, if one was open: another one doesn't
     /// get them.
@@ -184,25 +184,13 @@ pub struct AutoEditState {
     pub speech_setup: SpeechSetup,
 }
 
-/// What an exact-time field holds.
-#[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
-pub enum Typed {
-    /// What is selected.
-    #[default]
-    Selected,
-    /// A time that doesn't go with the other end of the selection: the other
-    /// one may still be typed.
-    Waits(Timecode),
-    /// Not a time that can be selected.
-    Wrong,
-}
-
-#[derive(Debug, Clone, Copy, PartialEq, Default)]
+#[derive(Debug, Clone, PartialEq, Default)]
 pub enum LiveClipTransform {
     #[default]
     None,
     Vertical,
-    Studio(StudioCrop),
+    /// As laid out when it was saved.
+    Studio(StudioComposition),
 }
 
 #[derive(Debug, Clone, PartialEq, Default)]
@@ -523,15 +511,10 @@ pub struct AppState {
     pub recording_progress: String,
     /// Shown when Download refuses an active live stream.
     pub download_notice: Option<String>,
-    /// Why the last recent-range or typed time selection was shortened or
-    /// rejected; cleared by the next successful selection.
+    /// Why the last recent-range selection was shortened or rejected, or
+    /// why the part chosen can't be clipped yet; cleared by the next
+    /// successful selection.
     pub selection_notice: Option<String>,
-    /// Counts selections made other than by typing: the exact-time fields then
-    /// show them.
-    pub selection_settled: u64,
-    /// What the exact-time fields hold.
-    pub typed_start: Typed,
-    pub typed_end: Typed,
     /// Index into [`STUDIO_RANGE_SECONDS`].
     pub studio_range: usize,
     pub auto: AutoEditState,
@@ -589,9 +572,6 @@ impl AppState {
             recording_progress: String::new(),
             download_notice: None,
             selection_notice: None,
-            selection_settled: 0,
-            typed_start: Typed::default(),
-            typed_end: Typed::default(),
             studio_range: 0,
             auto: AutoEditState::default(),
             edit: EditorState::default(),
@@ -659,7 +639,10 @@ impl AppState {
             (self.downloading(), "a download"),
             (self.running_render_id().is_some(), "a clip"),
             (self.saving_live(), "a live clip"),
-            (self.auto.task == Some(AutoTask::Editing), "an Auto Cut"),
+            (
+                self.auto.task == Some(AutoTask::Editing),
+                "a video in Convey",
+            ),
             (self.auto.task == Some(AutoTask::Writing), "subtitles"),
             (
                 self.auto.task == Some(AutoTask::Installing),
@@ -747,7 +730,7 @@ impl AppState {
             return SystemStatus::new(Kind::Loading, "Exporting", "Writing the edited video");
         }
         if self.auto.task.is_some() {
-            return SystemStatus::new(Kind::Loading, "Auto Cut", self.auto.status.clone());
+            return SystemStatus::new(Kind::Loading, "Convey", self.auto.status.clone());
         }
         if let OnlineOperationState::Running(kind) = &self.online_operation {
             return SystemStatus::new(

@@ -4,7 +4,8 @@ mod http_fixture;
 use http_fixture::FixtureServer;
 
 use cliptera::{
-    domain::{StudioComposition, StudioCrop, Timecode},
+    domain::studio::Cam,
+    domain::{CamCorners, Place, StudioComposition, StudioCrop, StudioLayout, Timecode},
     infrastructure::{
         job_process, output,
         process::ProcessSpec,
@@ -100,8 +101,18 @@ fn fixture(dir: &Path) -> PathBuf {
     );
     path
 }
+/// A 9:16 composition of one webcam cut from `crop`, laid out as the page
+/// first lays it out: across the top, the gameplay under it.
+fn one_cam(crop: StudioCrop) -> StudioComposition {
+    let mut layout = StudioLayout::default();
+    layout.set_crop(0, crop);
+    StudioComposition {
+        layout,
+        corners: CamCorners::Sharp,
+    }
+}
 #[test]
-fn studio_draws_both_names_beside_a_full_size_webcam() {
+fn studio_draws_every_webcam_where_it_is_placed_with_its_corners() {
     if !h264_tools_available() {
         return;
     }
@@ -112,8 +123,49 @@ fn studio_draws_both_names_beside_a_full_size_webcam() {
     let root = tempfile::tempdir().unwrap();
     let dir = root.path().join("it's, [a] clip");
     std::fs::create_dir(&dir).unwrap();
-    let input = fixture(&dir);
-    let export = |username: &str| {
+    // Green gameplay with a red webcam at its top left and a blue one at
+    // its top right.
+    let input = dir.join("source.mp4");
+    let made = Command::new("ffmpeg")
+        .args([
+            "-v",
+            "error",
+            "-f",
+            "lavfi",
+            "-i",
+            "color=0x00c000:s=1280x720:r=30",
+        ])
+        .args([
+            "-vf",
+            "format=yuv444p,drawbox=0:0:320:180:red:fill,drawbox=960:0:320:180:blue:fill",
+        ])
+        .args(["-t", "1", "-c:v", "libx264", "-crf", "8"])
+        .arg(&input)
+        .output()
+        .unwrap();
+    assert!(
+        made.status.success(),
+        "{}",
+        String::from_utf8_lossy(&made.stderr)
+    );
+    // The red webcam high on the left, the blue one low on the right over
+    // the gameplay, which fills the middle half of the frame.
+    let layout = StudioLayout {
+        cams: vec![
+            Cam {
+                crop: StudioCrop::new(0.0, 0.0, 0.25, 0.25),
+                place: Place::new(0.1, 0.05, 0.4, 0.125),
+            },
+            Cam {
+                crop: StudioCrop::new(0.75, 0.0, 0.25, 0.25),
+                place: Place::new(0.5, 0.6, 0.4, 0.125),
+            },
+        ],
+        gameplay: Place::new(0.0, 0.25, 1.0, 0.5),
+        source_aspect: 16.0 / 9.0,
+        arrangement: None,
+    };
+    let export = |corners: CamCorners| {
         let saved = rt
             .block_on(export_cached(
                 Path::new("ffmpeg"),
@@ -121,8 +173,8 @@ fn studio_draws_both_names_beside_a_full_size_webcam() {
                 input.clone(),
                 dir.join("studio.mp4"),
                 Some(StudioComposition {
-                    crop: StudioCrop::default(),
-                    username: username.into(),
+                    layout: layout.clone(),
+                    corners,
                 }),
                 true,
                 &control,
@@ -131,42 +183,58 @@ fn studio_draws_both_names_beside_a_full_size_webcam() {
         let frame = Command::new("ffmpeg")
             .args(["-v", "error", "-i"])
             .arg(&saved)
-            .args(["-frames:v", "1", "-vf", "crop=1080:480:0:0,format=gray"])
-            .args(["-f", "rawvideo", "-"])
+            .args([
+                "-frames:v",
+                "1",
+                "-vf",
+                "format=rgb24",
+                "-f",
+                "rawvideo",
+                "-",
+            ])
             .output()
             .unwrap();
-        assert_eq!(frame.stdout.len(), 1080 * 480);
+        assert_eq!(frame.stdout.len(), 1080 * 1920 * 3);
         frame.stdout
     };
-    // Bright pixels in the columns `from..to`, per row.
-    let bright = |pixels: &[u8], from: usize, to: usize| -> Vec<usize> {
-        pixels
-            .chunks(1080)
-            .map(|row| row[from..to].iter().filter(|p| **p > 200).count())
-            .collect()
+    // What is at a pixel: red, blue, green, black, or anything else.
+    let at = |pixels: &[u8], x: usize, y: usize| -> char {
+        let i = (y * 1080 + x) * 3;
+        match (pixels[i], pixels[i + 1], pixels[i + 2]) {
+            (r, g, b) if r > 150 && g < 90 && b < 90 => 'r',
+            (r, g, b) if b > 150 && r < 90 && g < 90 => 'b',
+            (r, g, b) if g > 120 && r < 90 && b < 90 => 'g',
+            (r, g, b) if r < 40 && g < 40 && b < 40 => 'k',
+            _ => '?',
+        }
     };
-    let plain = export("");
-    let total = |rows: &[usize]| rows.iter().sum::<usize>();
-    assert_eq!(
-        total(&bright(&plain, 0, 112)),
-        0,
-        "the sides start out empty"
-    );
-    for name in ["@streamer", "سترمر", &"W".repeat(30)] {
-        let pixels = export(name);
-        let left = bright(&pixels, 0, 112);
-        let right = bright(&pixels, 968, 1080);
-        assert!(total(&left) > 500 && total(&right) > 500, "{name}");
-        // Written vertically on one line that fits the webcam's height.
-        let used = left.iter().filter(|n| **n > 0).count();
-        assert!(used > 80, "{name}: {used} rows");
-        assert_eq!(total(&left[..5]) + total(&left[475..]), 0, "{name}");
-        // The webcam still reaches the top and bottom, as without names.
-        let changed = (300..780)
-            .flat_map(|x| [2, 240, 477].map(|y| y * 1080 + x))
-            .filter(|i| pixels[*i].abs_diff(plain[*i]) > 40)
-            .count();
-        assert!(changed < 30, "{name}: {changed}");
+    for corners in CamCorners::ALL {
+        let pixels = export(corners);
+        let rounded = corners == CamCorners::Rounded;
+        // The red webcam: 108..540 by 96..336.
+        assert_eq!(at(&pixels, 324, 216), 'r', "{corners:?}");
+        assert_eq!(at(&pixels, 110, 216), 'r', "{corners:?}");
+        // The blue one, 540..972 by 1152..1392, is drawn over the gameplay.
+        assert_eq!(at(&pixels, 756, 1272), 'b', "{corners:?}");
+        assert_eq!(at(&pixels, 970, 1272), 'b', "{corners:?}");
+        // The gameplay, 480..1440 down, and black above and below it.
+        assert_eq!(at(&pixels, 540, 960), 'g', "{corners:?}");
+        assert_eq!(at(&pixels, 300, 1300), 'g', "{corners:?}");
+        assert_eq!(at(&pixels, 900, 200), 'k', "{corners:?}");
+        assert_eq!(at(&pixels, 540, 1700), 'k', "{corners:?}");
+        // Just inside each webcam's corners: the webcam, or what is under
+        // a rounded corner.
+        for (x, y) in [(111, 99), (537, 99), (111, 333), (537, 333)] {
+            let expected = if rounded { 'k' } else { 'r' };
+            assert_eq!(at(&pixels, x, y), expected, "{corners:?} {x},{y}");
+        }
+        for (x, y) in [(543, 1155), (969, 1155), (543, 1389), (969, 1389)] {
+            let expected = if rounded { 'g' } else { 'b' };
+            assert_eq!(at(&pixels, x, y), expected, "{corners:?} {x},{y}");
+        }
+        // Rounded, the edges stay straight between the corners.
+        assert_eq!(at(&pixels, 111, 216), 'r', "{corners:?}");
+        assert_eq!(at(&pixels, 324, 99), 'r', "{corners:?}");
     }
 }
 #[test]
@@ -221,7 +289,7 @@ fn a_snapped_webcam_exports_without_gameplay_at_its_edges() {
             Path::new("ffprobe"),
             input.clone(),
             dir.path().join("studio.mp4"),
-            Some(crop.into()),
+            Some(one_cam(crop)),
             true,
             &control,
         ))
@@ -286,7 +354,7 @@ fn a_longer_cached_copy_is_cut_to_the_exact_selection() {
             Path::new("ffprobe"),
             input.clone(),
             dir.path().join("clip.mp4"),
-            studio.then(|| StudioCrop::default().into()),
+            studio.then(StudioComposition::default),
             true,
             control,
         ))
@@ -347,7 +415,7 @@ fn studio_exports_verified_audio_video_without_replacing_existing_output() {
             Path::new("ffprobe"),
             input.clone(),
             target.clone(),
-            Some(StudioCrop::default().into()),
+            Some(StudioComposition::default()),
             true,
             &control,
         ))
@@ -620,7 +688,7 @@ fn cancelling_studio_cleans_unpublished_work() {
             Path::new("ffprobe"),
             source,
             output,
-            Some(StudioCrop::default().into()),
+            Some(StudioComposition::default()),
             true,
             &control,
         )

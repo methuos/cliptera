@@ -192,15 +192,16 @@ do not establish compatibility with every site's current extractor behavior.
 | Source URL with offline platform detection (YouTube, Twitch, Kick, TikTok, Instagram, Facebook) | ✅ Implemented |
 | Validate: real yt-dlp inspection in the background (title, duration, live state, resolution…) | ✅ Implemented |
 | Open a local file (native dialog or drag and drop), with ffprobe inspection | ✅ Implemented (Phase 2) |
-| Clip Range: draggable handles, timeline click and typed HH:MM:SS.mmm fields, Start here / End here / Play clip buttons and keys | ✅ Implemented (Phase 4) |
+| Clip Range: draggable handles, timeline click, Start here / End here / Play clip buttons and keys (not on live streams) | ✅ Implemented (Phase 4) |
 | Output Location (folder picker, persisted) and optional output filename with validation | ✅ Implemented |
 | FFmpeg / ffprobe / yt-dlp detection, each verified by running it | ✅ Implemented |
 | Sidebar status reflecting real state (Ready / Loading / Inspecting / Missing dependency / Error) | ✅ Implemented |
 | Real FFmpeg clipping: Fast Copy, Accurate Encode and Auto (copy with a verified fallback), live progress, cancel, output verification | ✅ Implemented (Phase 5) |
 | Download mode (yt-dlp) and live Record mode that reconnects by itself | ✅ Implemented |
-| 9:16 from live streams, online videos and files | ✅ Implemented |
+| 9:16 from live streams, online videos and files: up to four webcams and the gameplay, each a box moved and resized anywhere on the frame, sharp or rounded corners | ✅ Implemented |
 | Everything runs side by side; one place for progress, one for notices | ✅ Implemented |
-| Auto Cut: pause cutting, Arabic and English subtitles, vertical layouts | ✅ Implemented |
+| Convey: pause cutting and cutting by time; Song (lyrics timed to the voice) and Podcast (Arabic and English speech) subtitles; vertical layouts | ✅ Implemented |
+| Built-in fonts of reels for Edit's texts and Convey's subtitles; Settings sections for 9:16, Edit and Convey | ✅ Implemented |
 | Edit: a small video editor for local and saved videos | ✅ Implemented |
 | Video Quality, Audio only, Vertical (9:16) | ✅ Persisted; quality applies to online preview/live clips/transfers, vertical applies to live clips/transfers |
 | libmpv playback of local files in the preview slot (play/pause, seek, volume, mute) | ✅ Implemented (Phase 3) |

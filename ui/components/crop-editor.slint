@@ -1,5 +1,5 @@
-// Precise webcam selection on a frozen, full-resolution picture. The box is
-// kept in whole picture pixels; only Apply reports it.
+// Precise selection of the selected webcam on a frozen, full-resolution
+// picture. The box is kept in whole picture pixels; only Apply reports it.
 
 import { Theme } from "../theme.slint";
 import { UiState, CropSnapView } from "../state.slint";
@@ -24,6 +24,8 @@ component Tool inherits ToneButton {
 export component CropEditor inherits Rectangle {
     background: #000000c0;
 
+    // The webcam being adjusted.
+    property <int> cam: UiState.studio-cam;
     property <float> pic-w: max(1, UiState.crop-still-width);
     property <float> pic-h: max(1, UiState.crop-still-height);
     property <float> min-w: ceil(self.pic-w * 0.02);
@@ -118,8 +120,12 @@ export component CropEditor inherits Rectangle {
         UiState.crop-editor-open = false;
     }
     function apply() {
-        UiState.set-studio-crop(
-            root.bx / root.pic-w, root.by / root.pic-h, root.bw / root.pic-w, root.bh / root.pic-h);
+        UiState.set-studio-crop(root.cam, {
+            x: root.bx / root.pic-w,
+            y: root.by / root.pic-h,
+            width: root.bw / root.pic-w,
+            height: root.bh / root.pic-h,
+        });
         root.close();
     }
     property <CropSnapView> snapped;
@@ -149,8 +155,8 @@ export component CropEditor inherits Rectangle {
     init => {
         self.last-w = self.pic-w;
         self.last-h = self.pic-h;
-        self.set-fractions(UiState.studio-crop-x, UiState.studio-crop-y,
-            UiState.studio-crop-width, UiState.studio-crop-height);
+        self.set-fractions(UiState.studio-cams[self.cam].crop.x, UiState.studio-cams[self.cam].crop.y,
+            UiState.studio-cams[self.cam].crop.width, UiState.studio-cams[self.cam].crop.height);
         keys.focus();
     }
 
@@ -197,7 +203,7 @@ export component CropEditor inherits Rectangle {
                 HorizontalLayout {
                     spacing: 6px;
                     if root.width >= 700px: Text {
-                        text: "Adjust webcam";
+                        text: "Adjust webcam " + (root.cam + 1);
                         color: Theme.text;
                         font-size: Theme.font-lg;
                         font-weight: 800;

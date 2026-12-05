@@ -18,6 +18,7 @@ use crate::infrastructure::process::{self, ProcessSpec};
 use crate::services::background::{BoxFuture, EventSink, ServiceEvent};
 use crate::services::render::{RenderBackend, RenderEvent};
 
+use super::encoder::{Tries, VideoEncoder};
 use super::output::{self, OutputWorkspace};
 use progress::ProgressLine;
 
@@ -61,19 +62,33 @@ impl Ffmpeg {
     /// Video and audio are mapped explicitly (matching what Cliptera reads
     /// with ffprobe); other stream kinds (subtitles, data) are dropped
     /// rather than copied into a mode that can't carry them.
-    fn clip_command(&self, clip: &Clip, mode: RenderMode, rate: Option<Rational>) -> ProcessSpec {
-        let spec = ProcessSpec::new(&self.binary).args([
-            "-hide_banner",
-            "-y",
-            "-nostdin",
-            "-loglevel",
-            "error",
-            "-progress",
-            "pipe:1",
-            "-nostats",
-            "-ss",
-            &seconds(clip.range.start()),
-        ]);
+    fn clip_command(
+        &self,
+        clip: &Clip,
+        mode: RenderMode,
+        rate: Option<Rational>,
+        encoder: &VideoEncoder,
+    ) -> ProcessSpec {
+        let webm = webm(&clip.output);
+        let encoder = if webm || mode != RenderMode::Accurate {
+            &VideoEncoder::Processor
+        } else {
+            encoder
+        };
+        let spec = ProcessSpec::new(&self.binary)
+            .args(encoder.global_args())
+            .args([
+                "-hide_banner",
+                "-y",
+                "-nostdin",
+                "-loglevel",
+                "error",
+                "-progress",
+                "pipe:1",
+                "-nostats",
+                "-ss",
+                &seconds(clip.range.start()),
+            ]);
         let spec = spec
             .arg("-i")
             .arg(&clip.source)
@@ -84,11 +99,7 @@ impl Ffmpeg {
             RenderMode::Accurate => {
                 let spec = spec.args(output::keep_rate(rate));
                 // WebM holds neither H.264 nor AAC.
-                if clip
-                    .output
-                    .extension()
-                    .is_some_and(|e| e.eq_ignore_ascii_case("webm"))
-                {
+                if webm {
                     spec.args([
                         "-c:v",
                         "libvpx-vp9",
@@ -110,16 +121,25 @@ impl Ffmpeg {
                         "160k",
                     ])
                 } else {
-                    spec.args([
-                        "-c:v", "libx264", "-preset", "veryfast", "-crf", "18", "-pix_fmt",
-                        "yuv420p", "-c:a", "aac", "-b:a", "192k",
-                    ])
+                    let spec = match encoder.upload() {
+                        Some(upload) => spec.args(["-vf", upload]),
+                        None => spec,
+                    };
+                    spec.args(encoder.codec_args())
+                        .args(["-c:a", "aac", "-b:a", "192k"])
                 }
             }
         };
         spec.args(["-avoid_negative_ts", "make_zero"])
             .arg(&clip.output)
     }
+}
+
+/// WebM holds neither H.264 nor AAC; VP9 is encoded on the processor.
+fn webm(output: &Path) -> bool {
+    output
+        .extension()
+        .is_some_and(|e| e.eq_ignore_ascii_case("webm"))
 }
 
 /// Formats a timecode as the fractional-seconds string FFmpeg's `-ss`/`-t`
@@ -239,17 +259,30 @@ async fn run_attempt(
         .await
         .ok()
         .and_then(|media| media.frame_rate());
-    let result = match render_once(ffmpeg, rate, job, clip, mode, sink).await {
-        Ok(()) => measure_output(ffprobe, clip).await.and_then(|length| {
-            let frame = rate.map_or(0.0, |rate| 1.0 / rate.as_f64());
-            judge(length, clip.range.duration().as_secs_f64(), attempt, frame)
-        }),
-        Err(err) => Err(err),
+    let once = async |encoder: &VideoEncoder| {
+        let result = match render_once(ffmpeg, rate, job, clip, mode, encoder, sink).await {
+            Ok(()) => measure_output(ffprobe, clip).await.and_then(|length| {
+                let frame = rate.map_or(0.0, |rate| 1.0 / rate.as_f64());
+                judge(length, clip.range.duration().as_secs_f64(), attempt, frame)
+            }),
+            Err(err) => Err(err),
+        };
+        if result.is_err() {
+            let _ = tokio::fs::remove_file(&clip.output).await;
+        }
+        result
     };
-    if result.is_err() {
-        let _ = tokio::fs::remove_file(&clip.output).await;
+    if mode == RenderMode::Accurate && !webm(&clip.output) {
+        let mut tries = Tries::start(ffmpeg.binary()).await;
+        loop {
+            let made = once(tries.encoder()).await;
+            if !tries.again(&made) {
+                break made;
+            }
+        }
+    } else {
+        once(&VideoEncoder::Processor).await
     }
-    result
 }
 
 /// Whether a clip of `length` seconds is what was asked for, and what to tell
@@ -287,9 +320,10 @@ async fn render_once(
     job: JobId,
     clip: &Clip,
     mode: RenderMode,
+    encoder: &VideoEncoder,
     sink: &EventSink,
 ) -> Result<(), String> {
-    let spec = ffmpeg.clip_command(clip, mode, rate);
+    let spec = ffmpeg.clip_command(clip, mode, rate, encoder);
     tracing::debug!(command = %spec.display(), "Running FFmpeg");
     let total_micros = clip.range.duration().as_micros();
 
@@ -459,9 +493,13 @@ mod tests {
             output: PathBuf::from("out.WebM"),
             ..clip()
         };
-        let spec = ffmpeg.clip_command(&clip, RenderMode::Accurate, None);
+        // Not even where the card encodes H.264.
+        let spec = ffmpeg.clip_command(&clip, RenderMode::Accurate, None, &VideoEncoder::Nvenc);
         assert!(spec.args.iter().any(|a| a == "libvpx-vp9"));
-        assert!(!spec.args.iter().any(|a| a == "libx264" || a == "aac"));
+        assert!(!spec
+            .args
+            .iter()
+            .any(|a| a == "libx264" || a == "aac" || a == "h264_nvenc"));
     }
 
     #[test]
@@ -473,14 +511,15 @@ mod tests {
     #[test]
     fn stream_copy_never_re_encodes() {
         let ffmpeg = Ffmpeg::new(PathBuf::from("/usr/bin/ffmpeg"));
-        let spec = ffmpeg.clip_command(&clip(), RenderMode::StreamCopy, None);
+        let vaapi = VideoEncoder::Vaapi(PathBuf::from("/dev/dri/renderD128"));
+        let spec = ffmpeg.clip_command(&clip(), RenderMode::StreamCopy, None, &vaapi);
         let args: Vec<String> = spec
             .args
             .iter()
             .map(|a| a.to_string_lossy().into_owned())
             .collect();
         assert!(args.contains(&"copy".to_owned()));
-        assert!(!args.iter().any(|a| a == "libx264"));
+        assert!(!args.iter().any(|a| a == "libx264" || a.contains("vaapi")));
         // The clip's own paths are passed as single, unmodified arguments.
         assert!(args.iter().any(|a| a == "in.mp4"));
         assert!(args.iter().any(|a| a == "out.mp4"));
@@ -491,7 +530,13 @@ mod tests {
     #[test]
     fn accurate_mode_re_encodes_video_and_audio() {
         let ffmpeg = Ffmpeg::new(PathBuf::from("/usr/bin/ffmpeg"));
-        let spec = ffmpeg.clip_command(&clip(), RenderMode::Accurate, Rational::new(60, 1));
+        let rate = Rational::new(60, 1);
+        let spec = ffmpeg.clip_command(
+            &clip(),
+            RenderMode::Accurate,
+            rate,
+            &VideoEncoder::Processor,
+        );
         let args: Vec<String> = spec
             .args
             .iter()
@@ -500,5 +545,30 @@ mod tests {
         assert!(args.contains(&"libx264".to_owned()));
         assert!(args.contains(&"aac".to_owned()));
         assert!(args.windows(2).any(|a| a == ["-r", "60/1"]));
+    }
+
+    #[test]
+    fn the_card_encodes_at_the_same_frame_rate() {
+        let ffmpeg = Ffmpeg::new(PathBuf::from("/usr/bin/ffmpeg"));
+        let rate = Rational::new(60, 1);
+        let args = |encoder: &VideoEncoder| -> Vec<String> {
+            let spec = ffmpeg.clip_command(&clip(), RenderMode::Accurate, rate, encoder);
+            spec.args
+                .iter()
+                .map(|a| a.to_string_lossy().into_owned())
+                .collect()
+        };
+        let nvenc = args(&VideoEncoder::Nvenc);
+        assert!(nvenc.contains(&"h264_nvenc".to_owned()));
+        assert!(!nvenc.contains(&"libx264".to_owned()));
+        assert!(nvenc.windows(2).any(|a| a == ["-r", "60/1"]));
+        let vaapi = args(&VideoEncoder::Vaapi(PathBuf::from("/dev/dri/renderD128")));
+        let input = vaapi.iter().position(|a| a == "-i").unwrap();
+        let device = vaapi.iter().position(|a| a == "-vaapi_device").unwrap();
+        assert!(device < input, "{vaapi:?}");
+        assert!(vaapi
+            .windows(2)
+            .any(|a| a == ["-vf", "format=nv12,hwupload"]));
+        assert!(vaapi.windows(2).any(|a| a == ["-r", "60/1"]));
     }
 }

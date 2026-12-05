@@ -11,7 +11,8 @@ the [README](../README.md#install).
 - [The window and shortcuts](#the-window-and-shortcuts)
 - [9:16](#916)
 - [Edit](#edit)
-- [Auto Cut](#auto-cut)
+- [Convey](#convey)
+- [Settings](#settings)
 - [Themes](#themes)
 - [Where Cliptera keeps its files](#where-cliptera-keeps-its-files)
 - [Linux desktop](#linux-desktop)
@@ -34,9 +35,10 @@ either shows what yt-dlp reported or the real error.
 | Cut | Clips of local files: Auto (copies where that is exact, else encodes), Fast Copy, Accurate |
 
 Each of these is on the page it applies to, and lasts until Cliptera closes.
-**Settings** (at the bottom of the sidebar, or Ctrl+,) holds the theme and what
-applies everywhere: the name on 9:16 clips, the output location, decoding on the
-graphics card and the update check. Only these are kept between starts.
+**Settings** (at the bottom of the sidebar, or Ctrl+,) holds what applies
+everywhere (the output location, decoding and encoding on the graphics card, the
+theme and the update check) and a section of its own for 9:16, Edit and Convey:
+see [Settings](#settings). Only these are kept between starts.
 
 - **Every start is clean.** Cliptera opens as new: no video or link from last
   time, an empty Edit, the pages' choices and the window as they first were.
@@ -54,10 +56,19 @@ graphics card and the update check. Only these are kept between starts.
   Cliptera ever stops unexpectedly while the card decodes, the next start
   switches to the processor and says so. A shutdown or a power cut doesn't
   count.
+- **Exports on the graphics card.** Clips, 9:16 videos, Convey and Edit's
+  exports are encoded on the graphics card too where it works (NVIDIA NVENC;
+  on Windows Intel Quick Sync and AMD AMF, on Linux VA-API for Intel and AMD),
+  which is several times faster and leaves the processor free. The quality is
+  about the same as the processor's; files can be somewhat larger. The first
+  export of a session tries the card with a one-second test video. If the card
+  fails an export, the processor makes it again by itself, and keeps doing the
+  exports until Cliptera closes. **Encode video on the graphics card** in
+  Settings switches it off. Every export keeps the frame rate of its source.
 
 ## Saving, cancelling and working side by side
 
-- **Side by side.** Clips, downloads, a recording, Auto Cut and Edit's export each
+- **Side by side.** Clips, downloads, a recording, Convey and Edit's export each
   keep the source and settings they started with. Switching pages, opening
   another video or starting something else never stops them; a dot marks the
   pages that are busy. Closing the window asks first when something is running,
@@ -88,7 +99,7 @@ graphics card and the update check. Only these are kept between starts.
   minutes are kept in memory instead. Asked for more than there is, Cliptera
   saves what there is and says how long it was. Gaps are never bridged. Files
   and finished online videos keep the Clip Range.
-  9:16 exports the selected webcam above gameplay at 1080×1920.
+  9:16 exports the webcams and the gameplay as they are arranged, at 1080×1920.
   The cache is copied from keyframe to keyframe; 9:16 and vertical clips are cut
   from that copy to the exact selection. Clips saved without re-encoding keep the
   extra seconds around it.
@@ -111,18 +122,19 @@ graphics card and the update check. Only these are kept between starts.
 
 ```
 ┌──────────────┬───────────────────────────────────────────────────────┐
-│ Cliptera     │ Clip  Download  Record ●  9:16  Auto Cut  Edit ②    │
+│ Cliptera     │ Clip  Download  Record ●  9:16  Convey  Edit ②      │
 │ NAVIGATION   │ Create New Clip                          ┌ notices ─┐ │
 │              │ [🔗 https://…             ][Paste][Validate][Open]     │
 │              │ ● Platform: …                                          │
 │              │ ┌preview┐ Source title · meta · player · options       │
 │ ⚙ Settings   │ Clip Range ──●════════════════════════●──   Duration  │
-│ ● Status     │ Start [..]   End [..]   Output filename [..]           │
+│ ● Status     │ START 00:00:02.000             END 00:00:05.000       │
+│              │ Output filename [..]                                  │
 │              ├───────────────────────────────────────────────────────┤
 │              │ [▶ Start Clip] [✕ Stop / Cancel]     Saved x.mp4 [📂] │
 └──────────────┴───────────────────────────────────────────────────────┘
   A live stream shows "Clip the last [ 1 ] minutes" instead of the Clip
-  Range and the Start/End fields.
+  Range.
 ```
 
 - **Starting.** Cliptera opens on a loading screen while it checks the media
@@ -135,11 +147,12 @@ graphics card and the update check. Only these are kept between starts.
   single `mode` in `AppState`, so the two can't disagree.
 - **Clip Range** is the main control: a purple START handle, a green END
   handle, a purple → blue → green selection, ticks, and time labels computed
-  from the real duration. Handles, exact fields and I/O keyboard marks are
-  active. A live source has no fixed end, so it is clipped by typed minutes
-  instead.
+  from the real duration. Drag a handle, click the track, or press **Start
+  here** / **End here** (I / O) to move the start or the end to the playhead;
+  START and END under it show both to the millisecond. A live source has no
+  fixed end, so it has no Clip Range and is clipped by typed minutes instead.
 - **Each page has its own source.** A file or link opened on Clip, Download, Record,
-  9:16 or Auto Cut stays on that page and is not shown on the others; it is there,
+  9:16 or Convey stays on that page and is not shown on the others; it is there,
   where it was left, when its page is shown again. Edit gets every video saved
   anywhere. A link that is still being checked is checked again when its page
   is back.
@@ -158,21 +171,59 @@ graphics card and the update check. Only these are kept between starts.
   scroll when they don't fit.
 - **Shortcuts.** F1 lists them. Ctrl+1…6 switch pages, Ctrl+, opens Settings and Esc
   goes back from it, Ctrl+O opens or adds a video (from Settings, on Clip),
-  Ctrl+B toggles the sidebar, F11 is full screen. On Clip and 9:16: Space plays, I and O mark, P plays the clip, the
-  arrows seek 5 s (with Shift 1 s), M mutes. Moving the window left or right
-  uses the desktop's own shortcut (Super+Left / Super+Right on GNOME, Win+Left /
+  Ctrl+B toggles the sidebar, F11 is full screen. Wherever a video plays (every
+  page but Edit, which has keys of its own): Space plays or pauses, the arrows
+  seek 5 s (with Shift 1 s), M mutes. On Clip and 9:16, where there is a Clip
+  Range (a video or a file, not a live stream), I is **Start here**, O **End
+  here** and P **Play clip**. Moving the window left or right uses the
+  desktop's own shortcut (Super+Left / Super+Right on GNOME, Win+Left /
   Win+Right on Windows); Wayland does not let apps position themselves.
 
 ## 9:16
 
-On first launch Cliptera asks for your username (you can skip it). It is written vertically on the left of the facecam in 9:16 exports, with the Cliptera logo and name on the right. The facecam keeps its size; if it fills the width, the names are drawn over its edges. Without a username neither is drawn. Change or remove it with **Username** in Settings.
+9:16 makes a vertical 1080×1920 video of the stream, online video or file open
+on the page; it does not capture the user's webcam or desktop. It has three
+steps.
 
-9:16 works on the stream, online video or file open in Cliptera; it does not capture the user's webcam or desktop. Drag a crop box over the streamer's face-cam, move or resize it with the corner handles or press **Adjust webcam** for a frozen full-resolution picture with zoom, single-pixel arrow keys (Shift moves 10) and **Snap to edges**, which pulls each side onto the closest clear straight border. The last box is used again until Cliptera closes. Of a live stream, step the range box (15s, 30s, 1m, 2m or 3m) and save the latest footage of that length; of a video, choose any part of it on the Clip Range. The result is a 1080×1920 MP4. FFmpeg preserves the complete selected webcam crop without stretching, fits it into the top quarter, places a centered gameplay crop below it, and keeps the stream's audio. Live previews also provide a reconnect button that reloads the current live edge. If the live playback clock stops changing for 30 seconds while playing, Cliptera automatically reconnects (three times at most, counted anew once it has played for a minute; after that the preview says so and offers to try again). Automatic recovery waits while paused or exporting. Reconnecting clears the old cache and selection; select a new range after playback resumes. This handles a stalled preview but cannot repair corrupt packets supplied by a stream.
+1. **Pick the webcams.** Up to four: each has a chip with its number and colour
+   above the video. **Add webcam** adds one beside the last; the × on a chip
+   takes one away. On the video, drag inside a box to move it, drag a corner of
+   the selected one to resize it, and drag where there is no box to draw the
+   selected webcam anew. A click on a box only selects it. **Adjust** opens a
+   frozen full-resolution picture of the selected webcam with zoom,
+   single-pixel arrow keys (Shift moves 10) and **Snap to edges**, which pulls
+   each side onto the closest clear straight border.
+2. **Arrange the clip.** The frame beside the video shows the clip as it will
+   be saved: the gameplay and every webcam, each a box that can be moved
+   anywhere and resized by its corners. A webcam keeps its picture's shape; the
+   gameplay fills its box and is cut at the sides or top as needed. Edges snap
+   to the frame's edges and middle and to the other boxes, and a pink line
+   shows the one they snapped to; a label gives the box's size in pixels of the
+   clip. Later webcams are drawn over earlier ones, and what no box covers is
+   black. **Split** puts the webcams side by side across the top with the
+   gameplay below them (how it starts); **Overlay** fills the frame with the
+   gameplay and puts the webcams small across its top. Until a box is moved by
+   hand, adding or changing a webcam lays them out again that way. Webcams have
+   sharp or rounded corners: **Settings → 9:16**, or the gear beside the
+   layouts.
+3. **Choose the range.** Of a live stream, step the range box (15s, 30s, 1m,
+   2m or 3m) and save the latest footage of that length; of a video, choose any
+   part of it on the Clip Range.
+
+The layout is used again until Cliptera closes. The clip keeps the stream's
+audio and frame rate. Live previews also provide a reconnect button that reloads
+the current live edge. If the live playback clock stops changing for 30 seconds
+while playing, Cliptera automatically reconnects (three times at most, counted
+anew once it has played for a minute; after that the preview says so and offers
+to try again). Automatic recovery waits while paused or exporting. Reconnecting
+clears the old cache and selection; select a new range after playback resumes.
+This handles a stalled preview but cannot repair corrupt packets supplied by a
+stream.
 
 ## Edit
 
 A small editor. Every video saved in Cliptera (clips, downloads, recordings,
-9:16 and Auto Cut) appears in its media list by itself; **Add video** and dropping
+9:16 and Convey) appears in its media list by itself; **Add video** and dropping
 files add others. Nothing is moved or changed: edits are rendered to a new file,
 next to the first clip or in Output Location. The edit lasts until Cliptera
 closes.
@@ -180,6 +231,12 @@ closes.
 - Split, trim, reorder, duplicate, undo; speed, volume, filters, colours, fades,
   rotate and flip; texts (Arabic too) dragged on the video; music under it; 16:9,
   9:16, 1:1 or 4:5 with bars, fill or blur; 720p, 1080p or 4K.
+- **Texts** are drawn in the fonts chosen in **Settings → Edit**: one for
+  English and one for Arabic, each text in the one for its letters. The preview
+  shows them as the export draws them. A new text starts in the colour chosen
+  there; the text panel offers ten colours (white, black and eight bright
+  ones), outlined, in a box or plain. Its **Change** button opens the
+  settings.
 - Space plays, S splits, I / O cut away what is before / after the playhead, Del
   deletes, arrows step a frame, Ctrl+Z / Ctrl+Shift+Z undo and redo, Ctrl+D copies,
   Ctrl+E exports.
@@ -190,42 +247,50 @@ closes.
 - The preview uses its own player. A live stream open on the page left for Edit
   or Settings keeps running, muted, so its recent footage can still be clipped.
 
-## Auto Cut
+## Convey
 
-Open a video that is already on this computer and press **Auto cut**. The result
-is saved as `<name>_edited.mp4`; the original is never changed.
+Open a video that is already on this computer, choose how to cut it and which
+subtitles it gets, and press the button at the bottom (**Cut pauses**, **Cut
+video** or **Save with subtitles**). The original is never changed.
 
-- **Cut: Quiet pauses.** Every pause of half a second or more is cut, from start to end. Quiet
-  is judged against the video's own loud parts, so constant game sound or music
-  is kept, and a video without pauses stays whole.
+- **Cut: Quiet pauses.** Every pause of half a second or more is cut, from start
+  to end, and the video is saved as `<name>_edited.mp4`. Quiet is judged against
+  the video's own loud parts, so constant game sound or music is kept, and a
+  video without pauses stays whole.
 - **Cut: By time.** The whole video is split into parts of the length you type
   (`90` or `1:30`) in a `<name>_parts` folder. Nothing is removed: every frame is
   in exactly one part, and what is left over becomes a shorter last part.
 - **Cut: Subtitles only.** Nothing is cut: the whole video is saved with its
-  subtitles as `<name>_subtitled.mp4` (**Save with subtitles**).
-- **With or without subtitles.** They (Clean, Bold or Karaoke) are burned into the picture, for Arabic or
-  English speech, detected automatically or chosen. With **Auto** a video can have both: what is said in
-  English stays English. The transcript is kept while the video is open, so changing the
-  look doesn't transcribe it again.
-- **Check the words.** No speech recognition is right every time, least of all for
-  singing over music. **Write subtitles** transcribes the video without cutting it
-  and lists every line with its time; correct any word that was misheard, or clear a
-  line to show nothing there, and the next cut uses your words. Words you leave
-  keep the time they were said at, a corrected word takes the time of the one it
-  replaces, and a word that was missed fills the pause it was said in. The list also
-  appears after a cut, to correct and cut again without transcribing again.
-- **Real words.** Subtitles not right? Paste or type the real words (the lyrics or
-  the script) in the **Real words** box, shown whenever subtitles are on: the video
-  shows exactly these words, every one, and the voice only gives their times. Each
-  word is matched with the heard ones across the whole video, so a word heard right
-  or misheard keeps its time and the others share the time around it; each line of
-  your text is a subtitle line of its own, shown whole when it fits. What a lyrics
-  page adds is left out and listed under the box: section names such as `[Chorus]`,
-  the "You might also like" suggestions, credits, "Embed". A chorus the page only
-  names is sung again in full, and a line marked "(x2)" twice. Once the subtitles
-  are written, **Check the words** shows your words with their times as soon as you
-  paste them; otherwise the cut times them. Empty the box to go back to what was
-  heard.
+  subtitles as `<name>_subtitled.mp4`.
+- **Subtitles: Without, Song or Podcast.** Subtitles are burned into the
+  picture (Clean, Bold or Karaoke). **Podcast** writes what is said, in Arabic
+  or English; the language is found part by part, so a video can have both.
+  **Song** shows the song's lyrics: paste or type them in the **Lyrics** box
+  that appears, and the video shows exactly these words, every one, with the
+  voice giving only their times. Each word is matched with the heard ones
+  across the whole video, so a word heard right or misheard keeps its time and
+  the others share the time around it; each line of the lyrics is a subtitle
+  line of its own, shown whole when it fits. What a lyrics page adds is left
+  out and listed under the box: section names such as `[Chorus]`, the "You
+  might also like" suggestions, credits, "Embed". A chorus the page only names
+  is sung again in full, and a line marked "(x2)" twice. Without lyrics, a song
+  shows the words heard. The lyrics belong to the open video; switching to
+  Podcast keeps them for when Song is chosen again.
+- **How they look** is set in **Settings → Convey**, shown on the page with a
+  **Change** button: a background (**None**: outlined letters; **Dark**: light
+  text on a dark box; **Light**: dark text on a light box) and an English and
+  an Arabic font, each line in the one for its letters.
+- **Check the words.** No speech recognition is right every time, least of all
+  for singing over music. **Write subtitles** transcribes the video without
+  cutting it and lists every line with its time: a song's lyrics as soon as
+  they are pasted, a podcast's words as heard. Correct any word that was
+  misheard, or clear a line to show nothing there, and the next cut uses your
+  words. Words you leave keep the time they were said at, a corrected word
+  takes the time of the one it replaces, and a word that was missed fills the
+  pause it was said in. The list also appears after a cut, to correct and cut
+  again without transcribing again. The transcript is kept while the video is
+  open, so changing the look, the style or Song and Podcast doesn't transcribe
+  it again.
 - **Layout** keeps the original shape or makes 9:16 blur / fill. **Level audio**
   brings the sound to −14 LUFS.
 
@@ -233,9 +298,9 @@ is saved as `<name>_edited.mp4`; the original is never changed.
 folder, once. It can be cancelled and goes on later. No audio or video leaves the
 computer. What it downloads depends on the computer:
 
-| | Linux x86_64, NVIDIA card with 3 GB or more, driver 525 or newer | Anything else |
+| | NVIDIA card with 3 GB or more, driver 525 or newer (on Windows a GTX 10 series card or newer) | Anything else |
 | --- | --- | --- |
-| Program | whisper.cpp for CUDA (conda-forge, 800 MB) | whisper.cpp (conda-forge, 46 MB) |
+| Program | whisper.cpp for CUDA (conda-forge, 800 MB; 740 MB on Windows) | whisper.cpp (conda-forge, 46 MB) |
 | Models (checksummed) | large-v3 (1.1 GB), base (60 MB) to tell languages apart | small (190 MB) |
 | Words that differ from a careful human transcript, Syrian dialect | about 24 %, a third of them by one letter | about 52 % |
 | Time for an 11-minute video, all included | about 6½ minutes (Quadro P1000), more when sound plays throughout | longer than the video lasts |
@@ -246,9 +311,39 @@ always used. Everything with sound is transcribed: speech, singing, and shouting
 game. Only silence is skipped, and with the accurate one words get their exact times.
 What a model writes over music without words is dropped by its low confidence.
 Subtitle credits and other sentences that such models are known to make up, and
-phrases they repeat by mistake, are taken out. Lines end at pauses and clauses, stay
-long enough to read, and are set in a bundled font (Almarai ExtraBold, SIL Open Font
-License) that is equally bold in Arabic and Latin. Check the words before posting.
+phrases they repeat by mistake, are taken out. Lines end at pauses and clauses and
+stay long enough to read. Check the words before posting.
+
+## Settings
+
+Settings has a section for what applies everywhere and one for each page with
+choices of its own. Each section shows what its choices look like as they are
+made. Only Settings is kept between starts.
+
+| Section | What it sets |
+| --- | --- |
+| General | Output location; decoding and encoding video on the graphics card; the keyboard shortcuts |
+| Appearance | The theme (see [Themes](#themes)) |
+| 9:16 | Webcam corners: **Sharp** or **Rounded**, on the frame and in the saved clip |
+| Edit | The English font and the Arabic font of texts, and the colour new texts start in: one of ten, or any typed as `#RRGGBB` |
+| Convey | The subtitles' background (**None**, **Dark**, **Light**), and their English and Arabic fonts |
+| About | Feedback, and checking for updates |
+
+The fonts are among the most used on reels and clips, and are built into
+Cliptera, so a video looks the same on every computer. Each is drawn as tall as
+the others at the same size, so changing the font doesn't change the size.
+
+| English | Arabic |
+| --- | --- |
+| Montserrat ExtraBold (first) | Almarai ExtraBold (first) |
+| Poppins ExtraBold | Cairo ExtraBold |
+| TikTok Sans ExtraBold | Tajawal ExtraBold |
+| Bebas Neue | Changa ExtraBold |
+| Anton | Lalezar |
+| Luckiest Guy | El Messiri Bold |
+
+All are under the SIL Open Font License 1.1, except Luckiest Guy (Apache 2.0);
+see [`assets/fonts`](../assets/fonts/README.md).
 
 ## Themes
 

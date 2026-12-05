@@ -21,6 +21,7 @@ use super::{classify_error, processing_start, video_options, DEFAULT_TIMEOUT, TR
 use crate::domain::media::Rational;
 use crate::domain::source::SourceUrl;
 use crate::domain::Media;
+use crate::infrastructure::encoder::VideoEncoder;
 use crate::infrastructure::job_process;
 use crate::infrastructure::output::{self, OutputWorkspace};
 use crate::infrastructure::process::{self, ProcessGroup, ProcessSpec};
@@ -661,7 +662,9 @@ impl Finish {
             ]),
             Self::AudioCopy => spec.args(["-vn", "-map", "0:a:0", "-c:a", "copy"]),
             Self::AudioEncode => spec.args(["-vn", "-map", "0:a:0", "-c:a", "aac", "-b:a", "192k"]),
-            Self::Vertical => video_options(spec, None, true, rate),
+            // A live recording can't be made again if the card fails, so
+            // the processor encodes it.
+            Self::Vertical => video_options(spec, None, true, rate, &VideoEncoder::Processor),
         }
         .arg(output)
     }

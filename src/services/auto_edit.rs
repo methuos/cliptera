@@ -7,7 +7,7 @@ use tokio::task::AbortHandle;
 
 use super::background::{Background, BoxFuture, EventSink, ServiceEvent};
 use crate::domain::media::Rational;
-use crate::domain::{AutoEditSettings, SubtitleLanguage, Word};
+use crate::domain::{AutoEditSettings, CaptionLook, SubtitleLanguage, Word};
 
 /// A local whisper.cpp command line tool and its model.
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -62,6 +62,8 @@ pub struct EditRequest {
     pub has_audio: bool,
     pub settings: AutoEditSettings,
     pub subtitles: Subtitles,
+    /// How subtitles look: Settings → Convey.
+    pub look: CaptionLook,
     /// A file, or a new folder when cutting by time.
     pub output: PathBuf,
 }

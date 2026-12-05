@@ -148,6 +148,8 @@ struct Shortcut {
 
 component Shortcuts inherits VerticalLayout {
     in property <string> title;
+    // Where they work, when that is not on every page of the title.
+    in property <string> note;
     in property <[Shortcut]> items;
     spacing: 6px;
     alignment: start;
@@ -156,6 +158,12 @@ component Shortcuts inherits VerticalLayout {
         color: Theme.accent-strong;
         font-size: Theme.font-sm;
         font-weight: 700;
+    }
+    if root.note != "": Text {
+        text: root.note;
+        color: Theme.text-muted;
+        font-size: Theme.font-xs;
+        wrap: word-wrap;
     }
     for item in root.items: HorizontalLayout {
         spacing: 4px;
@@ -232,15 +240,23 @@ export component ShortcutsDialog inherits Backdrop {
                     ];
                 }
                 Shortcuts {
-                    title: "Player, Clip and 9:16";
+                    title: "Player";
+                    note: "On every page that plays a video, except Edit.";
                     items: [
                         { keys: ["Space"], what: "Play or pause" },
-                        { keys: ["I"], what: "Clip starts here" },
-                        { keys: ["O"], what: "Clip ends here" },
-                        { keys: ["P"], what: "Play the selected clip" },
                         { keys: ["←", "→"], what: "Back or forward 5 s" },
                         { keys: ["Shift", "←", "→"], what: "Back or forward 1 s" },
                         { keys: ["M"], what: "Mute" },
+                    ];
+                }
+                // As the Clip Range's buttons are named.
+                Shortcuts {
+                    title: "Clip Range";
+                    note: "On Clip and 9:16, for a video or a file. A live stream has no Clip Range.";
+                    items: [
+                        { keys: ["I"], what: "Start here" },
+                        { keys: ["O"], what: "End here" },
+                        { keys: ["P"], what: "Play clip" },
                     ];
                 }
             }

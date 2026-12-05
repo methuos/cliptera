@@ -13,6 +13,8 @@
 //! once the tools have been checked (see [`super::loading`]).
 
 mod edit;
+mod sections;
+mod studio;
 
 use std::cell::{Cell, RefCell};
 use std::path::PathBuf;
@@ -30,7 +32,7 @@ use slint::{
 use super::generated::{AppModeKind, AppWindow, EditUi, SubtitleLineView, Theme, UiState};
 use super::loading::Loading;
 use super::{convert, dialogs};
-use crate::app::state::{RemoteStatus, Typed, STUDIO_RANGE_SECONDS};
+use crate::app::state::{RemoteStatus, STUDIO_RANGE_SECONDS};
 use crate::app::{Action, AppController, Update};
 use crate::domain::Timecode;
 use crate::error::{AppError, AppResult};
@@ -53,10 +55,12 @@ struct Bridge {
     controller: RefCell<AppController>,
     /// The loading screen, while it covers the window.
     loading: RefCell<Option<Loading>>,
-    /// Auto Cut's subtitle lines, changed row by row so the line being
+    /// Convey's subtitle lines, changed row by row so the line being
     /// corrected keeps the focus.
     subtitle_lines: Rc<VecModel<SubtitleLineView>>,
     edit: edit::EditModels,
+    /// 9:16's webcams, changed row by row.
+    studio_cams: Rc<VecModel<super::generated::StudioCamView>>,
     /// Guards against stacking several open dialogs.
     dialog_open: Cell<bool>,
     /// Files from the current drop gesture; winit reports one event per file.
@@ -151,6 +155,7 @@ fn connect(window: &AppWindow, controller: AppController) -> Rc<Bridge> {
         loading: RefCell::new(Some(Loading::new(Instant::now()))),
         subtitle_lines: Rc::new(VecModel::default()),
         edit: edit::EditModels::default(),
+        studio_cams: Rc::new(VecModel::default()),
         dialog_open: Cell::new(false),
         pending_drops: RefCell::new(Vec::new()),
         quit_asked: Cell::new(false),
@@ -163,8 +168,6 @@ fn connect(window: &AppWindow, controller: AppController) -> Rc<Bridge> {
     state.set_feedback_address(crate::domain::feedback::ADDRESS.into());
     state.set_settings_location(bridge.controller.borrow().settings_location().into());
     state.set_auto_lines(ModelRc::from(bridge.subtitle_lines.clone()));
-
-    state.set_username_prompt(!bridge.controller.borrow().state().settings.username_asked);
 
     bridge.sync_loading();
     bridge.sync_settings(window);
@@ -180,6 +183,8 @@ fn connect(window: &AppWindow, controller: AppController) -> Rc<Bridge> {
     bridge.sync_auto(window);
     bridge.sync_shell(window);
     bridge.connect_callbacks(window);
+    bridge.connect_studio(window);
+    bridge.connect_sections(window);
     bridge.connect_shell(window);
     bridge.connect_edit(window);
     bridge.sync_edit(window, true);
@@ -190,7 +195,11 @@ fn connect(window: &AppWindow, controller: AppController) -> Rc<Bridge> {
             let ui = window.global::<UiState>();
             ui.set_video_frame(image);
             ui.set_has_frame(true);
-            ui.set_video_aspect(aspect);
+            if (ui.get_video_aspect() - aspect).abs() > 0.001 {
+                ui.set_video_aspect(aspect);
+                // 9:16's webcams take the new video's shape.
+                ui.invoke_video_aspect_changed(aspect);
+            }
         },
     ));
     bridge
@@ -250,12 +259,6 @@ impl Bridge {
         });
 
         let bridge = self.clone();
-        state.on_set_username(move |name| bridge.dispatch(Action::SetUsername(name.to_string())));
-
-        let bridge = self.clone();
-        state.on_skip_username(move || bridge.dispatch(Action::SkipUsername));
-
-        let bridge = self.clone();
         state.on_set_render_mode(move |mode| {
             bridge.dispatch(Action::SetDefaultRenderMode(convert::render_mode_from_ui(
                 mode,
@@ -307,16 +310,6 @@ impl Bridge {
 
         let bridge = self.clone();
         state.on_cancel_online_operation(move || bridge.dispatch(Action::CancelOnlineOperation));
-
-        let bridge = self.clone();
-        state.on_set_studio_crop(move |x, y, width, height| {
-            bridge.dispatch(Action::SetStudioCrop {
-                x,
-                y,
-                width,
-                height,
-            })
-        });
 
         let bridge = self.clone();
         state.on_capture_crop_still(move || bridge.capture_crop_still());
@@ -383,6 +376,8 @@ impl Bridge {
 
         let bridge = self.clone();
         state.on_set_hardware_decoding(move |on| bridge.dispatch(Action::SetHardwareDecoding(on)));
+        let bridge = self.clone();
+        state.on_set_hardware_encoding(move |on| bridge.dispatch(Action::SetHardwareEncoding(on)));
 
         let bridge = self.clone();
         state.on_toggle_play(move || bridge.dispatch(Action::TogglePlay));
@@ -418,16 +413,6 @@ impl Bridge {
         });
 
         let bridge = self.clone();
-        state.on_selection_start_edited(move |text| {
-            bridge.dispatch(Action::SelectionStartEdited(text.to_string()))
-        });
-
-        let bridge = self.clone();
-        state.on_selection_end_edited(move |text| {
-            bridge.dispatch(Action::SelectionEndEdited(text.to_string()))
-        });
-
-        let bridge = self.clone();
         state.on_seek_by(move |seconds| bridge.dispatch(Action::SeekBy(f64::from(seconds))));
 
         let bridge = self.clone();
@@ -440,19 +425,6 @@ impl Bridge {
         state.on_retry_preview(move || bridge.dispatch(Action::RetryPreview));
 
         let bridge = self.clone();
-        state.on_selection_typed(move |text, start| {
-            bridge.dispatch(Action::SelectionTyped {
-                text: text.to_string(),
-                start,
-            })
-        });
-
-        let bridge = self.clone();
-        state.on_selection_field_left(move |start| {
-            bridge.dispatch(Action::SelectionFieldLeft { start })
-        });
-
-        let bridge = self.clone();
         state.on_mark_selection_start(move || bridge.dispatch(Action::MarkSelectionStart));
 
         let bridge = self.clone();
@@ -460,8 +432,6 @@ impl Bridge {
 
         let bridge = self.clone();
         state.on_cancel_recording(move || bridge.dispatch(Action::CancelRecording));
-
-        state.on_sanitize_time(|text| convert::sanitize_time_input(&text).into());
 
         let bridge = self.clone();
         state.on_clip_last(move |text| bridge.dispatch(Action::ClipLast(text.to_string())));
@@ -483,7 +453,7 @@ impl Bridge {
             AutoEditSettings, CaptionStyle, ClipLayout, CutMode, SubtitleLanguage,
         };
 
-        // Changes one Auto Cut choice; out-of-range indices are ignored.
+        // Changes one Convey choice; out-of-range indices are ignored.
         let edit = |change: fn(&mut AutoEditSettings, usize) -> Option<()>| {
             let bridge = self.clone();
             move |value: i32| {
@@ -509,7 +479,13 @@ impl Bridge {
             Some(())
         }));
         state.on_auto_set_subtitles(edit(|s, i| {
-            s.subtitles = i == 1;
+            use crate::domain::SubtitleKind;
+            s.subtitles = i > 0;
+            match i {
+                1 => s.kind = SubtitleKind::Song,
+                2 => s.kind = SubtitleKind::Podcast,
+                _ => {}
+            }
             Some(())
         }));
         state.on_auto_set_captions(edit(|s, i| {
@@ -938,13 +914,13 @@ impl Bridge {
 
         let state = window.global::<UiState>();
         state.set_theme_mode(theme);
-        state.set_username(settings.username.as_str().into());
         state.set_render_mode(convert::render_mode_to_ui(settings.output.default_mode));
         state.set_video_quality(convert::video_quality_to_ui(settings.download.quality));
         state.set_video_quality_index(convert::video_quality_index(settings.download.quality));
         state.set_audio_only(settings.download.audio_only);
         state.set_vertical_output(settings.download.vertical);
         state.set_hardware_decoding(settings.hardware_decoding);
+        state.set_hardware_encoding(settings.hardware_encoding);
         state.set_output_directory(
             settings
                 .output
@@ -955,6 +931,8 @@ impl Bridge {
                 .into(),
         );
         window.global::<Theme>().invoke_apply(theme);
+        drop(controller);
+        self.sync_sections(window);
     }
 
     fn sync_mode(&self, window: &AppWindow) {
@@ -1048,11 +1026,7 @@ impl Bridge {
         let state = controller.state();
         let ui = window.global::<UiState>();
 
-        let crop = state.settings.studio_crop;
-        ui.set_studio_crop_x(crop.x);
-        ui.set_studio_crop_y(crop.y);
-        ui.set_studio_crop_width(crop.width);
-        ui.set_studio_crop_height(crop.height);
+        self.sync_studio_layout(window);
 
         let live_ready = matches!(
             &state.remote,
@@ -1107,9 +1081,6 @@ impl Bridge {
         let source = state.active_source();
         let ui = window.global::<UiState>();
         ui.set_selection_notice(state.selection_notice.clone().unwrap_or_default().into());
-        ui.set_start_invalid(state.typed_start != Typed::Selected);
-        ui.set_end_invalid(state.typed_end != Typed::Selected);
-        ui.set_selection_settled(state.selection_settled as i32);
         ui.set_timeline(convert::timeline_view(
             source.as_ref(),
             state.selection,

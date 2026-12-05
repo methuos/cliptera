@@ -12,15 +12,13 @@ use std::time::Duration;
 pub use json::{classify_error, parse_info};
 
 use super::{
-    auto_edit::{filter_path, CAPTION_FONT},
+    encoder::{Tries, VideoEncoder},
     job_process,
     output::{self, OutputWorkspace},
-    session,
 };
 use crate::domain::media::Rational;
 use crate::domain::source::{RemoteMediaInfo, SourceUrl};
-use crate::domain::studio::{names_ass, NAMES_FILE};
-use crate::domain::{StudioComposition, StudioCrop, Timecode};
+use crate::domain::{StudioComposition, Timecode};
 use crate::infrastructure::process::{self, ProcessError, ProcessSpec};
 use crate::services::background::BoxFuture;
 use crate::services::operation::{CachedCut, OperationControl};
@@ -458,22 +456,31 @@ async fn transfer(
         let stem = staged.file_stem().unwrap_or_default().to_string_lossy();
         let name = format!("{stem}_vertical.mp4");
         let transformed = work.path("vertical.mp4");
-        let spec = video_options(
-            processing_command(&ffmpeg, &staged),
-            None,
-            true,
-            media.frame_rate(),
-        )
-        .arg(&transformed);
         control.report("Converting to 9:16…", None);
-        job_process::run(
-            &spec,
-            control,
-            media.duration.map(|d| d.as_secs_f64()),
-            false,
-            TRANSFER_TIMEOUT,
-        )
-        .await?;
+        let mut tries = Tries::start(&ffmpeg).await;
+        loop {
+            let spec = video_options(
+                processing_command(&ffmpeg, &staged),
+                None,
+                true,
+                media.frame_rate(),
+                tries.encoder(),
+            )
+            .arg(&transformed);
+            // What a failed try left; FFmpeg never overwrites here.
+            let _ = tokio::fs::remove_file(&transformed).await;
+            let made = job_process::run(
+                &spec,
+                control,
+                media.duration.map(|d| d.as_secs_f64()),
+                false,
+                TRANSFER_TIMEOUT,
+            )
+            .await;
+            if !tries.again(&made) {
+                break made;
+            }
+        }?;
         (transformed, name)
     } else {
         let name = staged
@@ -554,43 +561,36 @@ async fn video_start(ffprobe: &Path, input: &Path) -> Option<f64> {
     Some((time(&json["streams"][0])? - time(&json["format"])?).max(0.0))
 }
 
-/// `studio` is the webcam crop and the escaped path of the names document.
+/// `studio` lays out the 9:16 frame: webcams and gameplay.
 fn video_options(
     mut spec: ProcessSpec,
-    studio: Option<(StudioCrop, Option<&str>)>,
+    studio: Option<&StudioComposition>,
     vertical: bool,
     rate: Option<Rational>,
+    encoder: &VideoEncoder,
 ) -> ProcessSpec {
-    if let Some((crop, username)) = studio {
+    spec = spec.args(encoder.global_args());
+    if let Some(studio) = studio {
+        let mut graph = studio.filter("0:v", "v");
+        let video = encoder.finish_graph(&mut graph);
         spec = spec
             .arg("-filter_complex")
-            .arg(crop.filter("0:v", "v", username))
-            .args(["-map", "[v]", "-map", "0:a:0?"]);
+            .arg(graph)
+            .args(["-map", video, "-map", "0:a:0?"]);
     } else {
         spec = spec.args(["-map", "0:v:0?", "-map", "0:a:0?"]);
-        if vertical {
-            spec = spec.args([
-                "-vf",
-                "scale=1080:1920:force_original_aspect_ratio=increase,crop=1080:1920,setsar=1",
-            ]);
+        let chain = encoder.finish_chain(if vertical {
+            "scale=1080:1920:force_original_aspect_ratio=increase,crop=1080:1920,setsar=1"
+        } else {
+            ""
+        });
+        if !chain.is_empty() {
+            spec = spec.args(["-vf", &chain]);
         }
     }
-    spec.args(output::keep_rate(rate)).args([
-        "-c:v",
-        "libx264",
-        "-preset",
-        "veryfast",
-        "-crf",
-        "18",
-        "-pix_fmt",
-        "yuv420p",
-        "-c:a",
-        "aac",
-        "-b:a",
-        "192k",
-        "-movflags",
-        "+faststart",
-    ])
+    spec.args(output::keep_rate(rate))
+        .args(encoder.codec_args())
+        .args(["-c:a", "aac", "-b:a", "192k", "-movflags", "+faststart"])
 }
 pub async fn export_cached(
     ffmpeg: &Path,
@@ -628,44 +628,48 @@ pub async fn export_cached(
             .to_str()
             .unwrap_or("clip.mp4"),
     );
-    // The names and their font, alone in a folder: FFmpeg reads all of it.
-    let names = session::scratch().map_err(|e| format!("Cannot write the names: {e}"))?;
-    let username = match studio.as_ref().and_then(|s| names_ass(&s.username)) {
-        Some(document) => {
-            let write = |name: &str, bytes: &[u8]| std::fs::write(names.path().join(name), bytes);
-            write(NAMES_FILE, document.as_bytes())
-                .and_then(|()| write("names.ttf", CAPTION_FONT))
-                .map_err(|e| format!("Cannot write the names: {e}"))?;
-            Some(filter_path(names.path()))
+    let process = async |encoder: &VideoEncoder| {
+        let spec = if vertical {
+            let spec = match trim {
+                // Before the input: FFmpeg then decodes up to the exact frame.
+                Some((start, length)) => processing_start(ffmpeg).args([
+                    "-ss",
+                    &format!("{start:.6}"),
+                    "-t",
+                    &format!("{:.6}", length.as_secs_f64()),
+                ]),
+                None => processing_start(ffmpeg),
+            };
+            let spec = spec.arg("-i").arg(&input);
+            video_options(spec, studio.as_ref(), true, media.frame_rate(), encoder)
+        } else {
+            processing_command(ffmpeg, &input)
+                .args(["-map", "0:v:0?", "-map", "0:a:0?", "-c", "copy"])
         }
-        None => None,
+        .arg(&path);
+        // What a failed try left; FFmpeg never overwrites here.
+        let _ = tokio::fs::remove_file(&path).await;
+        job_process::run(
+            &spec,
+            control,
+            result.map(|d| d.as_secs_f64()),
+            false,
+            TRANSFER_TIMEOUT,
+        )
+        .await
     };
-    let studio = studio.map(|s| (s.crop, username.as_deref()));
-    let spec = if vertical {
-        let spec = match trim {
-            // Before the input: FFmpeg then decodes up to the exact frame.
-            Some((start, length)) => processing_start(ffmpeg).args([
-                "-ss",
-                &format!("{start:.6}"),
-                "-t",
-                &format!("{:.6}", length.as_secs_f64()),
-            ]),
-            None => processing_start(ffmpeg),
-        };
-        video_options(spec.arg("-i").arg(&input), studio, true, media.frame_rate())
-    } else {
-        processing_command(ffmpeg, &input).args(["-map", "0:v:0?", "-map", "0:a:0?", "-c", "copy"])
-    }
-    .arg(&path);
     control.report("Processing video…", None);
-    job_process::run(
-        &spec,
-        control,
-        result.map(|d| d.as_secs_f64()),
-        false,
-        TRANSFER_TIMEOUT,
-    )
-    .await?;
+    if vertical {
+        let mut tries = Tries::start(ffmpeg).await;
+        loop {
+            let made = process(tries.encoder()).await;
+            if !tries.again(&made) {
+                break made;
+            }
+        }?;
+    } else {
+        process(&VideoEncoder::Processor).await?;
+    }
     control.report("Verifying output…", None);
     output::verify(ffprobe, &path, result, vertical).await?;
     work.publish(&path, &target)

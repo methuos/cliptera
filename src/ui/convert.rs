@@ -437,36 +437,6 @@ pub fn recording_status(state: &AppState) -> String {
     }
 }
 
-/// Filters typed or pasted text for the Clip Start/End fields: only digits
-/// and the fixed separators of `HH:MM:SS.mmm` survive, with at most two
-/// colons, one dot after them, and three millisecond digits. Everything is
-/// validated again (ranges, duration, start < end) when the value is applied.
-pub fn sanitize_time_input(text: &str) -> String {
-    let mut out = String::with_capacity(text.len().min(12));
-    let (mut colons, mut dot, mut fraction) = (0, false, 0);
-    for c in text.chars() {
-        match c {
-            '0'..='9' if dot && fraction >= 3 => {}
-            '0'..='9' => {
-                if dot {
-                    fraction += 1;
-                }
-                out.push(c);
-            }
-            ':' if !dot && colons < 2 && !out.is_empty() && !out.ends_with(':') => {
-                colons += 1;
-                out.push(c);
-            }
-            '.' if !dot && !out.is_empty() && !out.ends_with(':') => {
-                dot = true;
-                out.push(c);
-            }
-            _ => {}
-        }
-    }
-    out
-}
-
 pub fn auto_options(settings: &AutoEditSettings) -> ui::AutoOptionsView {
     fn index<T: PartialEq>(all: &[T], value: T) -> i32 {
         all.iter().position(|v| *v == value).unwrap_or(0) as i32
@@ -475,13 +445,14 @@ pub fn auto_options(settings: &AutoEditSettings) -> ui::AutoOptionsView {
         cut: index(&CutMode::ALL, settings.cut),
         layout: index(&ClipLayout::ALL, settings.layout),
         subtitles: settings.wants_subtitles(),
+        song: settings.kind == crate::domain::SubtitleKind::Song,
         captions: index(&CaptionStyle::ALL, settings.captions),
         language: index(&SubtitleLanguage::ALL, settings.language),
         normalize_audio: settings.normalize_audio,
     }
 }
 
-/// What the subtitle check on the Auto Cut page shows, and its lines.
+/// What the subtitle check on the Convey page shows, and its lines.
 pub fn subtitle_check(state: &AppState) -> (ui::SubtitleCheck, Vec<ui::SubtitleLineView>) {
     use ui::SubtitleCheck as Check;
     let settings = &state.settings.auto_edit;
@@ -744,7 +715,7 @@ fn vertical_dock(state: &AppState) -> Dock {
     Dock::idle(if fixed && state.selection.is_none() {
         "Choose the part to save, then press Save 9:16 Clip"
     } else {
-        "The webcam is kept without stretching; the game fills the rest"
+        "Webcams keep their shape; the gameplay fills its box"
     })
 }
 
@@ -1042,7 +1013,7 @@ pub fn preview_text(state: &AppState) -> SharedString {
     if state.player_unavailable.is_some() {
         return "Playback unavailable".into();
     }
-    // Auto Cut doesn't show an online source.
+    // Convey doesn't show an online source.
     if state.mode == AppMode::Auto && state.media == MediaStatus::Empty {
         return "".into();
     }
@@ -1396,16 +1367,6 @@ mod tests {
 
     use super::*;
 
-    #[test]
-    fn time_fields_keep_only_digits_and_fixed_separators() {
-        assert_eq!(sanitize_time_input("00:01:02.345"), "00:01:02.345");
-        assert_eq!(sanitize_time_input("-0a0:0b1:02.3456x"), "00:01:02.345");
-        assert_eq!(sanitize_time_input("12:34:56:78"), "12:34:5678");
-        assert_eq!(sanitize_time_input(":.5"), "5");
-        assert_eq!(sanitize_time_input("1..2"), "1.2");
-        assert_eq!(sanitize_time_input("1:2.3:4"), "1:2.34");
-        assert_eq!(sanitize_time_input("hello"), "");
-    }
     use crate::domain::media::tests::bare_media;
     use crate::domain::media::{AudioStream, Rational, VideoStream};
 

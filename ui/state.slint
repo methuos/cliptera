@@ -13,6 +13,9 @@ export enum VideoQualityChoice { best, p2160p, p1080p60, p1080p, p720p, p480p }
 // Cliptera's pages: the creator tools, then Settings.
 export enum AppModeKind { clip, download, record, studio, auto, edit, settings }
 
+// The sections of Settings, each with its own settings.
+export enum SettingsSection { general, appearance, studio, edit, convey, about }
+
 // Mirrors SourcePlatform in Rust; picks the bundled icon.
 export enum PlatformKind { unknown, youtube, twitch, kick, tiktok, instagram, facebook }
 
@@ -199,17 +202,20 @@ export struct WorkView {
     edit: bool,
 }
 
-// Indices into the option lists on the Auto Cut page.
+// Indices into the option lists on the Convey page.
 export struct AutoOptionsView {
     cut: int,
     layout: int,
     subtitles: bool,
+    // A song's subtitles, from its lyrics; otherwise a podcast's, from what
+    // is said.
+    song: bool,
     captions: int,
     language: int,
     normalize-audio: bool,
 }
 
-// What the subtitle check on the Auto Cut page shows.
+// What the subtitle check on the Convey page shows.
 export enum SubtitleCheck {
     // Subtitles are off, or there is no video to write them for.
     hidden,
@@ -239,6 +245,43 @@ export struct CropSnapView {
     note: string,
 }
 
+// A built-in font: its name, the family the window draws it with, and the
+// size to draw it at for letters (H, or alef) 1 px tall.
+export struct FontView {
+    name: string,
+    family: string,
+    em: float,
+}
+
+// A box, as fractions of what it lies on.
+export struct StudioRectView {
+    x: float,
+    y: float,
+    width: float,
+    height: float,
+}
+
+// A webcam: the part of the video it is, and where it goes on the frame.
+export struct StudioCamView {
+    crop: StudioRectView,
+    place: StudioRectView,
+}
+
+// What a pointer would take: `which` is -2 nothing, -1 the gameplay, or a
+// webcam; `handle` 0 the whole box, 1 to 4 its top left, top right, bottom
+// left or bottom right corner.
+export struct StudioHitView {
+    which: int,
+    handle: int,
+}
+
+// A box being dragged on the frame, and the lines it snapped to (-1 none).
+export struct StudioDragView {
+    place: StudioRectView,
+    guide-x: float,
+    guide-y: float,
+}
+
 export global UiState {
     // Full-size webcam editor: a frozen picture of the stream.
     in-out property <bool> crop-editor-open: false;
@@ -251,7 +294,7 @@ export global UiState {
     callback crop-editor-closed();
     callback snap-crop(float, float, float, float) -> CropSnapView;
 
-    // Auto Cut
+    // Convey
     in property <AutoOptionsView> auto-options;
     in property <string> auto-part-text;
     in property <bool> auto-part-invalid;
@@ -265,8 +308,10 @@ export global UiState {
     callback auto-set-cut(int);
     callback auto-part-edited(string);
     callback auto-set-layout(int);
-    // 0 without, 1 with.
+    // 0 without, 1 a song's, 2 a podcast's.
     callback auto-set-subtitles(int);
+    // How subtitles look, from Settings → Convey: "Dark box · Anton, Cairo".
+    in property <string> subtitle-look;
     callback auto-set-captions(int);
     callback auto-set-language(int);
     callback auto-set-normalize(bool);
@@ -280,8 +325,8 @@ export global UiState {
     callback auto-write();
     // Text typed into a line of the subtitle check.
     callback auto-correct(int, string);
-    // The words really said, pasted or typed: the subtitles show exactly
-    // them, timed by the voice.
+    // A song's lyrics, pasted or typed: its subtitles show exactly them,
+    // timed by the voice.
     in-out property <string> auto-real-text;
     // How they were timed.
     in property <string> auto-paste-note;
@@ -315,8 +360,6 @@ export global UiState {
     callback stop-recording();
     callback cancel-recording();
     callback cancel-live-clip();
-    // Clip range text fields accept digits plus fixed ':' and '.' only.
-    pure callback sanitize-time(string) -> string;
     in property <AppModeKind> mode: AppModeKind.clip;
 
     // Settings
@@ -329,12 +372,33 @@ export global UiState {
     in property <string> output-directory: "";
     // Video is decoded on the graphics card where it can be.
     in property <bool> hardware-decoding: true;
+    in property <bool> hardware-encoding: true;
     in property <string> settings-location: "";
-    // Drawn on Studio exports. The prompt opens by itself on first launch.
-    in property <string> username: "";
-    in-out property <bool> username-prompt: false;
-    callback set-username(string);
-    callback skip-username();
+    // The section Settings shows. Pages open theirs with their settings link.
+    in-out property <SettingsSection> settings-section: SettingsSection.general;
+    // Settings → 9:16: webcams with rounded corners.
+    in property <bool> studio-rounded: false;
+    callback set-studio-rounded(bool);
+    // The fonts built in, for English and for Arabic text. Settings → Edit
+    // chooses one of each for Edit's texts, Settings → Convey for subtitles.
+    in property <[FontView]> latin-fonts;
+    in property <[FontView]> arabic-fonts;
+    in property <int> edit-latin-font: 0;
+    in property <int> edit-arabic-font: 0;
+    // What colour a new text in Edit is, and as #RRGGBB.
+    in property <color> edit-text-color: #ffffff;
+    in property <string> edit-text-hex: "#FFFFFF";
+    callback set-edit-fonts(int, int);
+    callback set-edit-text-color(color);
+    // A colour typed as #RRGGBB or #RGB: taken, or false when it isn't one.
+    callback set-edit-text-hex(string) -> bool;
+    // Settings → Convey: what is behind the subtitles, 0 nothing (an
+    // outline), 1 a dark box, 2 a light one.
+    in property <int> subtitle-background: 0;
+    in property <int> subtitle-latin-font: 0;
+    in property <int> subtitle-arabic-font: 0;
+    callback set-subtitle-background(int);
+    callback set-subtitle-fonts(int, int);
 
     // Environment
     in property <LoadingView> loading;
@@ -385,23 +449,40 @@ export global UiState {
     in property <string> recording-status: "";
     // Why Download refuses the current source (an active live stream).
     in property <string> download-notice: "";
-    // Why the last clip-range edit or recent-range choice was rejected or
-    // shortened.
+    // Why the part chosen, or the recent stretch asked for, can't be clipped
+    // as it is, or was shortened.
     in property <string> selection-notice: "";
-    // Changes when the exact-time fields must show the selection again.
-    in property <int> selection-settled;
-    in property <bool> start-invalid;
-    in property <bool> end-invalid;
-    // Text, and whether it is the start.
-    callback selection-typed(string, bool);
-    callback selection-field-left(bool);
 
-    // Streamer Studio crops the face-cam already present inside the watched
-    // stream, then composes it above a centered gameplay crop in 9:16.
-    in property <float> studio-crop-x: 0.02;
-    in property <float> studio-crop-y: 0.02;
-    in property <float> studio-crop-width: 0.24;
-    in property <float> studio-crop-height: 0.30;
+    // 9:16: webcams cut out of the watched video and the gameplay, each a
+    // box anywhere on the vertical frame. Boxes are fractions: of the video
+    // for what a webcam shows, of the 9:16 frame for where things go.
+    in property <[StudioCamView]> studio-cams: [{
+        crop: { x: 0.02, y: 0.02, width: 0.24, height: 0.30 },
+        place: { x: 0.185, y: 0, width: 0.63, height: 0.25 },
+    }];
+    in property <StudioRectView> studio-gameplay: { x: 0, y: 0.25, width: 1, height: 0.75 };
+    // The ready-made layout the boxes follow: 0 split, 1 overlay, -1 none
+    // (moved by hand).
+    in property <int> studio-arrangement: 0;
+    in property <bool> studio-can-add-cam: true;
+    // The webcam being worked on: its box has handles on both pictures.
+    in-out property <int> studio-cam: 0;
+    callback set-studio-crop(int, StudioRectView);
+    callback place-studio-box(int, StudioRectView);
+    callback add-studio-cam();
+    callback remove-studio-cam(int);
+    callback arrange-studio(int);
+    // What is at a point of the video (x, y), with webcam `selected` taking
+    // its corners first; the last two are how far a corner reaches.
+    pure callback studio-crop-hit(float, float, int, float, float) -> StudioHitView;
+    // Webcam `cam`'s box, from where it was, dragged by its handle.
+    pure callback studio-crop-drag(int, int, StudioRectView, float, float) -> StudioRectView;
+    // The same on the 9:16 frame, where a box is -1 the gameplay or a
+    // webcam; its edges snap within the reach given.
+    pure callback studio-frame-hit(float, float, int, float, float) -> StudioHitView;
+    pure callback studio-frame-drag(int, int, StudioRectView, float, float, float, float) -> StudioDragView;
+    // The watched video's pictures changed shape: its webcams take it.
+    callback video-aspect-changed(float);
     in property <bool> can-save-studio-clip: false;
     in property <string> studio-range-text: "15s";
     in property <string> studio-range-note: "";
@@ -436,7 +517,6 @@ export global UiState {
     callback start-download();
     callback start-recording();
     callback cancel-online-operation();
-    callback set-studio-crop(float, float, float, float);
     callback save-studio-clip();
     callback output-name-edited(string);
     callback choose-output-directory();
@@ -449,6 +529,7 @@ export global UiState {
     callback show-release-notes();
     callback set-automatic-updates(bool);
     callback set-hardware-decoding(bool);
+    callback set-hardware-encoding(bool);
     callback toggle-play();
     // Position / volume as a fraction in 0..1.
     callback seek(float);
@@ -461,8 +542,6 @@ export global UiState {
     callback seek-timeline(float);
     callback set-selection-start(float);
     callback set-selection-end(float);
-    callback selection-start-edited(string);
-    callback selection-end-edited(string);
     callback mark-selection-start();
     callback mark-selection-end();
     // A live stream's last stretch, as typed: "1" is the last minute.

@@ -1,10 +1,12 @@
+use cliptera::domain::fonts::{ArabicFont, LatinFont};
 use cliptera::ui::{
     AppModeKind, AppWindow, AutoOptionsView, DockView, EditAssetView, EditClipProps, EditClipView,
-    EditKind, EditMusicView, EditOverlayView, EditTextProps, EditTextView, EditUi, NoticeView,
-    QuitView, SubtitleCheck, SubtitleLineView, Theme, ThemeMode, UiState, UpdateStage, UpdateView,
+    EditKind, EditMusicView, EditOverlayView, EditTextProps, EditTextView, EditUi, FontView,
+    NoticeView, QuitView, SettingsSection, StudioCamView, StudioRectView, SubtitleCheck,
+    SubtitleLineView, Theme, ThemeMode, UiState, UpdateStage, UpdateView,
 };
 use i_slint_backend_testing::{
-    AccessibleRole, ElementHandle, TestingBackend, TestingBackendOptions,
+    AccessibleRole, ElementHandle, ElementQuery, TestingBackend, TestingBackendOptions,
 };
 use slint::{Color, ComponentHandle, Image, ModelRc, SharedPixelBuffer, VecModel};
 
@@ -47,6 +49,50 @@ fn button(window: &AppWindow, label: &str) -> ElementHandle {
 
 fn model<T: Clone + 'static>(rows: Vec<T>) -> ModelRc<T> {
     ModelRc::new(VecModel::from(rows))
+}
+
+fn rect(x: f32, y: f32, width: f32, height: f32) -> StudioRectView {
+    StudioRectView {
+        x,
+        y,
+        width,
+        height,
+    }
+}
+
+/// The pictures of a card of Settings, components of type `picture`, are
+/// drawn inside it.
+fn pictured(window: &AppWindow, label: &str, picture: &str) {
+    let card = ElementHandle::find_by_accessible_label(window, label)
+        .find(|e| e.accessible_role() == Some(AccessibleRole::RadioButton))
+        .unwrap_or_else(|| panic!("no {label}"));
+    let (at, size) = (card.absolute_position(), card.size());
+    let drawn = card.query_descendants().match_type_name(picture).find_all();
+    assert!(!drawn.is_empty(), "no {picture} in {label}");
+    for element in drawn {
+        let (from, extent) = (element.absolute_position(), element.size());
+        assert!(
+            from.x >= at.x - 0.5
+                && from.y >= at.y - 0.5
+                && from.x + extent.width <= at.x + size.width + 0.5
+                && from.y + extent.height <= at.y + size.height + 0.5,
+            "{picture} of {label} at {from:?} {extent:?}, the card at {at:?} {size:?}"
+        );
+    }
+}
+
+/// A control's whole box is inside a window `width` by `height`.
+fn fits(window: &AppWindow, label: &str, role: AccessibleRole, (width, height): (u32, u32)) {
+    let found = ElementHandle::find_by_accessible_label(window, label)
+        .find(|e| e.accessible_role() == Some(role))
+        .unwrap_or_else(|| panic!("no {label}"));
+    let (at, size) = (found.absolute_position(), found.size());
+    assert!(
+        at.x >= -0.5
+            && at.x + size.width <= width as f32 + 0.5
+            && at.y + size.height <= height as f32 + 0.5,
+        "{label} at {width}x{height}: {at:?} {size:?}"
+    );
 }
 
 /// A project with every kind of item on the timeline.
@@ -105,7 +151,9 @@ fn fill_edit(window: &AppWindow) {
             text: "Wait for it!".into(),
             x: 0.5,
             y: 0.8,
-            size: 0.12,
+            letters: 0.12 * 0.62,
+            family: "Montserrat ExtraBold".into(),
+            em: 1.0 / 0.7,
             color: Color::from_rgb_u8(255, 255, 255),
             back: Color::from_rgb_u8(0, 0, 0),
             style: 1,
@@ -116,7 +164,9 @@ fn fill_edit(window: &AppWindow) {
             text: "شاهد هذا".into(),
             x: 0.5,
             y: 0.2,
-            size: 0.12,
+            letters: 0.12 * 0.62,
+            family: "Almarai ExtraBold".into(),
+            em: 1.0 / 0.716,
             color: Color::from_rgb_u8(255, 229, 44),
             back: Color::from_rgb_u8(0, 0, 0),
             style: 0,
@@ -145,7 +195,8 @@ fn fill_edit(window: &AppWindow) {
     edit.set_text(EditTextProps {
         text: "Wait for it!".into(),
         size: 0.12,
-        color: 0,
+        color: Color::from_rgb_u8(255, 255, 255),
+        custom: false,
         style: 1,
     });
     edit.set_text_colors(model(vec![
@@ -213,22 +264,40 @@ fn layout_fits_any_window_size() {
         capture(&snapshot, &format!("studio-{width}"));
     }
 
-    ui.set_username("@streamer".into());
-    capture(&window.window().take_snapshot().unwrap(), "studio-username");
-    ui.set_username_prompt(true);
-    for (width, height) in [(1280, 760), (480, 360)] {
+    // Two rounded webcams over a picture, the second selected: their chips,
+    // adding one and the link to the settings stay in the window.
+    ui.set_video_frame(picture(200, 640, 360));
+    ui.set_has_frame(true);
+    ui.set_studio_cams(model(vec![
+        StudioCamView {
+            crop: rect(0.02, 0.02, 0.24, 0.3),
+            place: rect(0.0, 0.0, 0.5, 0.16),
+        },
+        StudioCamView {
+            crop: rect(0.74, 0.02, 0.24, 0.3),
+            place: rect(0.5, 0.0, 0.5, 0.16),
+        },
+    ]));
+    ui.set_studio_cam(1);
+    ui.set_studio_rounded(true);
+    ui.set_studio_gameplay(rect(0.0, 0.16, 1.0, 0.84));
+    for (width, height) in [(1280, 760), (1920, 1080), (960, 520)] {
         window
             .window()
             .set_size(slint::LogicalSize::new(width as f32, height as f32));
-        let snapshot = window.window().take_snapshot().unwrap();
-        capture(&snapshot, &format!("welcome-{width}"));
-        let save = ElementHandle::find_by_accessible_label(&window, "Save username")
-            .find(|e| e.accessible_role() == Some(AccessibleRole::Button))
-            .unwrap();
-        assert!(save.absolute_position().x + save.size().width <= width as f32);
-        assert!(save.absolute_position().y + save.size().height <= height as f32);
+        capture(
+            &window.window().take_snapshot().unwrap(),
+            &format!("studio-cams-{width}"),
+        );
+        let size = (width, height);
+        if height >= 700 {
+            fits(&window, "Webcam 2", AccessibleRole::Tab, size);
+            fits(&window, "Remove webcam 2", AccessibleRole::Button, size);
+            fits(&window, "Add webcam", AccessibleRole::Button, size);
+            fits(&window, "9:16 settings", AccessibleRole::Button, size);
+        }
     }
-    ui.set_username_prompt(false);
+    ui.set_has_frame(false);
     ui.set_crop_editor_open(true);
     for (width, height) in [(1280, 760), (480, 360)] {
         window
@@ -324,6 +393,150 @@ fn layout_fits_any_window_size() {
     window
         .window()
         .set_size(slint::LogicalSize::new(1280.0, 1080.0));
+
+    // A song's subtitles: its lyrics, and how they look; nothing is running
+    // and subtitles are not set up yet.
+    let options = ui.get_auto_options();
+    ui.set_auto_busy(false);
+    ui.set_auto_can_cancel(false);
+    ui.set_auto_options(AutoOptionsView {
+        cut: 2,
+        subtitles: true,
+        song: true,
+        ..Default::default()
+    });
+    ui.set_subtitle_look("Dark box · Anton, Cairo".into());
+    ui.set_auto_real_text("Put your loving hands out, baby\nI'm begging\nأنا رايح عالبيت".into());
+    ui.set_auto_check(SubtitleCheck::Unwritten);
+    // What is scrolled out of view can't be found: the narrow window is tall.
+    for (width, height) in [(1280, 1080), (480, 1800)] {
+        window
+            .window()
+            .set_size(slint::LogicalSize::new(width as f32, height as f32));
+        capture(
+            &window.window().take_snapshot().unwrap(),
+            &format!("convey-song-{width}"),
+        );
+        let size = (width, height);
+        fits(&window, "Lyrics", AccessibleRole::TextInput, size);
+        fits(
+            &window,
+            "Change how subtitles look",
+            AccessibleRole::Button,
+            size,
+        );
+        for label in ["Save with subtitles", "Write subtitles", "Set up subtitles"] {
+            fits(&window, label, AccessibleRole::Button, size);
+        }
+    }
+    ui.set_auto_options(options);
+    ui.set_auto_real_text("".into());
+    ui.set_auto_check(SubtitleCheck::Written);
+    ui.set_auto_can_cancel(true);
+    ui.set_auto_busy(true);
+
+    // Each section of Settings, with what is chosen in it, wide and narrow.
+    let fonts = |faces: Vec<&cliptera::domain::fonts::Face>| {
+        model(
+            faces
+                .into_iter()
+                .map(|face| FontView {
+                    name: face.name.into(),
+                    family: face.family.into(),
+                    em: (1.0 / face.letter) as f32,
+                })
+                .collect(),
+        )
+    };
+    ui.set_latin_fonts(fonts(LatinFont::ALL.iter().map(|f| f.face()).collect()));
+    ui.set_arabic_fonts(fonts(ArabicFont::ALL.iter().map(|f| f.face()).collect()));
+    ui.set_edit_latin_font(4);
+    ui.set_edit_arabic_font(1);
+    ui.set_edit_text_color(Color::from_rgb_u8(255, 229, 44));
+    ui.set_edit_text_hex("#FFE52C".into());
+    ui.set_subtitle_background(1);
+    ui.set_subtitle_latin_font(3);
+    ui.set_subtitle_arabic_font(5);
+    ui.set_mode(AppModeKind::Settings);
+    // Each with controls that must fit, and cards with pictures of a type.
+    for (section, name, controls, (cards, picture)) in [
+        (
+            SettingsSection::General,
+            "general",
+            &[("Choose output folder", AccessibleRole::Button)][..],
+            (&[][..], ""),
+        ),
+        (
+            SettingsSection::Studio,
+            "studio",
+            &[
+                ("Sharp", AccessibleRole::RadioButton),
+                ("Rounded", AccessibleRole::RadioButton),
+                ("Open 9:16", AccessibleRole::Button),
+            ][..],
+            (&["Sharp", "Rounded"][..], "CornersPreview"),
+        ),
+        (
+            SettingsSection::Edit,
+            "edit",
+            &[
+                ("Luckiest Guy", AccessibleRole::RadioButton),
+                ("El Messiri", AccessibleRole::RadioButton),
+                ("Custom text colour", AccessibleRole::TextInput),
+            ][..],
+            (&[][..], ""),
+        ),
+        (
+            SettingsSection::Convey,
+            "convey",
+            &[
+                ("Light", AccessibleRole::RadioButton),
+                ("El Messiri", AccessibleRole::RadioButton),
+                ("Open Convey", AccessibleRole::Button),
+            ][..],
+            (&["None", "Dark", "Light"][..], "SubtitleSample"),
+        ),
+        (
+            SettingsSection::About,
+            "about",
+            &[("Check for updates automatically", AccessibleRole::Checkbox)][..],
+            (&[][..], ""),
+        ),
+    ] {
+        ui.set_settings_section(section);
+        for (width, height) in [(1280, 760), (1920, 1080), (480, 800)] {
+            window
+                .window()
+                .set_size(slint::LogicalSize::new(width as f32, height as f32));
+            capture(
+                &window.window().take_snapshot().unwrap(),
+                &format!("settings-{name}-{width}"),
+            );
+        }
+        // Sideways, everything is in the window. Tall windows, as what is
+        // scrolled out of view can't be found.
+        for (width, height) in [(1280, 1800), (480, 2400)] {
+            window
+                .window()
+                .set_size(slint::LogicalSize::new(width as f32, height as f32));
+            window.window().take_snapshot().unwrap();
+            for (label, role) in controls {
+                let found = ElementHandle::find_by_accessible_label(&window, label)
+                    .find(|e| e.accessible_role() == Some(*role))
+                    .unwrap_or_else(|| panic!("no {label} in {name}"));
+                let (at, size) = (found.absolute_position(), found.size());
+                assert!(
+                    at.x >= -0.5 && at.x + size.width <= width as f32 + 0.5,
+                    "{label} in {name} at {width}: {at:?} {size:?}"
+                );
+            }
+            for card in cards {
+                pictured(&window, card, picture);
+            }
+        }
+    }
+    // The themes are under Appearance.
+    ui.set_settings_section(SettingsSection::Appearance);
 
     // Edit: everything fits without scrolling on a normal window.
     fill_edit(&window);
@@ -484,6 +697,34 @@ fn layout_fits_any_window_size() {
         let close = button(&window, "Close");
         assert!(close.absolute_position().x + close.size().width <= width as f32);
         assert!(close.absolute_position().y >= 0.0);
+    }
+    // I, O and P are named as the Clip Range's buttons are; the list is tall
+    // enough to search whole.
+    window
+        .window()
+        .set_size(slint::LogicalSize::new(1280.0, 1000.0));
+    window.window().take_snapshot().unwrap();
+    // Its own words, not the page's behind it.
+    let dialog = ElementQuery::from_root(&window)
+        .match_type_name("ShortcutsDialog")
+        .find_first()
+        .expect("the list");
+    let listed: Vec<String> = dialog
+        .query_descendants()
+        .match_accessible_role(AccessibleRole::Text)
+        .find_all()
+        .iter()
+        .filter_map(|e| e.accessible_label().map(|l| l.to_string()))
+        .collect();
+    for name in ["Clip Range", "Start here", "End here", "Play clip"] {
+        assert!(listed.iter().any(|l| l == name), "{name}: {listed:?}");
+    }
+    for old in [
+        "Clip starts here",
+        "Clip ends here",
+        "Play the selected clip",
+    ] {
+        assert!(!listed.iter().any(|l| l == old), "{old}: {listed:?}");
     }
     ui.set_shortcuts_open(false);
     ui.set_quit(QuitView {

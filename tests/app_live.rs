@@ -148,13 +148,13 @@ fn a_live_stream_is_clipped_recorded_and_made_vertical() {
     );
     rig.click("Go to Record");
     assert_eq!(rig.app.with_state(|s| s.mode), AppMode::Record);
-    // Auto Cut is only for videos on this computer: none is open there.
-    rig.tab("Auto Cut");
+    // Convey is only for videos on this computer: none is open there.
+    rig.tab("Convey");
     rig.pump(Duration::from_millis(300));
     rig.shot("live-auto");
     assert!(!rig.enabled("Close source"));
     let picture = || rig.id("PreviewTile::picture").is_some();
-    assert!(!picture(), "Auto Cut shows Clip's stream");
+    assert!(!picture(), "Convey shows Clip's stream");
     assert!(rig.app.with_state(|s| !s.playback.has_media()));
     rig.tab("Clip");
     rig.wait("the preview to come back", |s| {

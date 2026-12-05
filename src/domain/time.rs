@@ -97,54 +97,6 @@ pub enum TimecodeError {
     OutOfRange,
 }
 
-impl Timecode {
-    /// Strict parser for the Clip Start / Clip End fields. Accepts
-    /// `HH:MM:SS[.mmm]` and `MM:SS[.mmm]`: digits only, fixed `:` and `.`
-    /// separators, minutes and seconds below 60 and one to three millisecond
-    /// digits. Signs, letters, spaces inside the value, bare numbers and
-    /// sub-millisecond digits are rejected.
-    pub fn parse_clip_field(input: &str) -> Result<Timecode, TimecodeError> {
-        let input = input.trim();
-        if input.is_empty() {
-            return Err(TimecodeError::Empty);
-        }
-        let malformed = || TimecodeError::Malformed(input.to_owned());
-        if !input
-            .bytes()
-            .all(|b| b.is_ascii_digit() || b == b':' || b == b'.')
-        {
-            return Err(malformed());
-        }
-        let (whole, _millis) = match input.split_once('.') {
-            Some((whole, millis)) => {
-                if millis.is_empty() || millis.len() > 3 || millis.contains(['.', ':']) {
-                    return Err(malformed());
-                }
-                (whole, Some(millis))
-            }
-            None => (input, None),
-        };
-        let parts: Vec<&str> = whole.split(':').collect();
-        if !(2..=3).contains(&parts.len()) || parts.iter().any(|p| p.is_empty()) {
-            return Err(malformed());
-        }
-        // Minutes and seconds are two-digit fields; hours may be longer.
-        if parts[1..].iter().any(|p| p.len() != 2) || parts[0].len() > 3 {
-            return Err(malformed());
-        }
-        if parts.len() == 2 {
-            let minutes: u64 = parts[0].parse().map_err(|_| malformed())?;
-            if minutes >= 60 {
-                return Err(TimecodeError::FieldOverflow {
-                    field: "minutes",
-                    value: minutes,
-                });
-            }
-        }
-        input.parse()
-    }
-}
-
 impl FromStr for Timecode {
     type Err = TimecodeError;
 
@@ -328,41 +280,6 @@ mod tests {
         assert_eq!(tc("  00:00:00.000001 "), Timecode::from_micros(1));
         assert_eq!(tc("90"), Timecode::from_millis(90_000));
         assert_eq!(tc("90:00"), Timecode::from_millis(5_400_000));
-    }
-
-    #[test]
-    fn clip_fields_accept_only_fixed_time_formats() {
-        let ok = |s: &str| Timecode::parse_clip_field(s).unwrap();
-        assert_eq!(ok("00:01:02.345"), Timecode::from_millis(62_345));
-        assert_eq!(ok("01:02.3"), Timecode::from_millis(62_300));
-        assert_eq!(ok("1:00:00"), Timecode::from_millis(3_600_000));
-        assert_eq!(ok(" 00:00:05.000 "), Timecode::from_millis(5_000));
-        for bad in [
-            "",
-            "abc",
-            "5",
-            "5.25",
-            "-00:00:01.000",
-            "+00:01.000",
-            "00:00:01.0000",
-            "00:1:02",
-            "00:61:00",
-            "60:00",
-            "00:00:60.000",
-            "00::01",
-            "00:00:01.",
-            "1e3",
-            "00:00:01,5",
-            "00:00:01.5.2",
-            "0x10:00",
-            "00 :01:02",
-            "000:0000:01",
-        ] {
-            assert!(
-                Timecode::parse_clip_field(bad).is_err(),
-                "{bad:?} must be rejected"
-            );
-        }
     }
 
     #[test]

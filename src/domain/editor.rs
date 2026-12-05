@@ -5,6 +5,7 @@
 use std::path::{Path, PathBuf};
 
 use super::captions::{clean, stamp};
+use super::fonts::Fonts;
 use super::media::Rational;
 
 /// Nothing on the timeline is shorter than this.
@@ -178,10 +179,13 @@ impl EditClip {
             )),
             Fit::Blur => {
                 let (sw, sh) = ((w / 4) & !1, (h / 4) & !1);
+                // boxblur blurs each plane by itself. Frames decoded on the
+                // graphics card come as NV12, whose two colour planes are
+                // one, and came out half grey, half green: yuv420p first.
                 graph.push_str(&format!(
                     ",split=2[bs{tag}][fs{tag}];\
                      [bs{tag}]scale={sw}:{sh}:force_original_aspect_ratio=increase,\
-                     crop={sw}:{sh},boxblur=8:2,scale={w}:{h},setsar=1[bg{tag}];\
+                     crop={sw}:{sh},format=yuv420p,boxblur=8:2,scale={w}:{h},setsar=1[bg{tag}];\
                      [fs{tag}]scale={w}:{h}:force_original_aspect_ratio=decrease:\
                      force_divisible_by=2,setsar=1[fg{tag}];\
                      [bg{tag}][fg{tag}]overlay=(W-w)/2:(H-h)/2"
@@ -218,7 +222,11 @@ impl TextStyle {
 }
 
 /// `0xRRGGBB`, offered as swatches.
-pub const TEXT_COLORS: [u32; 6] = [0xFFFFFF, 0x111111, 0xFFE52C, 0xFF4D4D, 0x3DDC84, 0x5AA9FF];
+/// The colours offered for texts: white, black, then the colours of reels.
+pub const TEXT_COLORS: [u32; 10] = [
+    0xFFFFFF, 0x111111, 0xFFE52C, 0xFF9F1C, 0xFF4D4D, 0xFF5FCB, 0xA66CFF, 0x5AA9FF, 0x2EE6D6,
+    0x3DDC84,
+];
 
 #[derive(Debug, Clone, PartialEq)]
 pub struct TextItem {
@@ -230,25 +238,39 @@ pub struct TextItem {
     /// Centre of the text, as a fraction of the picture.
     pub x: f64,
     pub y: f64,
-    /// Line height as a fraction of the picture's shorter side.
+    /// Its size as a fraction of the picture's shorter side. Its letters
+    /// stand [`LETTERS`] of it tall, whatever the font.
     pub size: f64,
-    /// Index into [`TEXT_COLORS`].
-    pub color: usize,
+    /// `0xRRGGBB`.
+    pub color: u32,
     pub style: TextStyle,
 }
 
+/// How tall a text's letters (H, or alef) stand, as a share of its size.
+pub const LETTERS: f64 = 0.62;
+
 impl TextItem {
     pub fn rgb(&self) -> u32 {
-        TEXT_COLORS.get(self.color).copied().unwrap_or(0xFFFFFF)
+        self.color & 0xFF_FFFF
     }
 
-    /// The colour of its outline or box, readable against the text.
+    /// The colour of its outline or box: white behind dark text, else black.
     pub fn back(&self) -> u32 {
-        if self.rgb() == 0x111111 {
+        let (r, g, b) = (
+            self.rgb() >> 16 & 0xFF,
+            self.rgb() >> 8 & 0xFF,
+            self.rgb() & 0xFF,
+        );
+        if r * 299 + g * 587 + b * 114 < 60_000 {
             0xFFFFFF
         } else {
             0x000000
         }
+    }
+
+    /// How tall its letters stand on a picture whose shorter side is `short`.
+    pub fn letters(&self, short: f64) -> f64 {
+        self.size * short * LETTERS
     }
 }
 
@@ -433,7 +455,8 @@ impl EditProject {
         before != (clip.start, clip.end)
     }
 
-    pub fn add_text(&mut self, at: f64) -> Id {
+    /// A new text at `at`, in `color`.
+    pub fn add_text(&mut self, at: f64, color: u32) -> Id {
         let id = self.new_id();
         let start = at.max(0.0);
         let mut end = start + TEXT_LENGTH;
@@ -450,7 +473,7 @@ impl EditProject {
             x: 0.5,
             y: 0.8,
             size: 0.09,
-            color: 0,
+            color,
             style: TextStyle::Outline,
         });
         id
@@ -660,7 +683,15 @@ pub fn clean_text(text: &str) -> String {
 
 /// The texts shown within `from..to`, as a document starting at `from`.
 /// `None` when there are none.
-pub fn texts_ass(texts: &[TextItem], (from, to): (f64, f64), (w, h): (u32, u32)) -> Option<String> {
+/// The ASS document of the texts shown between `from` and `to`, or `None`.
+/// Text with Arabic letters is set in the Arabic font of `fonts`, other
+/// text in the English one; FFmpeg must be given both.
+pub fn texts_ass(
+    texts: &[TextItem],
+    (from, to): (f64, f64),
+    (w, h): (u32, u32),
+    fonts: Fonts,
+) -> Option<String> {
     let short = f64::from(w.min(h));
     let mut events = String::new();
     for text in texts {
@@ -669,25 +700,27 @@ pub fn texts_ass(texts: &[TextItem], (from, to): (f64, f64), (w, h): (u32, u32))
         if end - start < 0.01 || shown.is_empty() {
             continue;
         }
-        let size = text.size * short;
+        let face = fonts.face_for(&text.text);
+        let letters = text.letters(short);
         let style = match text.style {
             TextStyle::Outline => "Outline",
             TextStyle::Box => "Box",
             TextStyle::Plain => "Plain",
         };
         let border = match text.style {
-            TextStyle::Outline => size * 0.06,
-            TextStyle::Box => size * 0.16,
+            TextStyle::Outline => letters * OUTLINE,
+            TextStyle::Box => letters * PADDING,
             TextStyle::Plain => 0.0,
         };
         events.push_str(&format!(
-            "Dialogue: 0,{},{},{style},,0,0,0,,{{\\an5\\pos({:.1},{:.1})\\fs{:.1}\\bord{border:.1}\
+            "Dialogue: 0,{},{},{style},,0,0,0,,{{\\an5\\pos({:.1},{:.1})\\fn{}\\fs{:.1}\\bord{border:.1}\
              \\c{}\\3c{}}}{shown}\n",
             stamp(start),
             stamp(end),
             text.x * f64::from(w),
             text.y * f64::from(h),
-            size,
+            face.family,
+            letters * face.line / face.letter,
             bgr(text.rgb()),
             bgr(text.back()),
         ));
@@ -696,9 +729,11 @@ pub fn texts_ass(texts: &[TextItem], (from, to): (f64, f64), (w, h): (u32, u32))
         return None;
     }
     let margin = (f64::from(w) * 0.03) as u32;
+    let font = fonts.latin.face().family;
+    // The fonts are drawn as they are: nothing asks for bold.
     let style = |name: &str, border: u32| {
         format!(
-            "Style: {name},Sans,48,&H00FFFFFF,&H00FFFFFF,&H00000000,&H00000000,-1,0,0,0,100,100,\
+            "Style: {name},{font},48,&H00FFFFFF,&H00FFFFFF,&H00000000,&H00000000,0,0,0,0,100,100,\
              0,0,{border},0,0,5,{margin},{margin},0,-1\n"
         )
     };
@@ -715,6 +750,11 @@ pub fn texts_ass(texts: &[TextItem], (from, to): (f64, f64), (w, h): (u32, u32))
         style("Plain", 1),
     ))
 }
+
+/// A text's outline, and the room around it in its box, as shares of how tall
+/// its letters stand.
+pub const OUTLINE: f64 = 0.1;
+pub const PADDING: f64 = 0.25;
 
 /// ASS colours are blue-green-red.
 fn bgr(rgb: u32) -> String {
@@ -856,10 +896,11 @@ pub(crate) mod tests {
     #[test]
     fn texts_cannot_inject_markup_and_are_shifted_into_their_part() {
         let (mut p, ..) = project();
-        let id = p.add_text(4.0);
+        let id = p.add_text(4.0, 0xFFFFFF);
         p.timeline.texts[0].text = "{\\p1}hi\\N\nDialogue: x".into();
         assert_eq!(p.text(id).unwrap().end, 7.0);
-        let doc = texts_ass(&p.timeline.texts, (5.0, 10.0), (1080, 1920)).unwrap();
+        let fonts = Fonts::default();
+        let doc = texts_ass(&p.timeline.texts, (5.0, 10.0), (1080, 1920), fonts).unwrap();
         assert!(
             doc.contains("Dialogue: 0,0:00:00.00,0:00:02.00,Outline"),
             "{doc}"
@@ -867,20 +908,55 @@ pub(crate) mod tests {
         assert!(doc.ends_with("}p1hiNDialogue: x\n"), "{doc}");
         assert_eq!(doc.matches("\nDialogue: ").count(), 1);
         assert!(doc.contains("\\pos(540.0,1536.0)"));
-        assert_eq!(texts_ass(&p.timeline.texts, (7.0, 9.0), (1080, 1920)), None);
+        assert_eq!(
+            texts_ass(&p.timeline.texts, (7.0, 9.0), (1080, 1920), fonts),
+            None
+        );
         p.timeline.texts[0].text = "  ".into();
-        assert_eq!(texts_ass(&p.timeline.texts, (0.0, 9.0), (1080, 1920)), None);
+        assert_eq!(
+            texts_ass(&p.timeline.texts, (0.0, 9.0), (1080, 1920), fonts),
+            None
+        );
+    }
+
+    #[test]
+    fn texts_take_their_language_s_font_and_stand_as_tall_in_any() {
+        use crate::domain::fonts::{ArabicFont, LatinFont};
+        let (mut p, ..) = project();
+        p.add_text(0.0, 0xFFE52C);
+        p.add_text(0.0, 0x111111);
+        p.timeline.texts[1].text = "يلا نبدأ".into();
+        p.timeline.texts[1].style = TextStyle::Box;
+        let fonts = Fonts {
+            latin: LatinFont::Anton,
+            arabic: ArabicFont::Cairo,
+        };
+        let doc = texts_ass(&p.timeline.texts, (0.0, 3.0), (1080, 1920), fonts).unwrap();
+        let events: Vec<&str> = doc.lines().filter(|l| l.starts_with("Dialogue")).collect();
+        // 0.09 × 1080 × 0.62 = 60.3 px letters: Anton's line is 1.733 of
+        // its 0.859 tall letters, Cairo's 1.883 of 0.703.
+        assert!(
+            events[0].contains("\\fnAnton\\fs121.6\\bord6.0\\c&H2CE5FF&\\3c&H000000&"),
+            "{doc}"
+        );
+        assert!(
+            events[1].contains("\\fnCairo ExtraBold\\fs161.4\\bord15.1"),
+            "{doc}"
+        );
+        // Dark text has a light outline or box.
+        assert!(events[1].contains("\\c&H111111&\\3c&HFFFFFF&"), "{doc}");
+        assert!(doc.contains("Style: Outline,Anton,48,"), "{doc}");
     }
 
     #[test]
     fn overlapping_texts_get_their_own_rows() {
         let (mut p, ..) = project();
-        p.add_text(0.0);
-        p.add_text(1.0);
-        p.add_text(3.0);
+        p.add_text(0.0, 0xFFFFFF);
+        p.add_text(1.0, 0xFFFFFF);
+        p.add_text(3.0, 0xFFFFFF);
         assert_eq!(p.timeline.text_rows(), [0, 1, 0]);
         // Never past the last clip.
-        p.add_text(15.0);
+        p.add_text(15.0, 0xFFFFFF);
         assert_eq!(p.timeline.texts[3].end, 16.0);
     }
 

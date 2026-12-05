@@ -44,7 +44,10 @@ const TELLER: Model = Model {
     size: 59_707_625,
 };
 
-/// The build for NVIDIA cards. Exactly the one that was tested.
+/// The build for NVIDIA cards, exactly. Without MKL, which it doesn't use.
+#[cfg(windows)]
+const CARD_PACKAGE: &str = "whisper.cpp=1.9.3=h4d4711a_0";
+#[cfg(not(windows))]
 const CARD_PACKAGE: &str = "whisper.cpp=1.9.3=h45f7d0b_0";
 /// What the large model needs on the card, in MiB, next to a desktop.
 const CARD_MEMORY: u64 = 3_000;
@@ -52,10 +55,19 @@ const CARD_MEMORY: u64 = 3_000;
 const LARGE_WORD_TIMES: &str = "large.v3";
 /// What a setup that found the card unsuitable leaves: the driver it saw.
 const NO_CARD: &str = "without-card";
-const DRIVER: &str = "/proc/driver/nvidia/version";
-/// What the packages for cards take to download: 61 archives, 804 MB.
+/// What the packages for cards take to download: 15 archives, 743 MB.
+#[cfg(windows)]
+const CARD_DOWNLOAD: f64 = 743e6;
+#[cfg(windows)]
+const CARD_STEP: &str = "Installing speech recognition (740 MB)";
+/// 61 archives, 804 MB.
+#[cfg(not(windows))]
 const CARD_DOWNLOAD: f64 = 804e6;
+#[cfg(not(windows))]
 const CARD_STEP: &str = "Installing speech recognition (800 MB)";
+/// The oldest card the build has code for: Maxwell on Linux; Pascal (GTX
+/// 10 series) on Windows, where it is built for fewer.
+const OLDEST_CARD: f64 = if cfg!(windows) { 6.1 } else { 5.0 };
 
 fn home() -> Option<PathBuf> {
     tools_root().ok().map(|root| root.join("speech"))
@@ -67,12 +79,37 @@ fn executable(dir: &Path, name: &str) -> PathBuf {
 
 /// Whether there may be a card for the large model. Cheap.
 fn has_card(home: &Path) -> bool {
-    if !cfg!(all(target_os = "linux", target_arch = "x86_64")) {
+    if !cfg!(target_arch = "x86_64") {
         return false;
     }
     // With another driver it is worth another try.
     let refused = std::fs::read(home.join(NO_CARD)).ok();
-    std::fs::read(DRIVER).is_ok_and(|driver| refused.is_none_or(|refused| refused != driver))
+    driver().is_some_and(|driver| refused.is_none_or(|refused| refused != driver))
+}
+
+/// What tells the NVIDIA driver apart from another, where there is one.
+/// Cheap.
+fn driver() -> Option<Vec<u8>> {
+    #[cfg(windows)]
+    {
+        // nvidia-smi comes with the driver, and is replaced with it.
+        let system = std::env::var_os("SystemRoot").unwrap_or_else(|| r"C:\Windows".into());
+        let smi = std::fs::metadata(Path::new(&system).join(r"System32\nvidia-smi.exe")).ok()?;
+        let since = smi.modified().ok()?.duration_since(std::time::UNIX_EPOCH);
+        let made = since.map_or(0, |since| since.as_secs());
+        Some(format!("nvidia-smi {} {made}", smi.len()).into_bytes())
+    }
+    #[cfg(not(windows))]
+    std::fs::read("/proc/driver/nvidia/version").ok()
+}
+
+/// whisper-cli in a conda environment: `bin` on Linux, `Library\bin` on
+/// Windows.
+fn whisper_in(env: &Path) -> Option<PathBuf> {
+    [env.join("bin"), env.join("Library/bin")]
+        .iter()
+        .map(|dir| executable(dir, "whisper-cli"))
+        .find(|path| path.is_file())
 }
 
 /// What the driver tells about a graphics card.
@@ -90,17 +127,18 @@ impl Card {
     /// The build for cards needs CUDA 12 (driver 525 on) and a card made since
     /// 2014 (Maxwell, 5.0).
     fn suits(&self) -> bool {
-        self.memory >= CARD_MEMORY && self.compute >= 5.0 && self.driver >= 525
+        self.memory >= CARD_MEMORY && self.compute >= OLDEST_CARD && self.driver >= 525
     }
 }
 
 /// The card with the most memory, if the driver answers. Blocking.
 fn card() -> Option<Card> {
-    let mut command = std::process::Command::new("nvidia-smi");
-    command.args([
-        "--query-gpu=memory.total,compute_cap,driver_version",
-        "--format=csv,noheader,nounits",
-    ]);
+    let mut command = ProcessSpec::new("nvidia-smi")
+        .args([
+            "--query-gpu=memory.total,compute_cap,driver_version",
+            "--format=csv,noheader,nounits",
+        ])
+        .to_command();
     let (_, listing, _) = run_within(&mut command, Duration::from_secs(30))?;
     largest_card(&listing)
 }
@@ -170,11 +208,10 @@ pub fn locate() -> Option<SpeechTools> {
     // One on PATH wins over the managed one: a build made for the machine
     // (AVX2, GPU) is several times faster than the portable package.
     let path = std::env::var_os("PATH").unwrap_or_default();
-    let env = home.join("env");
     let binary = std::env::split_paths(&path)
-        .chain([env.join("bin"), env.join("Library/bin")])
         .map(|dir| executable(&dir, "whisper-cli"))
-        .find(|p| p.is_file())?;
+        .find(|p| p.is_file())
+        .or_else(|| whisper_in(&home.join("env")))?;
     Some(SpeechTools {
         binary,
         model,
@@ -183,12 +220,11 @@ pub fn locate() -> Option<SpeechTools> {
 }
 
 fn with_card(home: &Path) -> Option<SpeechTools> {
-    let bin = home.join("env-card/bin");
     let precise = PreciseTools {
         word_times: LARGE_WORD_TIMES,
         language_model: home.join(TELLER.file),
     };
-    let binary = executable(&bin, "whisper-cli");
+    let binary = whisper_in(&home.join("env-card"))?;
     let model = home.join(LARGE.file);
     let there = [&binary, &model, &precise.language_model];
     let complete = there.iter().all(|p| p.is_file());
@@ -294,7 +330,7 @@ pub fn install(setup: &Setup) -> Result<(), String> {
             card => tracing::info!("No graphics card for speech recognition: {card:?}"),
         }
         // Until another driver comes.
-        let driver = std::fs::read(DRIVER).unwrap_or_default();
+        let driver = driver().unwrap_or_default();
         std::fs::write(home.join(NO_CARD), driver).map_err(|e| e.to_string())?;
     }
     install_simple(&home, setup)
@@ -319,7 +355,7 @@ fn download(
 
 fn install_for_card(home: &Path, setup: &Setup) -> Result<(), String> {
     let env = home.join("env-card");
-    if !executable(&env.join("bin"), "whisper-cli").is_file() {
+    if whisper_in(&env).is_none() {
         let step = setup.step(CARD_STEP);
         let most = Cell::new(0);
         managed_tools::create_environment(&env, CARD_PACKAGE, true, &|bytes| {
@@ -415,9 +451,7 @@ fn install_simple(home: &Path, setup: &Setup) -> Result<(), String> {
     let on_path = std::env::split_paths(&std::env::var_os("PATH").unwrap_or_default())
         .any(|dir| executable(&dir, "whisper-cli").is_file());
     let env = home.join("env");
-    let installed = [env.join("bin"), env.join("Library/bin")]
-        .iter()
-        .any(|dir| executable(dir, "whisper-cli").is_file());
+    let installed = whisper_in(&env).is_some();
     if !on_path && !installed {
         (setup.progress)("Installing speech recognition (about 46 MB)", None);
         managed_tools::create_environment(&env, "whisper.cpp", false, &|_| setup.goes_on())?;

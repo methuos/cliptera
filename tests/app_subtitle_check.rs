@@ -1,4 +1,4 @@
-//! Auto Cut's subtitle check with real speech recognition, through the whole
+//! Convey's subtitle check with real speech recognition, through the whole
 //! application: subtitles written without cutting, a line corrected where it
 //! is shown, and the cut that follows using the correction.
 //!
@@ -35,7 +35,7 @@ fn subtitles_are_checked_and_corrected_before_cutting() {
     let Some(rig) = Rig::new(None, |_, _| {}) else {
         return;
     };
-    rig.tab("Auto Cut");
+    rig.tab("Convey");
     rig.app
         .dispatch(cliptera::app::Action::OpenMedia(source.clone()));
     rig.wait("the video", |s| s.loaded_media().is_some());
