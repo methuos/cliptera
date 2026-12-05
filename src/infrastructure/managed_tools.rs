@@ -890,17 +890,26 @@ fn install_windows_ffmpeg(client: &Client, root: &Path) -> Result<(), String> {
 }
 
 /// The newest release build, as programs and their DLLs:
-/// `ffmpeg-n9.1-latest-win64-gpl-shared-9.1.zip`.
+/// `ffmpeg-n9.1-latest-win64-gpl-shared-9.1.zip`. Each day's builds come
+/// out first as a dated release, which GitHub calls the latest until the
+/// one tagged latest is renewed, an hour or two later; there the same build
+/// is `ffmpeg-n9.1-10-g918444b930-win64-gpl-shared-9.1.zip`.
 #[cfg(any(windows, test))]
 fn windows_ffmpeg(assets: &[Asset]) -> Option<&Asset> {
     assets
         .iter()
         .filter_map(|asset| {
             let name = asset.name.strip_prefix("ffmpeg-n")?.strip_suffix(".zip")?;
-            let (version, again) = name.split_once("-latest-win64-gpl-shared-")?;
+            let (build, version) = name.split_once("-win64-gpl-shared-")?;
+            // 9.1-latest or 9.1-10-g918444b930 for 9.1, 8.1.4-3-gdda796fddf
+            // for 8.1.
+            let rest = build.strip_prefix(version)?;
+            if !rest.starts_with(['-', '.']) {
+                return None;
+            }
             let mut parts = version.split('.').map(|part| part.parse::<u32>().ok());
             let key = (parts.next()??, parts.next().unwrap_or(Some(0))?);
-            (version == again && parts.next().is_none()).then_some((key, asset))
+            parts.next().is_none().then_some((key, asset))
         })
         .max_by_key(|(key, _)| *key)
         .map(|(_, asset)| asset)
@@ -1005,6 +1014,26 @@ mod tests {
         );
         assert!(windows_ffmpeg(&assets[..3]).is_some_and(|a| a.name.contains("n8.1")));
         assert!(windows_ffmpeg(&assets[..1]).is_none());
+
+        // The dated release of 2026-12-05, before the latest was renewed.
+        let dated: Vec<Asset> = [
+            "ffmpeg-N-129547-gf9808ae2ce-win64-gpl-shared.zip",
+            "ffmpeg-n8.1.4-3-gdda796fddf-win64-gpl-shared-8.1.zip",
+            "ffmpeg-n9.10-1-g0123456789-win64-gpl-shared-9.1.zip",
+            "ffmpeg-n9.1-10-g918444b930-win64-gpl-shared-9.1.zip",
+            "ffmpeg-n9.1-10-g918444b930-win64-lgpl-shared-9.1.zip",
+        ]
+        .map(|name| Asset {
+            name: name.into(),
+            browser_download_url: String::new(),
+            digest: None,
+        })
+        .into();
+        assert_eq!(
+            windows_ffmpeg(&dated).map(|a| a.name.as_str()),
+            Some("ffmpeg-n9.1-10-g918444b930-win64-gpl-shared-9.1.zip")
+        );
+        assert!(windows_ffmpeg(&dated[..3]).is_some_and(|a| a.name.contains("n8.1.4")));
     }
     #[test]
     fn subtitle_drawing_is_found_in_the_filter_list() {
