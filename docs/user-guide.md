@@ -32,6 +32,7 @@ either shows what yt-dlp reported or the real error.
 | Quality | Online preview, VOD clips, downloads and recording |
 | Audio only | Download and Record |
 | Vertical | Download, Record and live Clip; 9:16 always composes 9:16 |
+| Watch the stream | Record: plays the live stream there; off, it uses less data and power |
 | Cut | Clips of local files: Auto (copies where that is exact, else encodes), Fast Copy, Accurate |
 
 Each of these is on the page it applies to, and lasts until Cliptera closes.
@@ -85,9 +86,21 @@ see [Settings](#settings). Only these are kept between starts.
   joins what was captured into an MP4 without re-encoding (seconds, not minutes);
   only 9:16 output or non-AAC audio-only output is encoded. **Cancel recording**
   asks before it deletes the footage. After a crash, a power cut or a failure the
-  footage stays on disk and is saved the next time Cliptera starts.
-- **Download** is for finished videos. An active live link is refused with a
-  message pointing to Record, and no live preview runs on the Download tab.
+  footage stays on disk and is saved the next time Cliptera starts. **Watch the
+  stream** plays it on Record as well, before and while it is recorded; it is off
+  until it is turned on, and turning it off stops only the picture, never the
+  recording.
+- **Download** is for finished videos, up to three at once: the page has three
+  link boxes, each with its own **Download** button. Paste a link into a box
+  (or press its paste button) and press its Download, or Enter; **Download
+  all** at the bottom starts every box that has a link. The box checks the
+  link, then shows the video's title and how far it is, with a **Cancel** that
+  stops only it (its link stays, to start again). A saved video empties its
+  box for the next link and is listed under **Done** with **Show in folder**
+  until Cliptera closes (**Clear list** takes them off); one that failed keeps
+  its link and says why. A live stream is refused with a message pointing to
+  Record, and the same video isn't downloaded in two boxes at once. Quality,
+  Audio only and Vertical apply to each download as it starts.
 - **Live Clip / 9:16:** on Clip, a live stream has no Clip Range: type how many
   minutes to keep in the box and press Enter (`1` is the last minute up to what
   is playing; `2.5`, `90s` and `1:30` work too) and it is saved at once. Any
@@ -151,11 +164,20 @@ see [Settings](#settings). Only these are kept between starts.
   shown to the millisecond. Drag a handle, click the track, or press **Start
   here** / **End here** (I / O) to move the start or the end to the playhead. A live source has no
   fixed end, so it has no Clip Range and is clipped by typed minutes instead.
-- **Each page has its own source.** A file or link opened on Clip, Download, Record,
-  9:16 or Convey stays on that page and is not shown on the others; it is there,
-  where it was left, when its page is shown again. Edit gets every video saved
-  anywhere. A link that is still being checked is checked again when its page
-  is back.
+- **Each page has its own source.** A file or link opened on Clip, Record, 9:16
+  or Convey stays on that page and is not shown on the others; it is there,
+  where it was left, when its page is shown again. Download and Settings show no
+  video: a file opened there (Ctrl+O, or dropped on the window) opens on Clip.
+  Edit gets every video saved anywhere. A link that is still being checked is
+  checked again when its page is back.
+- **Left playing, a video plays on.** Each page has its own player. A page left
+  while its video plays (Edit's preview too) goes on playing it with the sound
+  only: its picture is neither drawn nor decoded (a live stream's still is, so
+  its recent footage can be clipped), which saves the work of showing it. Back
+  on the page, the picture is where the sound is: nothing is loaded again and
+  no time is lost. Only one sound plays at a time: when another video starts,
+  the one playing elsewhere pauses, and it plays on when its page is back. A
+  video paused by hand stays paused.
 - **Open again.** Without a source, a page that opens links lists the links opened
   since Cliptera started (not files from this computer). **Clear list** forgets
   them.
@@ -166,7 +188,9 @@ see [Settings](#settings). Only these are kept between starts.
   the picture on its left; on Clip and Record it takes the height that is left
   and all of the width but a column beside it, with the source's details and
   what the page asks for: the output file name on Clip, the quality, Audio only,
-  Vertical and the recording's state on Record. A local file plays there:
+  Vertical and the recording's state on Record. That column keeps its width
+  (a long title is cut, ending in "…"); on a wide window the picture gets the
+  rest. A local file plays there:
   libmpv renders in software into Cliptera's own window (no separate mpv
   window), and the controls under the picture play/pause (or click the video),
   seek, mute and set the volume. Position always comes from mpv. It never shows a fake frame.
@@ -270,8 +294,8 @@ closes.
   Edit holds a hard link to it (`edit_media` in the data folder, emptied when
   Cliptera closes), which takes no space while the original exists. Removing the video from the media list lets go
   of it and takes its clips off the timeline. On another drive no link is possible, and the file has to stay.
-- The preview uses its own player. A live stream open on the page left for Edit
-  or Settings keeps running, muted, so its recent footage can still be clipped.
+- The preview uses its own player. A video playing on the page left for Edit
+  or Settings plays on, sound only, until the preview is played.
 
 ## Convey
 
@@ -433,10 +457,10 @@ The media tools are kept in Cliptera's own data folder
 
 ## Known limitations
 
-- **Drag and drop on Wayland.** Slint 1.18 receives OS file drops only
+- **Drag and drop on Wayland.** Slint 1.19 receives OS file drops only
   through winit 0.30, which doesn't support them on Wayland, so Cliptera
   doesn't offer a drop target there. It uses Slint's `unstable-winit-030`
-  feature, which is why Slint is pinned to `~1.18`.
+  feature, which is why Slint is pinned to `~1.19`.
 - **yt-dlp and the network.** yt-dlp depends on each site's current behaviour
   and on network access. Cliptera reports its errors as it received them:
   unsupported link, unavailable video, network error, or timeout.

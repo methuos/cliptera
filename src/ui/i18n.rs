@@ -377,6 +377,7 @@ msgstr ""
         // Each that `AppState::unfinished` names.
         for name in [
             "a download",
+            "downloads",
             "a clip",
             "a live clip",
             "a video in Convey",
@@ -387,6 +388,59 @@ msgstr ""
             assert_ne!(translate(name), name);
         }
         set(Language::English);
+    }
+
+    #[test]
+    fn what_a_link_box_says_is_in_arabic() {
+        use crate::domain::source::UrlError;
+        use crate::services::source::SourceError;
+        let text = || "something".to_owned();
+        // Every reason a link can't be opened or downloaded, as Download's
+        // boxes and the other pages' link fields show it.
+        let mut said: Vec<String> = [
+            SourceError::InvalidUrl(UrlError::Malformed(text())),
+            SourceError::ToolUnavailable(text()),
+            SourceError::Launch(text()),
+            SourceError::TimedOut(30),
+            SourceError::Unsupported(text()),
+            SourceError::NotAVideo("playlist".into()),
+            SourceError::Unavailable(text()),
+            SourceError::NotLive(text()),
+            SourceError::NeedsLogin(text()),
+            SourceError::Refused(text()),
+            SourceError::Network(text()),
+            SourceError::Failed {
+                exit_code: Some(1),
+                message: text(),
+            },
+            SourceError::InvalidOutput(text()),
+            SourceError::Transfer(text()),
+        ]
+        .iter()
+        .map(SourceError::user_message)
+        .collect();
+        said.extend(
+            [
+                UrlError::Malformed("invalid domain character".into()),
+                UrlError::UnsupportedScheme("ftp".into()),
+            ]
+            .iter()
+            .map(UrlError::user_message),
+        );
+        said.extend(
+            [
+                "This is a live stream: record it on the Record page",
+                "This video is already downloading in box 2",
+                "Three downloads are running; wait for one to end",
+                "yt-dlp is required for online download and recording",
+                "FFmpeg and ffprobe are required",
+            ]
+            .map(String::from),
+        );
+        set(Language::Arabic);
+        let english: Vec<&String> = said.iter().filter(|s| translate(s) == **s).collect();
+        set(Language::English);
+        assert!(english.is_empty(), "not in Arabic: {english:#?}");
     }
 
     #[test]

@@ -176,6 +176,7 @@ impl Rig {
         ))
         .unwrap();
         let sink = background.sink();
+        let background_sink = background.sink();
         let controller = AppController::new(
             SettingsService::new(Box::new(store)),
             ToolService::new(
@@ -200,6 +201,11 @@ impl Rig {
             ),
             Box::new(NoDesktop),
         );
+        let mut controller = controller;
+        let more = background_sink.clone();
+        controller.set_player_factory(Box::new(move || {
+            MpvPlayer::new(more.clone()).map(|player| Box::new(player) as Box<dyn PlaybackBackend>)
+        }));
         let app = App::new(controller, events).unwrap();
         app.window().show().unwrap();
         let rig = Self {

@@ -100,12 +100,13 @@ fn every_saved_video_moves_to_edit() {
     h.controller.dispatch(Action::StartRecording);
     h.controller.dispatch(Action::StopRecording);
     h.pump_until(|s| matches!(s.recording, RecordingState::Finished { .. }));
-    h.controller.state.remote = RemoteStatus::Ready(Box::new(RemoteMediaSource::new(
-        crate::domain::source::SourceUrl::parse("https://youtu.be/abc").unwrap(),
-        sample_info(),
-    )));
-    h.controller.dispatch(Action::StartDownload);
-    h.pump_until(|s| matches!(s.online_operation, OnlineOperationState::Finished { .. }));
+    type_into_box(&mut h, 0, "https://youtu.be/abc");
+    h.pump_until(|s| {
+        matches!(
+            s.downloads.last().map(|d| &d.state),
+            Some(DownloadState::Finished { .. })
+        )
+    });
     h.imported();
     assert_eq!(h.controller.state.edit.unseen, 4);
     let have = names(&h);
@@ -271,10 +272,22 @@ fn playing_follows_the_cuts_and_their_looks() {
     assert_eq!(h.controller.state.edit.position, 0.0);
     h.position(100);
     assert_eq!(h.controller.state.edit.position, 0.1);
-    // Leaving the page pauses.
+    // Left, it plays on, sound only; back, its picture is too.
     h.controller.dispatch(Action::SetMode(AppMode::Clip));
+    assert!(h.controller.state.edit.playing);
+    assert_eq!(h.player(), ["hide picture"]);
+    h.controller.dispatch(Action::SetMode(AppMode::Edit));
+    assert!(h.controller.state.edit.playing);
+    assert_eq!(h.player().last().unwrap(), "picture");
+    // Another page's video playing pauses it; it plays again when Edit is
+    // back.
+    h.controller.dispatch(Action::SetMode(AppMode::Clip));
+    h.controller.pause_the_others();
     assert!(!h.controller.state.edit.playing);
-    assert_eq!(h.player().last().unwrap(), "pause");
+    assert!(h.player().contains(&"pause".to_owned()));
+    h.controller.dispatch(Action::SetMode(AppMode::Edit));
+    assert!(h.controller.state.edit.playing);
+    assert_eq!(h.player().last().unwrap(), "play");
 }
 
 #[test]
@@ -292,23 +305,23 @@ fn editing_leaves_the_open_source_and_a_live_stream_alone() {
     );
     h.controller.state.remote = RemoteStatus::Ready(Box::new(source));
     h.controller.state.playback.status = PlaybackStatus::Playing;
-    // Its recent footage keeps coming in, silently.
+    // Its recent footage keeps coming in, its sound with it.
     h.controller.dispatch(Action::SetMode(AppMode::Edit));
-    assert_eq!(commands.borrow_mut().split_off(0), ["mute true"]);
+    assert_eq!(
+        commands.borrow_mut().split_off(0),
+        ["hide picture, decoding"]
+    );
     h.controller.dispatch(Action::SetMode(AppMode::Clip));
-    assert_eq!(commands.borrow_mut().split_off(0), ["mute false"]);
-    // Muted by the user: stays muted.
-    h.controller.state.playback.muted = true;
-    h.controller.dispatch(Action::SetMode(AppMode::Edit));
-    h.controller.dispatch(Action::SetMode(AppMode::Clip));
-    assert!(commands.borrow().is_empty());
+    assert_eq!(commands.borrow_mut().split_off(0), ["picture"]);
     assert!(matches!(h.controller.state.remote, RemoteStatus::Ready(_)));
 
     // A dropped file goes into the edit and doesn't replace the source, even
     // while something else is busy.
     h.controller.dispatch(Action::SetMode(AppMode::Edit));
-    h.controller.state.online_operation =
-        OnlineOperationState::Running(OnlineOperationKind::Download);
+    h.controller
+        .state
+        .downloads
+        .push(running_download(9, "https://youtu.be/abc"));
     let file = video_file(&dir, "dropped.mp4");
     h.controller.dispatch(Action::OpenDroppedFiles(vec![
         file,

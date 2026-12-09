@@ -30,7 +30,7 @@ use crate::domain::{TimeRange, Timecode, VideoQuality};
 use crate::services::background::{EventSink, ServiceEvent};
 use crate::services::playback::{
     BackendInfo, CaptureSink, FrameSink, PlaybackBackend, PlaybackError, PlaybackEvent,
-    SequenceCut, VideoFrame,
+    SequenceCut, Standing, VideoFrame,
 };
 
 use ffi::Api;
@@ -224,6 +224,32 @@ struct Frames {
     video_height: AtomicI64,
     card: CardMark,
     opening: Mutex<Opening>,
+    /// Its page isn't shown: nothing is drawn.
+    hidden: AtomicBool,
+    /// Draw the frame being shown once more, as when its page is back.
+    redraw: AtomicBool,
+    /// Parked behind another page's player: nothing is reported.
+    quiet: AtomicBool,
+    standing: Mutex<Standing>,
+}
+
+impl Frames {
+    /// Keeps up with where the player stands, reported or not.
+    fn note(&self, event: &PlaybackEvent) {
+        let mut standing = lock(&self.standing);
+        match event {
+            PlaybackEvent::Position(position) => standing.position = *position,
+            PlaybackEvent::Paused(paused) => standing.paused = *paused,
+            PlaybackEvent::EndReached(ended) => standing.ended = *ended,
+            _ => {}
+        }
+    }
+
+    /// Wakes the render thread.
+    fn wake(&self) {
+        *lock(&self.due) = true;
+        self.wake.notify_one();
+    }
 }
 
 /// A file being opened, and where to go once it is: mpv refuses to seek in
@@ -301,6 +327,8 @@ pub struct MpvPlayer {
     pending_dump: Arc<Mutex<Option<PathBuf>>>,
     /// mpv's `hwdec`: which decoders it may use.
     decoder: String,
+    /// mpv's `vid`: `no` while the picture is hidden and not decoded.
+    vid: &'static str,
 }
 
 impl MpvPlayer {
@@ -377,7 +405,11 @@ impl MpvPlayer {
                     pending_dump.clone(),
                 );
                 move || {
-                    let send = |event| {
+                    let send = |event: PlaybackEvent| {
+                        frames.note(&event);
+                        if frames.quiet.load(Ordering::SeqCst) {
+                            return;
+                        }
                         if let Some(event) = role.event(event) {
                             events.send(event);
                         }
@@ -395,6 +427,7 @@ impl MpvPlayer {
             render_thread: Some(render_thread),
             pending_dump,
             decoder: "no".into(),
+            vid: "auto",
         })
     }
 
@@ -599,6 +632,38 @@ impl PlaybackBackend for MpvPlayer {
 
     fn set_frame_sink(&mut self, sink: FrameSink) {
         *lock(&self.frames.sink) = Some(sink);
+    }
+
+    fn hide_picture(&mut self, hidden: bool, keep_decoding: bool) {
+        self.frames.hidden.store(hidden, Ordering::SeqCst);
+        let vid = if hidden && !keep_decoding {
+            "no"
+        } else {
+            "auto"
+        };
+        if vid != self.vid {
+            // mpv turns the video track off and on in place; the sound goes on.
+            match self.command(&[b"set", b"vid", vid.as_bytes()]) {
+                Ok(()) => self.vid = vid,
+                Err(error) => tracing::warn!(
+                    target: "cliptera::playback",
+                    "Could not set the video track to {vid}: {error}"
+                ),
+            }
+        }
+        if !hidden {
+            // Paused, no new frame would come.
+            self.frames.redraw.store(true, Ordering::SeqCst);
+            self.frames.wake();
+        }
+    }
+
+    fn set_quiet(&mut self, quiet: bool) {
+        self.frames.quiet.store(quiet, Ordering::SeqCst);
+    }
+
+    fn standing(&self) -> Option<Standing> {
+        Some(*lock(&self.frames.standing))
     }
 
     fn capture_frame(&mut self, sink: CaptureSink) -> Result<(), PlaybackError> {
@@ -1003,6 +1068,15 @@ fn render_loop(core: &Core, frames: &Frames, role: Role) {
         }
         // SAFETY: the render context is valid until this thread is joined.
         let flags = unsafe { (core.api.render_context_update)(core.render) };
+        if frames.hidden.load(Ordering::SeqCst) && lock(&frames.capture).is_none() {
+            // Its page isn't shown: the frame is passed over, not drawn.
+            if flags & ffi::RENDER_UPDATE_FRAME != 0 {
+                skip_frame(core);
+            }
+            skipped = false;
+            continue;
+        }
+        let forced = frames.redraw.swap(false, Ordering::SeqCst);
         let video = (
             frames.video_width.load(Ordering::Relaxed),
             frames.video_height.load(Ordering::Relaxed),
@@ -1022,10 +1096,10 @@ fn render_loop(core: &Core, frames: &Frames, role: Role) {
             && video.0 > 0
             && video.1 > 0
             && last_size.is_some_and(|last| last != size);
-        if flags & ffi::RENDER_UPDATE_FRAME == 0 && !late && !resized {
+        if flags & ffi::RENDER_UPDATE_FRAME == 0 && !late && !resized && !forced {
             continue;
         }
-        let redraw = late || resized;
+        let redraw = late || resized || forced;
         let emit_frame =
             redraw || last_render.is_none_or(|last| last.elapsed() >= PREVIEW_FRAME_INTERVAL);
         if !emit_frame {
@@ -1034,20 +1108,7 @@ fn render_loop(core: &Core, frames: &Frames, role: Role) {
             // it without running the CPU scaler/colour conversion for a frame
             // that would be thrown away. On a 60 fps stream this halves the
             // software rendering work.
-            let mut skip: c_int = 1;
-            let mut params = [
-                ffi::RenderParam {
-                    kind: ffi::RENDER_PARAM_SKIP_RENDERING,
-                    data: (&raw mut skip).cast(),
-                },
-                ffi::RenderParam {
-                    kind: ffi::RENDER_PARAM_INVALID,
-                    data: std::ptr::null_mut(),
-                },
-            ];
-            // SAFETY: a terminated parameter list; no target surface is
-            // needed when skipping.
-            unsafe { (core.api.render_context_render)(core.render, params.as_mut_ptr()) };
+            skip_frame(core);
             skipped = true;
             continue;
         }
@@ -1060,6 +1121,24 @@ fn render_loop(core: &Core, frames: &Frames, role: Role) {
             sink(frame);
         }
     }
+}
+
+/// Lets mpv go past a frame without drawing it.
+fn skip_frame(core: &Core) {
+    let mut skip: c_int = 1;
+    let mut params = [
+        ffi::RenderParam {
+            kind: ffi::RENDER_PARAM_SKIP_RENDERING,
+            data: (&raw mut skip).cast(),
+        },
+        ffi::RenderParam {
+            kind: ffi::RENDER_PARAM_INVALID,
+            data: std::ptr::null_mut(),
+        },
+    ];
+    // SAFETY: a terminated parameter list; no target surface is needed when
+    // skipping.
+    unsafe { (core.api.render_context_render)(core.render, params.as_mut_ptr()) };
 }
 
 /// Renders the current frame at `width`×`height` into `target` and packs it.
@@ -1810,6 +1889,127 @@ mod tests {
             super::together("https://v/a;b", "https://a/c"),
             "edl://!no_clip;!no_chapters;%13%https://v/a;b;!new_stream;!no_clip;!no_chapters;%11%https://a/c"
         );
+    }
+
+    /// A page left while its video plays: the sound goes on and nothing is
+    /// drawn or reported; back on the page, the picture is where the sound is.
+    #[test]
+    fn real_mpv_plays_on_unseen_and_shows_its_picture_again() {
+        use crate::services::background::tests::background;
+        let (_runtime, background, events) = background();
+        let mut player = match MpvPlayer::with_audio_output(background.sink(), Some("null")) {
+            Ok(player) => player,
+            Err(error) => {
+                assert!(
+                    std::env::var_os("CLIPTERA_REQUIRE_MPV").is_none(),
+                    "{error}"
+                );
+                eprintln!("Skipping real mpv test: {error}");
+                return;
+            }
+        };
+        let dir = tempfile::tempdir().unwrap();
+        let source = dir.path().join("test.mp4");
+        let encoded = std::process::Command::new("ffmpeg")
+            .args([
+                "-v",
+                "error",
+                "-f",
+                "lavfi",
+                "-i",
+                "testsrc2=size=640x360:rate=30",
+            ])
+            .args(["-f", "lavfi", "-i", "sine=frequency=440:sample_rate=48000"])
+            .args([
+                "-t", "8", "-c:v", "libx264", "-g", "30", "-pix_fmt", "yuv420p",
+            ])
+            .args(["-c:a", "aac"])
+            .arg(&source)
+            .output()
+            .unwrap();
+        assert!(
+            encoded.status.success(),
+            "{}",
+            String::from_utf8_lossy(&encoded.stderr)
+        );
+        let (sender, frames) = std::sync::mpsc::channel();
+        player.set_frame_sink(Box::new(move |frame| {
+            let _ = sender.send(frame);
+        }));
+        let position = |player: &MpvPlayer| player.standing().unwrap().position.as_secs_f64();
+        let wait = |what: &str, done: &dyn Fn() -> bool| {
+            let deadline = Instant::now() + Duration::from_secs(10);
+            while !done() {
+                assert!(Instant::now() < deadline, "waited too long for {what}");
+                std::thread::sleep(Duration::from_millis(20));
+            }
+        };
+        player.load(&source).unwrap();
+        player.play().unwrap();
+        wait("playback", &|| position(&player) > 0.5);
+        frames
+            .recv_timeout(Duration::from_secs(2))
+            .expect("a frame");
+
+        // Away: no frame, no event, and the sound's clock goes on.
+        player.set_quiet(true);
+        player.hide_picture(true, false);
+        std::thread::sleep(Duration::from_millis(300));
+        while frames.try_recv().is_ok() {}
+        events.drain();
+        let left = position(&player);
+        std::thread::sleep(Duration::from_millis(1200));
+        assert!(frames.try_recv().is_err(), "a frame was drawn while away");
+        assert!(
+            events.drain().is_empty(),
+            "something was reported while away"
+        );
+        let standing = player.standing().unwrap();
+        assert!(!standing.paused);
+        assert!(
+            standing.position.as_secs_f64() > left + 0.8,
+            "the sound stopped: {left} → {:?}",
+            standing.position
+        );
+
+        // Back: frames and reports again.
+        player.set_quiet(false);
+        player.hide_picture(false, false);
+        frames
+            .recv_timeout(Duration::from_secs(3))
+            .expect("the picture came back");
+        let deadline = Instant::now() + Duration::from_secs(3);
+        loop {
+            assert!(Instant::now() < deadline, "no report came back");
+            if let Some(ServiceEvent::Playback(PlaybackEvent::Position(_))) =
+                events.recv_timeout(Duration::from_millis(100))
+            {
+                break;
+            }
+        }
+
+        // Left paused, it is shown paused: its frame is drawn again.
+        player.pause().unwrap();
+        wait("the pause", &|| player.standing().unwrap().paused);
+        player.hide_picture(true, false);
+        std::thread::sleep(Duration::from_millis(400));
+        while frames.try_recv().is_ok() {}
+        player.hide_picture(false, false);
+        frames
+            .recv_timeout(Duration::from_secs(3))
+            .expect("the paused picture came back");
+
+        // A live stream's picture is still decoded while away.
+        player.play().unwrap();
+        player.hide_picture(true, true);
+        std::thread::sleep(Duration::from_millis(300));
+        while frames.try_recv().is_ok() {}
+        std::thread::sleep(Duration::from_millis(600));
+        assert!(frames.try_recv().is_err(), "a frame was drawn while away");
+        player.hide_picture(false, false);
+        frames
+            .recv_timeout(Duration::from_secs(3))
+            .expect("the picture came back");
     }
 
     #[test]

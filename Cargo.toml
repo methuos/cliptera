@@ -2,7 +2,7 @@
 name = "cliptera"
 version = "0.2.0"
 edition = "2021"
-rust-version = "1.92"
+rust-version = "1.95"
 description = "A professional native desktop video clipping application"
 license = "GPL-3.0-or-later"
 repository = "https://github.com/methuos/cliptera"
@@ -35,7 +35,7 @@ semver = "1"
 rfd = "0.17"
 # `unstable-winit-030` exposes winit window events, which is the only way
 # Slint 1.18 delivers files dropped from the OS file manager.
-slint = { version = "~1.18", features = ["unstable-winit-030"] }
+slint = { version = "~1.19", features = ["unstable-winit-030"] }
 thiserror = "2"
 tokio = { version = "1", features = ["rt-multi-thread", "process", "time", "fs", "io-util", "sync", "macros"] }
 tracing = "0.1"
@@ -56,14 +56,14 @@ windows-sys = { version = "0.61", features = [
 ] }
 
 [build-dependencies]
-slint-build = "1.18"
+slint-build = "1.19"
 # Puts the icon and name into the Windows program; only used for Windows.
 winresource = "0.1.34"
 
 [dev-dependencies]
 # Slint's headless testing backend: drives the real UI in tests (clicks,
 # typing) without a display.
-i-slint-backend-testing = { version = "=1.18.1", features = ["renderer-software"] }
+i-slint-backend-testing = { version = "=1.19.1", features = ["renderer-software"] }
 
 [profile.release]
 lto = "thin"

@@ -1,11 +1,169 @@
 import { Theme } from "../theme.slint";
-import { UiState, AppModeKind, SourceStateKind } from "../state.slint";
+import { UiState, DownloadView, DownloadBoxView } from "../state.slint";
 import { PageHeader } from "../components/page-header.slint";
-import { SourceSection } from "../components/source-section.slint";
-import { SourceCard } from "../components/source-card.slint";
 import { TransferOptions } from "../components/options.slint";
-import { ToneButton, ButtonStyle } from "../components/controls.slint";
+import { ToneButton, ButtonStyle, IconButton, SyncedField } from "../components/controls.slint";
 import { Icon, Icons } from "../components/icons.slint";
+import { ProgressLine } from "../components/dock.slint";
+
+// What a download is doing, or did: its title, its state and how far it is.
+component DownloadLines inherits VerticalLayout {
+    in property <DownloadView> download;
+    alignment: center;
+    spacing: 4px;
+    Text {
+        text: root.download.title;
+        color: Theme.text;
+        font-size: Theme.font;
+        font-weight: 600;
+        overflow: elide;
+        min-width: 0px;
+    }
+    Text {
+        text: root.download.status;
+        color: root.download.failed ? Theme.danger : Theme.text-muted;
+        font-size: Theme.font-xs;
+        overflow: elide;
+        min-width: 0px;
+    }
+    if root.download.running: ProgressLine {
+        progress: root.download.progress;
+        tone: Theme.mode-download;
+    }
+}
+
+// A download that ended.
+component DoneRow inherits Rectangle {
+    in property <DownloadView> download;
+    height: 52px;
+    border-radius: Theme.radius-sm;
+    background: Theme.surface-sunken;
+
+    HorizontalLayout {
+        padding-left: 12px;
+        padding-right: 8px;
+        spacing: 10px;
+        VerticalLayout {
+            alignment: center;
+            Icon {
+                source: root.download.failed ? Icons.alert : Icons.check;
+                tint: root.download.failed ? Theme.danger : Theme.success;
+                size: 16px;
+            }
+        }
+        DownloadLines {
+            download: root.download;
+            horizontal-stretch: 1;
+            min-width: 0px;
+        }
+        if root.download.output != "": VerticalLayout {
+            alignment: center;
+            IconButton {
+                icon: Icons.folder;
+                label: @tr("Show in folder");
+                clicked => { UiState.show-in-folder(root.download.output); }
+            }
+        }
+    }
+}
+
+// One link box: a link, its Download button, and what it is doing.
+component DownloadBox inherits Rectangle {
+    in property <int> index;
+    in property <DownloadBoxView> entry;
+    property <bool> busy: root.entry.checking || root.entry.has-download;
+    border-radius: Theme.radius;
+    border-width: 1px;
+    border-color: root.entry.problem != "" ? Theme.danger.transparentize(0.5) : Theme.border;
+    background: Theme.card;
+
+    VerticalLayout {
+        padding: 10px;
+        spacing: 8px;
+        HorizontalLayout {
+            spacing: 8px;
+            VerticalLayout {
+                alignment: center;
+                Rectangle {
+                    width: 26px;
+                    height: 26px;
+                    border-radius: 13px;
+                    background: root.busy ? Theme.mode-download : Theme.surface-sunken;
+                    Text {
+                        text: root.index + 1;
+                        color: root.busy ? #ffffff : Theme.text-muted;
+                        font-size: Theme.font-sm;
+                        font-weight: 600;
+                        accessible-role: none;
+                    }
+                }
+            }
+            field := SyncedField {
+                horizontal-stretch: 1;
+                field-height: 36px;
+                has-icon: true;
+                icon: Icons.link;
+                value: root.entry.text;
+                read-only: root.busy;
+                invalid: root.entry.problem != "";
+                placeholder: @tr("Paste a link to a finished video");
+                accessible-label: @tr("Link {}", root.index + 1);
+                edited(text) => { UiState.download-box-edited(root.index, text); }
+                accepted => { UiState.start-download-box(root.index); }
+            }
+            IconButton {
+                icon: Icons.paste;
+                label: @tr("Paste link {}", root.index + 1);
+                size: 36px;
+                enabled: !root.busy;
+                clicked => { field.paste-over(); }
+            }
+            if !root.busy: ToneButton {
+                text: @tr("Download");
+                accessible-label: @tr("Download link {}", root.index + 1);
+                icon: Icons.download;
+                tone: Theme.mode-download;
+                button-height: 36px;
+                enabled: root.entry.can-start;
+                clicked => { UiState.start-download-box(root.index); }
+            }
+            if root.busy: ToneButton {
+                text: @tr("Cancel");
+                accessible-label: @tr("Cancel link {}", root.index + 1);
+                icon: Icons.close;
+                tone: Theme.danger-strong;
+                button-style: ButtonStyle.soft;
+                button-height: 36px;
+                clicked => { UiState.cancel-download-box(root.index); }
+            }
+        }
+        if root.entry.checking: Text {
+            text: @tr("Checking the link…");
+            color: Theme.text-muted;
+            font-size: Theme.font-sm;
+            overflow: elide;
+        }
+        if root.entry.has-download: DownloadLines { download: root.entry.download; }
+        if root.entry.problem != "" && !root.busy: HorizontalLayout {
+            spacing: 8px;
+            // Beside the first line.
+            VerticalLayout {
+                alignment: start;
+                padding-top: 2px;
+                Icon { source: Icons.alert; tint: Theme.danger; size: 14px; }
+            }
+            // The whole reason, on as many lines as the box needs.
+            Text {
+                text: root.entry.problem;
+                color: Theme.danger;
+                font-size: Theme.font-sm;
+                horizontal-stretch: 1;
+                min-width: 0px;
+                wrap: word-wrap;
+            }
+        }
+    }
+}
 
 export component DownloadPage inherits VerticalLayout {
     padding-left: 20px;
@@ -17,40 +175,30 @@ export component DownloadPage inherits VerticalLayout {
 
     PageHeader {
         title: @tr("Download");
-        subtitle: @tr("Save a whole online video, or only its sound. It goes on while you work on other pages.");
+        subtitle: @tr("Save whole online videos, or only their sound: up to three at once, one per box. They go on while you work on other pages.");
     }
-    SourceSection { show-local-file: false; }
-    SourceCard { }
+    for entry[i] in UiState.download-boxes: DownloadBox { index: i; entry: entry; }
     TransferOptions { }
 
-    if UiState.download-notice != "": HorizontalLayout {
-        spacing: 10px;
-        VerticalLayout {
-            alignment: center;
-            Icon { source: Icons.alert; tint: Theme.warning; size: 15px; }
+    if UiState.downloads-done.length > 0: VerticalLayout {
+        spacing: 6px;
+        HorizontalLayout {
+            spacing: 10px;
+            Text {
+                text: @tr("Done");
+                color: Theme.text;
+                font-size: Theme.font;
+                font-weight: 600;
+                vertical-alignment: center;
+                horizontal-stretch: 1;
+            }
+            ToneButton {
+                text: @tr("Clear list");
+                button-style: ButtonStyle.soft;
+                button-height: 28px;
+                clicked => { UiState.clear-downloads(); }
+            }
         }
-        Text {
-            text: UiState.download-notice;
-            color: Theme.warning;
-            font-size: Theme.font-sm;
-            vertical-alignment: center;
-            horizontal-stretch: 1;
-            min-width: 0px;
-            overflow: elide;
-        }
-        ToneButton {
-            text: @tr("Go to Record");
-            icon: Icons.record;
-            tone: Theme.mode-record;
-            button-style: ButtonStyle.soft;
-            button-height: 30px;
-            clicked => { UiState.record-link(); }
-        }
-    }
-    if UiState.source.state == SourceStateKind.ready && UiState.source.is-local: Text {
-        text: @tr("The open video is already on this computer. Paste a link to download another one.");
-        color: Theme.text-muted;
-        font-size: Theme.font-sm;
-        overflow: elide;
+        for download in UiState.downloads-done: DoneRow { download: download; }
     }
 }

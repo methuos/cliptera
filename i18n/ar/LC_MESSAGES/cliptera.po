@@ -828,9 +828,6 @@ msgstr "إنشاء مقطع جديد"
 msgid "Watch the source while you mark and create clips — local files, VODs and live streams."
 msgstr "شاهد المصدر وأنت تحدّد المقاطع وتنشئها — ملفات محلية وفيديوهات وبث مباشر."
 
-msgid "Save a whole online video, or only its sound. It goes on while you work on other pages."
-msgstr "احفظ فيديو كاملًا من الإنترنت، أو صوته فقط. يستمر أثناء عملك في الصفحات الأخرى."
-
 msgid "Go to Record"
 msgstr "الذهاب إلى التسجيل"
 
@@ -1907,6 +1904,24 @@ msgstr "تعذّر الوصول إلى الموقع. تحقّق من اتصال�
 msgid "The download or recording could not be completed."
 msgstr "تعذّر إكمال التنزيل أو التسجيل."
 
+msgid "yt-dlp is required to inspect online video sources."
+msgstr "يلزم yt-dlp لفحص مصادر الفيديو على الإنترنت."
+
+msgid "yt-dlp couldn't be started."
+msgstr "تعذّر تشغيل yt-dlp."
+
+msgid "This link isn't supported. Paste a link to a single video from YouTube, Twitch, Kick, TikTok, Instagram or Facebook."
+msgstr "هذا الرابط غير مدعوم. الصق رابط فيديو واحد من YouTube أو Twitch أو Kick أو TikTok أو Instagram أو Facebook."
+
+msgid "Nothing can be played at this link. The video may be private, removed or region-locked."
+msgstr "لا شيء يمكن تشغيله في هذا الرابط. قد يكون الفيديو خاصًا أو محذوفًا أو محجوبًا في منطقتك."
+
+msgid "yt-dlp couldn't read this source."
+msgstr "تعذّر على yt-dlp قراءة هذا المصدر."
+
+msgid "yt-dlp returned information Cliptera couldn't understand."
+msgstr "أعاد yt-dlp معلومات لم يستطع Cliptera فهمها."
+
 msgid "Could not take a picture of the stream"
 msgstr "تعذّر التقاط صورة من البث"
 
@@ -1944,6 +1959,9 @@ msgstr "يحفظ آخر {} عند الضغط على حفظ"
 
 msgid "Not a valid URL: {}"
 msgstr "ليس رابطًا صالحًا: {}"
+
+msgid "Only http and https links are supported (got {}:)"
+msgstr "تُدعم روابط http وhttps فقط (وليس {}:)"
 
 msgid "Inspecting source with yt-dlp…"
 msgstr "جارٍ فحص المصدر بـ yt-dlp…"
@@ -2243,3 +2261,60 @@ msgstr "الفيديو المُصدَّر ليس {}×{} كما طُلب"
 
 msgid "The edited video is not {}×{} as requested"
 msgstr "الفيديو المحرَّر ليس {}×{} كما طُلب"
+
+msgid "Watch the stream"
+msgstr "مشاهدة البث"
+
+msgid "Off, it uses less data and power."
+msgstr "عند إيقافه يستهلك بيانات وطاقة أقل."
+
+msgid "Cancel all"
+msgstr "إلغاء الكل"
+
+msgid "downloads"
+msgstr "التنزيلات"
+
+msgid "{} downloads at once"
+msgstr "{} تنزيلات في وقت واحد"
+
+msgid "{} downloads at once, as many as can run"
+msgstr "{} تنزيلات في وقت واحد، وهو الحد الأقصى"
+
+msgid "{} downloads in progress"
+msgstr "{} تنزيلات جارية"
+
+msgid "Save whole online videos, or only their sound: up to three at once, one per box. They go on while you work on other pages."
+msgstr "احفظ فيديوهات كاملة من الإنترنت، أو صوتها فقط: حتى ثلاثة في وقت واحد، واحد في كل مربع. تستمر أثناء عملك في الصفحات الأخرى."
+
+msgid "Download all"
+msgstr "تنزيل الكل"
+
+msgid "Paste a link to a finished video"
+msgstr "الصق رابط فيديو منتهٍ"
+
+msgid "Link {}"
+msgstr "الرابط {}"
+
+msgid "Paste link {}"
+msgstr "لصق الرابط {}"
+
+msgid "Download link {}"
+msgstr "تنزيل الرابط {}"
+
+msgid "Cancel link {}"
+msgstr "إلغاء الرابط {}"
+
+msgid "Checking the link…"
+msgstr "جارٍ التحقق من الرابط…"
+
+msgid "This is a live stream: record it on the Record page"
+msgstr "هذا بث مباشر: سجّله من صفحة التسجيل"
+
+msgid "This video is already downloading in box {}"
+msgstr "يجري تنزيل هذا الفيديو بالفعل في المربع {}"
+
+msgid "Three downloads are running; wait for one to end"
+msgstr "ثلاثة تنزيلات جارية؛ انتظر حتى ينتهي أحدها"
+
+msgid "yt-dlp is required for online download and recording"
+msgstr "يلزم yt-dlp للتنزيل والتسجيل من الإنترنت"

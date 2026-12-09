@@ -124,6 +124,19 @@ pub enum UrlError {
     UnsupportedScheme(String),
 }
 
+impl UrlError {
+    /// As the window says it, wherever a link is typed.
+    pub fn user_message(&self) -> String {
+        match self {
+            UrlError::Empty => "No URL entered".into(),
+            UrlError::Malformed(reason) => format!("Not a valid URL: {reason}"),
+            UrlError::UnsupportedScheme(scheme) => {
+                format!("Only http and https links are supported (got {scheme}:)")
+            }
+        }
+    }
+}
+
 /// A syntactically valid web URL and the platform it points to.
 ///
 /// Construction only checks syntax and recognises the host. It never touches

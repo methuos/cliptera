@@ -80,6 +80,32 @@ export struct RecentView {
     target: string,
 }
 
+// A video being downloaded, or one that was.
+export struct DownloadView {
+    id: int,
+    title: string,
+    // What it is doing, where it was saved, or why it failed.
+    status: string,
+    // 0..1, or -1 while the end isn't known; only while it runs.
+    progress: float,
+    running: bool,
+    failed: bool,
+    // The saved file.
+    output: string,
+}
+
+// One of Download's three link boxes.
+export struct DownloadBoxView {
+    text: string,
+    // Its link is being checked.
+    checking: bool,
+    // Why its link couldn't be downloaded.
+    problem: string,
+    has-download: bool,
+    download: DownloadView,
+    can-start: bool,
+}
+
 // The embedded player, for a local file loaded into it.
 export struct PlaybackView {
     loaded: bool,
@@ -371,6 +397,8 @@ export global UiState {
     in property <int> video-quality-index: 0;
     in property <bool> audio-only: false;
     in property <bool> vertical-output: false;
+    // Record plays the live stream it records.
+    in property <bool> watch: false;
     in property <string> output-directory: "";
     // Video is decoded on the graphics card where it can be.
     in property <bool> hardware-decoding: true;
@@ -454,6 +482,11 @@ export global UiState {
     // a recording keeps running while the user downloads or clips.
     in property <bool> online-busy: false;
     in property <bool> can-download: false;
+    // Download's three link boxes.
+    in property <[DownloadBoxView]> download-boxes;
+    // Downloads that ended, newest first.
+    in property <[DownloadView]> downloads-done;
+    in property <int> downloads-running: 0;
     in property <bool> can-record: false;
     in property <bool> recording-busy: false;
     in property <string> recording-status: "";
@@ -517,6 +550,7 @@ export global UiState {
     callback set-video-quality(VideoQualityChoice);
     callback set-audio-only(bool);
     callback set-vertical-output(bool);
+    callback set-watch(bool);
     callback refresh-tools();
     callback open-media();
     callback set-mode(AppModeKind);
@@ -528,6 +562,11 @@ export global UiState {
     callback start-download();
     callback start-recording();
     callback cancel-online-operation();
+    callback cancel-download(int);
+    callback clear-downloads();
+    callback download-box-edited(int, string);
+    callback start-download-box(int);
+    callback cancel-download-box(int);
     callback save-studio-clip();
     callback output-name-edited(string);
     callback choose-output-directory();

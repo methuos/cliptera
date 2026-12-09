@@ -1,10 +1,10 @@
 use cliptera::domain::fonts::{ArabicFont, LatinFont};
 use cliptera::ui::{
-    AppModeKind, AppWindow, AutoOptionsView, DockView, EditAssetView, EditClipProps, EditClipView,
-    EditHookView, EditKind, EditMomentView, EditMusicView, EditOverlayView, EditTextProps,
-    EditTextView, EditUi, FontView, NoticeView, QuitView, SettingsSection, SourceStateKind,
-    SourceView, StudioCamView, StudioRectView, SubtitleCheck, SubtitleLineView, Theme, ThemeMode,
-    UiState, UpdateStage, UpdateView,
+    AppModeKind, AppWindow, AutoOptionsView, DockView, DownloadBoxView, DownloadView,
+    EditAssetView, EditClipProps, EditClipView, EditHookView, EditKind, EditMomentView,
+    EditMusicView, EditOverlayView, EditTextProps, EditTextView, EditUi, FontView, NoticeView,
+    QuitView, SettingsSection, SourceStateKind, SourceView, StudioCamView, StudioRectView,
+    SubtitleCheck, SubtitleLineView, Theme, ThemeMode, UiState, UpdateStage, UpdateView,
 };
 use i_slint_backend_testing::{
     AccessibleRole, ElementHandle, ElementQuery, TestingBackend, TestingBackendOptions,
@@ -946,6 +946,55 @@ fn layout_fits_any_window_size() {
     }
     ui.set_quit(QuitView::default());
 
+    // Three link boxes, downloading (a long right-to-left title), checking
+    // and refused, and one download that ended: they must fit every size.
+    let row = |id: i32, title: &str, status: &str, progress: f32, running: bool| DownloadView {
+        id,
+        title: title.into(),
+        status: status.into(),
+        progress,
+        running,
+        failed: false,
+        output: if running { "" } else { "/home/me/Videos/a.mp4" }.into(),
+    };
+    let running = row(
+        4,
+        "البث لن يغلق الى اخر السنة 09-12-2026 16:10 البث لن يغلق الى اخر السنة",
+        "Downloading… — 42%",
+        0.42,
+        true,
+    );
+    ui.set_download_boxes(model(vec![
+        DownloadBoxView {
+            text: "https://www.youtube.com/watch?v=a-very-long-video-link-id".into(),
+            has_download: true,
+            download: running,
+            ..Default::default()
+        },
+        DownloadBoxView {
+            text: "https://kick.com/video/abc".into(),
+            checking: true,
+            ..Default::default()
+        },
+        // The longest reason, on as many lines as it needs.
+        DownloadBoxView {
+            text: "https://example.com/watch?v=abc".into(),
+            problem: "This link isn't supported. Paste a link to a single video from \
+                      YouTube, Twitch, Kick, TikTok, Instagram or Facebook."
+                .into(),
+            can_start: true,
+            ..Default::default()
+        },
+    ]));
+    ui.set_downloads_done(model(vec![row(
+        1,
+        "Yesterday's video",
+        "Saved Yesterday's video [x1].mp4",
+        1.0,
+        false,
+    )]));
+    ui.set_downloads_running(2);
+
     // Any other size, such as a window tiled to half or a quarter of the
     // screen: nothing may force the content wider or taller than the window.
     for (width, height) in [
@@ -990,7 +1039,7 @@ fn layout_fits_any_window_size() {
             // The page's buttons are always in view, under it.
             let action = match mode {
                 AppModeKind::Clip => Some("Start Clip"),
-                AppModeKind::Download => Some("Download"),
+                AppModeKind::Download => Some("Download all"),
                 AppModeKind::Record => Some("Start Recording"),
                 AppModeKind::Studio => Some("Save 9:16 Clip"),
                 AppModeKind::Auto => Some("Cut video"),
@@ -1014,6 +1063,28 @@ fn layout_fits_any_window_size() {
                     page.size().height,
                     scroll_size.height
                 );
+            }
+            // Record's switch and its hint stay inside the card, the hint
+            // on as many lines as it needs.
+            if mode == AppModeKind::Record {
+                let card_end = page.absolute_position().x + page.size().width - 20.0;
+                for (label, role) in [
+                    ("Watch the stream", AccessibleRole::Checkbox),
+                    ("Off, it uses less data and power.", AccessibleRole::Text),
+                ] {
+                    let found = ElementHandle::find_by_accessible_label(&window, label)
+                        .find(|e| e.accessible_role() == Some(role));
+                    // In the smallest window it is scrolled to.
+                    let Some(found) = found else {
+                        assert!(height < 480, "no {label} at {width}x{height}");
+                        continue;
+                    };
+                    let end = found.absolute_position().x + found.size().width;
+                    assert!(
+                        end <= card_end + 0.5,
+                        "{label} at {width}x{height}: {end} > {card_end}"
+                    );
+                }
             }
             // Half of a 1080p screen needs no sideways scrolling.
             if width >= 960 {
@@ -1199,6 +1270,58 @@ fn layout_fits_any_window_size() {
                         .expect("what is known of it");
                     assert!(lines.size().height >= 30.0, "{:?}", lines.size());
                 }
+            }
+        }
+    }
+    // A title written right to left that is too long for its column keeps
+    // its beginning, on the right, and ends in "…" on the left, where it is
+    // cut: nothing of it runs over the picture (a Kick title, 2026-12-09;
+    // Slint 1.18 drew the rest of it to the left, over the player).
+    for (language, code) in [(0, ""), (1, "ar")] {
+        slint::select_bundled_translation(code).unwrap();
+        ui.set_language(language);
+        for long in [
+            "البث لن يغلق الى اخر السنة 09-12-2026 16:10",
+            "البث لن يغلق الى اخر السنة 🟩 البث لن يغلق الى اخر السنة",
+        ] {
+            for (width, height) in [(910, 1000), (1280, 760)] {
+                window
+                    .window()
+                    .set_size(slint::LogicalSize::new(width as f32, height as f32));
+                let shown = |title: &str| {
+                    ui.set_source(SourceView {
+                        state: SourceStateKind::Ready,
+                        title: title.into(),
+                        meta: meta.into(),
+                        live: true,
+                        ..Default::default()
+                    });
+                    window.window().take_snapshot().unwrap()
+                };
+                let cut = shown(long);
+                capture(&cut, &format!("rtl-title{code}-{width}"));
+                let title = ElementHandle::find_by_accessible_label(&window, long)
+                    .find(|e| e.accessible_role() == Some(AccessibleRole::Text))
+                    .expect("the title");
+                let (at, size) = (title.absolute_position(), title.size());
+                let empty = shown("");
+                let pixels = cut.width() as usize;
+                let (left, top) = (at.x.floor() as usize, at.y.floor() as usize);
+                let height = size.height.ceil() as usize;
+                // Of the title's first 12 pixels, which rows are drawn: "…"
+                // is dots on the line, nothing above it; the rest of a cut
+                // letter or digit reaches up.
+                let drawn = |rows: std::ops::Range<usize>| {
+                    rows.flat_map(|y| (left..left + 12).map(move |x| (y + top) * pixels + x))
+                        .filter(|i| cut.as_slice()[*i] != empty.as_slice()[*i])
+                        .count()
+                };
+                let (upper, lower) = (drawn(0..height * 9 / 20), drawn(height * 9 / 20..height));
+                assert!(
+                    upper == 0 && lower > 0,
+                    "{code} {long} at {width}: the title does not end in \"…\" on the left \
+                     ({upper} pixels above the line, {lower} on it)"
+                );
             }
         }
     }

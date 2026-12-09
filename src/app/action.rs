@@ -27,6 +27,8 @@ pub enum Action {
     SetVideoQuality(VideoQuality),
     SetAudioOnly(bool),
     SetVertical(bool),
+    /// Record: play the live stream while it is recorded.
+    SetWatch(bool),
     /// Re-run external tool discovery.
     RefreshTools,
     SetToolPath(crate::services::tools::ToolKind, Option<PathBuf>),
@@ -57,9 +59,24 @@ pub enum Action {
     RecordLink,
     /// Reconnects an already validated live source at the current live edge.
     RefreshLive,
+    /// Downloads the link of every free box on Download that has one.
     StartDownload,
+    /// What is typed into Download's box `slot`.
+    DownloadBoxEdited {
+        slot: usize,
+        text: String,
+    },
+    /// Checks and downloads the link in Download's box `slot`.
+    StartBox(usize),
+    /// Stops what Download's box `slot` is checking or downloading.
+    CancelBox(usize),
     StartRecording,
+    /// Cancels every running download; a recording has its own Cancel.
     CancelOnlineOperation,
+    /// Cancels one download, by its number; the others go on.
+    CancelDownload(u64),
+    /// Takes the downloads that ended off the list.
+    ClearDownloads,
     /// The part of the watched video webcam `cam` is, as fractions of the
     /// frame.
     SetStudioCrop {

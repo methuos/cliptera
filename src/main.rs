@@ -183,6 +183,8 @@ fn run() -> AppResult<()> {
     } else {
         MpvPlayer::new(background.sink()).map(|player| Box::new(player) as Box<dyn PlaybackBackend>)
     };
+    // Each page that opens videos gets a player of its own once it needs one.
+    let more_players = player.is_ok().then(|| background.sink());
 
     // Newer versions of Cliptera, from its GitHub releases. Files left by
     // an earlier update go first.
@@ -218,6 +220,11 @@ fn run() -> AppResult<()> {
     );
     if session.as_ref().is_some_and(Session::decoder_crashed) {
         controller.decoder_crashed();
+    }
+    if let Some(sink) = more_players {
+        controller.set_player_factory(Box::new(move || {
+            MpvPlayer::new(sink.clone()).map(|player| Box::new(player) as Box<dyn PlaybackBackend>)
+        }));
     }
     if let Some(updates) = updates {
         controller.set_updates(updates);

@@ -128,26 +128,40 @@ fn a_live_stream_is_clipped_recorded_and_made_vertical() {
     // Recording goes on whatever page is open.
     rig.tab("Record");
     open_stream(&rig);
+    // Watching it here is a choice; off, nothing of it is played.
+    rig.pump(Duration::from_millis(300));
+    assert!(rig.app.with_state(|s| !s.playback.has_media()));
+    rig.click_element(&rig.find("Watch the stream", AccessibleRole::Checkbox));
+    rig.wait("the stream on Record", |s| {
+        s.playback.status == PlaybackStatus::Playing && buffered(s) > 2.0
+    });
     rig.shot("live-record");
     rig.click("Start Recording");
     rig.pump(Duration::from_millis(5000));
     rig.shot("live-recording");
     assert!(rig.app.with_state(|s| s.recording.is_running()));
+    // A live stream in one of Download's boxes is refused: it says to
+    // record it, and nothing of it downloads or plays.
     rig.tab("Download");
-    assert!(rig.app.with_state(|s| s.active_source().is_none()));
-    open_stream(&rig);
+    rig.fill("Link 1", "https://www.twitch.tv/teststreamer");
+    rig.click("Download link 1");
+    rig.wait("the link to be checked", |s| {
+        s.download_boxes[0]
+            .problem
+            .as_deref()
+            .is_some_and(|p| p.contains("Record"))
+    });
     rig.pump(Duration::from_millis(300));
     rig.shot("live-download");
     assert!(
-        !rig.enabled("Download"),
+        rig.app.with_state(|s| s.downloads.is_empty()),
         "a live stream can't be downloaded"
     );
     assert!(
         rig.app.with_state(|s| !s.playback.has_media()),
         "Download never decodes a live stream"
     );
-    rig.click("Go to Record");
-    assert_eq!(rig.app.with_state(|s| s.mode), AppMode::Record);
+    assert!(rig.app.with_state(|s| s.recording.is_running()));
     // Convey is only for videos on this computer: none is open there.
     rig.tab("Convey");
     rig.pump(Duration::from_millis(300));
@@ -163,14 +177,17 @@ fn a_live_stream_is_clipped_recorded_and_made_vertical() {
     assert!(picture(), "Clip shows the stream");
     assert!(rig.app.with_state(|s| !s.playback.muted));
 
-    // Edit shows something else: the stream goes on without a sound.
+    // Edit shows something else: the stream goes on, heard but not seen.
     rig.tab("Edit");
-    rig.wait("silence", |s| s.playback.muted);
     let before = rig.app.with_state(buffered);
     rig.wait("more of the stream", |s| buffered(s) > before + 2.0);
+    assert!(rig
+        .app
+        .with_state(|s| { !s.playback.muted && s.playback.status == PlaybackStatus::Playing }));
     rig.shot("live-edit");
     rig.tab("Clip");
-    rig.wait("the sound", |s| !s.playback.muted);
+    rig.pump(Duration::from_millis(300));
+    assert!(picture(), "Clip shows the stream again");
 
     // Closing asks first; changing one's mind keeps everything as it was.
     assert!(!rig.close(), "a recording is running");

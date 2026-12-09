@@ -137,7 +137,16 @@ export component InputField inherits Rectangle {
         : Theme.border-strong;
     opacity: enabled ? 1.0 : 0.7;
     forward-focus: input;
+    // The field is what a screen reader sees, under the label each use
+    // gives it; the input inside would only say the same again.
+    accessible-role: text-input;
     accessible-value: self.text;
+    accessible-enabled: root.enabled;
+    accessible-read-only: root.read-only;
+    accessible-action-set-value(value) => {
+        input.text = value;
+        root.edited(value);
+    }
 
     HorizontalLayout {
         padding-left: 10px;
@@ -183,6 +192,7 @@ export component InputField inherits Rectangle {
                 font-family: root.mono ? Theme.mono-family : "";
                 selection-background-color: Theme.accent.transparentize(0.6);
                 selection-foreground-color: Theme.text;
+                accessible-role: none;
 
                 cursor-position-changed(position) => {
                     if position.x + self.computed-x < 0px {
@@ -268,15 +278,18 @@ export component CheckRow inherits Rectangle {
 
         VerticalLayout {
             spacing: 1px;
+            horizontal-stretch: 1;
             Text {
                 text: root.label;
                 color: Theme.text;
                 font-size: Theme.font-sm;
             }
+            // On as many lines as the column needs.
             if root.sublabel != "": Text {
                 text: root.sublabel;
                 color: Theme.text-faint;
                 font-size: Theme.font-xs;
+                wrap: word-wrap;
             }
         }
     }

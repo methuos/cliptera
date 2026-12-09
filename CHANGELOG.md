@@ -6,6 +6,46 @@ All notable changes to Cliptera are listed here. The format follows
 
 ## [Unreleased]
 
+### Added
+
+- **Three downloads at once.** Download has three link boxes, each with its
+  own Download button: paste a link into each and press its button, or
+  Download all. Each box shows its video's title, progress and its own
+  Cancel; a saved video empties its box for the next link and is listed under
+  Done with Show in folder. A live stream or a video already downloading in
+  another box is refused, saying why.
+- **Record: Watch the stream.** A switch beside the recording's choices plays
+  the live stream on Record, before and while it is recorded. Off (as before),
+  it uses less data and power; turning it off never stops the recording.
+
+### Changed
+
+- **Clip and Record: the picture gets the room.** The column beside it keeps
+  its width however long the video's title is (that is cut, ending in "…"),
+  so on a wide window the space goes to the picture, not to empty space
+  beside it.
+- **A video left playing plays on.** Each page has its own player now. Leave a
+  page while its video plays (Edit's preview too) and it goes on with the sound
+  only: the picture is neither drawn nor decoded, which saves the work of
+  showing it. Back on the page, the picture is where the sound is, without the
+  video loading again or losing its place. Only one sound plays at a time:
+  when another video starts, the one playing elsewhere pauses, and it plays on
+  when its page is back. A video paused by hand stays paused.
+
+### Fixed
+
+- **Titles written right to left** (Arabic) that are too long for their place
+  keep their beginning and end in "…" where they are cut, instead of running
+  over the player beside them. The same goes for every line of the Arabic
+  interface. Cliptera now uses Slint 1.19.1.
+- **Record:** in a small window the card is as tall as the choices beside its
+  picture, and the page scrolls to them; the recording's state was cut off.
+- **Arabic:** why a link can't be opened or downloaded (not supported, private
+  or removed, yt-dlp couldn't read it…) is said in Arabic too.
+- **Settings:** a video dropped on the window while a live clip was still being
+  copied could close Cliptera; it now says to wait a moment. A video opened
+  while Download is shown opens on Clip, as from Settings.
+
 ## [0.2.0] - 2026-12-09
 
 Cliptera in Arabic, a hook for Edit's videos, six Arabic fonts, and text that

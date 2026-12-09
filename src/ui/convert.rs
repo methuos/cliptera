@@ -7,8 +7,9 @@ use slint::{ModelRc, SharedString, VecModel};
 use super::generated as ui;
 use super::i18n;
 use crate::app::state::{
-    AppMode, AppState, LiveClipState, LiveClipTransform, NoticeKind, OnlineOperationState,
+    AppMode, AppState, Download, DownloadState, LiveClipState, LiveClipTransform, NoticeKind,
     RecordingState, RemoteStatus, RenderState, SystemStatus, SystemStatusKind, Unfinished,
+    MAX_DOWNLOADS,
 };
 use crate::app::MediaStatus;
 use crate::domain::auto_edit::split;
@@ -353,10 +354,7 @@ pub fn url_presentation(state: &AppState) -> UrlPresentation {
             }
         }
         Err(err) => {
-            let text = match err {
-                UrlError::Malformed(reason) => format!("Not a valid URL: {reason}"),
-                other => capitalize(&other.to_string()),
-            };
+            let text = err.user_message();
             return UrlPresentation {
                 kind: ui::UrlStatusKind::Invalid,
                 platform: ui::PlatformKind::Unknown,
@@ -721,17 +719,93 @@ fn vertical_dock(state: &AppState) -> Dock {
 }
 
 fn download_dock(state: &AppState) -> Dock {
-    match &state.online_operation {
-        OnlineOperationState::Idle => Dock::idle(state.online_progress.clone()),
-        OnlineOperationState::Running(_) => Dock::running(
-            state.online_progress.clone(),
-            percent(&state.online_progress),
-        ),
-        OnlineOperationState::Finished { output, .. } => Dock::saved(output, None),
-        OnlineOperationState::Failed { error, .. } => {
-            Dock::failed("Download failed", error.user_message())
+    let running: Vec<&str> = state
+        .downloads
+        .iter()
+        .filter_map(|d| match &d.state {
+            DownloadState::Running { progress } => Some(progress.as_str()),
+            _ => None,
+        })
+        .collect();
+    match running.as_slice() {
+        [] => {}
+        [one] => return Dock::running(*one, percent(one)),
+        many => {
+            // How far they are together, once each knows.
+            let known: Option<Vec<f32>> = many.iter().map(|p| percent(p)).collect();
+            let together = known.map(|all| all.iter().sum::<f32>() / all.len() as f32);
+            let status = if many.len() >= MAX_DOWNLOADS {
+                format!("{} downloads at once, as many as can run", many.len())
+            } else {
+                format!("{} downloads at once", many.len())
+            };
+            return Dock::running(status, together);
         }
     }
+    match state.downloads.last().map(|d| &d.state) {
+        Some(DownloadState::Finished { output }) => Dock::saved(output, None),
+        Some(DownloadState::Failed { error }) => {
+            Dock::failed("Download failed", error.user_message())
+        }
+        _ => Dock::idle(String::new()),
+    }
+}
+
+fn download_view(download: &Download) -> ui::DownloadView {
+    let (status, progress, output) = match &download.state {
+        DownloadState::Running { progress } => (
+            i18n::tr(progress),
+            percent(progress).unwrap_or(-1.0),
+            String::new(),
+        ),
+        DownloadState::Finished { output } => (
+            i18n::tr(format!("Saved {}", file_name_lossy(output))),
+            1.0,
+            output.to_string_lossy().into_owned(),
+        ),
+        DownloadState::Failed { error } => (i18n::tr(error.user_message()), 0.0, String::new()),
+    };
+    ui::DownloadView {
+        id: download.id as i32,
+        title: download.title.as_str().into(),
+        status,
+        progress,
+        running: download.is_running(),
+        failed: matches!(download.state, DownloadState::Failed { .. }),
+        output: output.into(),
+    }
+}
+
+/// The downloads that ended, newest first.
+pub fn finished_download_views(state: &AppState) -> Vec<ui::DownloadView> {
+    state
+        .downloads
+        .iter()
+        .rev()
+        .filter(|download| !download.is_running())
+        .map(download_view)
+        .collect()
+}
+
+/// Download's link boxes, each with its download while it runs.
+pub fn download_box_views(state: &AppState) -> Vec<ui::DownloadBoxView> {
+    state
+        .download_boxes
+        .iter()
+        .map(|entry| {
+            let download = entry
+                .download
+                .and_then(|id| state.downloads.iter().find(|d| d.id == id));
+            ui::DownloadBoxView {
+                text: entry.text.as_str().into(),
+                checking: entry.checking.is_some(),
+                problem: entry.problem.as_deref().map(i18n::tr).unwrap_or_default(),
+                has_download: download.is_some(),
+                download: download.map(download_view).unwrap_or_default(),
+                can_start: entry.can_start(),
+            }
+        })
+        .collect()
 }
 
 fn record_dock(state: &AppState) -> Dock {

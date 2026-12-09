@@ -279,6 +279,9 @@ impl Bridge {
         state.on_set_vertical_output(move |enabled| bridge.dispatch(Action::SetVertical(enabled)));
 
         let bridge = self.clone();
+        state.on_set_watch(move |watch| bridge.dispatch(Action::SetWatch(watch)));
+
+        let bridge = self.clone();
         state.on_refresh_tools(move || bridge.dispatch(Action::RefreshTools));
 
         let bridge = self.clone();
@@ -310,6 +313,21 @@ impl Bridge {
 
         let bridge = self.clone();
         state.on_cancel_online_operation(move || bridge.dispatch(Action::CancelOnlineOperation));
+        let bridge = self.clone();
+        state.on_cancel_download(move |id| bridge.dispatch(Action::CancelDownload(id as u64)));
+        let bridge = self.clone();
+        state.on_clear_downloads(move || bridge.dispatch(Action::ClearDownloads));
+        let bridge = self.clone();
+        state.on_download_box_edited(move |slot, text| {
+            bridge.dispatch(Action::DownloadBoxEdited {
+                slot: slot as usize,
+                text: text.into(),
+            })
+        });
+        let bridge = self.clone();
+        state.on_start_download_box(move |slot| bridge.dispatch(Action::StartBox(slot as usize)));
+        let bridge = self.clone();
+        state.on_cancel_download_box(move |slot| bridge.dispatch(Action::CancelBox(slot as usize)));
 
         let bridge = self.clone();
         state.on_capture_crop_still(move || bridge.capture_crop_still());
@@ -662,7 +680,7 @@ impl Bridge {
         }
     }
 
-    /// Receives files dropped from the OS file manager. Slint 1.18 only
+    /// Receives files dropped from the OS file manager. Slint 1.19 only
     /// delivers these through winit's window events.
     fn connect_file_drops(self: &Rc<Self>, window: &AppWindow) {
         // A no-op unless the window is backed by winit.
@@ -945,6 +963,7 @@ impl Bridge {
         state.set_video_quality_index(convert::video_quality_index(settings.download.quality));
         state.set_audio_only(settings.download.audio_only);
         state.set_vertical_output(settings.download.vertical);
+        state.set_watch(settings.download.watch);
         state.set_hardware_decoding(settings.hardware_decoding);
         state.set_hardware_encoding(settings.hardware_encoding);
         state.set_output_directory(
@@ -1002,14 +1021,32 @@ impl Bridge {
             RemoteStatus::Ready(source) => Some(source.as_ref()),
             _ => None,
         };
-        ui.set_online_busy(state.downloading());
+        ui.set_online_busy(
+            state.downloading() || state.download_boxes.iter().any(|b| b.checking.is_some()),
+        );
         use crate::services::tools::ToolKind;
         let ready = [ToolKind::YtDlp, ToolKind::Ffmpeg, ToolKind::Ffprobe]
             .iter()
             .all(|k| state.tool(*k).is_some_and(|t| t.is_available()));
-        ui.set_can_download(
-            remote.is_some_and(|s| !s.metadata.is_live()) && !state.downloading() && ready,
-        );
+        ui.set_downloads_running(state.running_downloads() as i32);
+        ui.set_can_download(ready && state.download_boxes.iter().any(|b| b.can_start()));
+        // Row by row: a new model would make the boxes anew, and the one
+        // being typed into would lose the keyboard.
+        let boxes = convert::download_box_views(state);
+        let shown = ui.get_download_boxes();
+        if shown.row_count() == boxes.len() {
+            for (row, entry) in boxes.into_iter().enumerate() {
+                if shown.row_data(row).as_ref() != Some(&entry) {
+                    shown.set_row_data(row, entry);
+                }
+            }
+        } else {
+            ui.set_download_boxes(ModelRc::new(VecModel::from(boxes)));
+        }
+        let done = convert::finished_download_views(state);
+        if ui.get_downloads_done().iter().ne(done.iter().cloned()) {
+            ui.set_downloads_done(ModelRc::new(VecModel::from(done)));
+        }
         // A recording only blocks starting a second recording; downloads,
         // clips and source changes stay available.
         ui.set_can_record(

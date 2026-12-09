@@ -14,7 +14,7 @@ use crate::domain::{
 };
 use crate::services::auto_edit::{SpeechSetup, Transcript};
 use crate::services::media::{MediaLoadError, MediaRequestId};
-use crate::services::source::{OnlineOperationKind, SourceError, SourceRequestId};
+use crate::services::source::{SourceError, SourceRequestId};
 use crate::services::tools::{ToolAvailability, ToolKind, ToolStatus};
 
 /// Cliptera's pages: the top-level creator tools, then Settings.
@@ -211,19 +211,63 @@ pub enum LiveClipState {
     },
 }
 
+/// Downloads that may run at once: one per box on the Download page.
+pub const MAX_DOWNLOADS: usize = 3;
+
+/// One of Download's link boxes: what is typed into it, and what it does.
 #[derive(Debug, Clone, PartialEq, Default)]
-pub enum OnlineOperationState {
-    #[default]
-    Idle,
-    Running(OnlineOperationKind),
+pub struct DownloadBox {
+    pub text: String,
+    /// The link, being checked before it downloads.
+    pub checking: Option<(SourceRequestId, SourceUrl)>,
+    /// The download running from it.
+    pub download: Option<u64>,
+    /// Why its link couldn't be downloaded.
+    pub problem: Option<String>,
+}
+
+impl DownloadBox {
+    pub fn busy(&self) -> bool {
+        self.checking.is_some() || self.download.is_some()
+    }
+
+    /// Whether its Download button can be pressed.
+    pub fn can_start(&self) -> bool {
+        !self.busy() && !self.text.trim().is_empty()
+    }
+}
+/// Downloads listed, running or ended; the oldest ended ones go first.
+pub const LISTED_DOWNLOADS: usize = 8;
+
+/// A video being downloaded, or one that was. Each runs on its own, beside
+/// the others, whatever the Download page shows meanwhile.
+#[derive(Debug, Clone, PartialEq)]
+pub struct Download {
+    /// The service's operation number.
+    pub id: u64,
+    pub url: SourceUrl,
+    pub title: String,
+    pub state: DownloadState,
+}
+
+#[derive(Debug, Clone, PartialEq)]
+pub enum DownloadState {
+    /// What it is doing, e.g. "Downloading… — 42%".
+    Running {
+        progress: String,
+    },
     Finished {
-        kind: OnlineOperationKind,
         output: PathBuf,
     },
     Failed {
-        kind: OnlineOperationKind,
         error: SourceError,
     },
+}
+
+impl Download {
+    pub fn is_running(&self) -> bool {
+        matches!(self.state, DownloadState::Running { .. })
+    }
 }
 
 /// A live recording. It is independent of the source shown in the UI: it
@@ -505,8 +549,10 @@ pub struct AppState {
     pub next_render_id: u64,
     pub playback: Playback,
     pub live_clip: LiveClipState,
-    /// Downloads only; recordings live in [`Self::recording`].
-    pub online_operation: OnlineOperationState,
+    /// Downloads, newest last; recordings live in [`Self::recording`].
+    pub downloads: Vec<Download>,
+    /// Download's link boxes.
+    pub download_boxes: [DownloadBox; MAX_DOWNLOADS],
     pub recording: RecordingState,
     pub recording_progress: String,
     /// Shown when Download refuses an active live stream.
@@ -519,7 +565,6 @@ pub struct AppState {
     pub studio_range: usize,
     pub auto: AutoEditState,
     pub edit: EditorState,
-    pub online_progress: String,
     pub live_progress: String,
     pub remote_progress: String,
     pub recording_stopping: bool,
@@ -567,7 +612,8 @@ impl AppState {
             next_render_id: 0,
             playback: Playback::new(),
             live_clip: LiveClipState::Idle,
-            online_operation: OnlineOperationState::Idle,
+            downloads: Vec::new(),
+            download_boxes: Default::default(),
             recording: RecordingState::Idle,
             recording_progress: String::new(),
             download_notice: None,
@@ -575,7 +621,6 @@ impl AppState {
             studio_range: 0,
             auto: AutoEditState::default(),
             edit: EditorState::default(),
-            online_progress: String::new(),
             live_progress: String::new(),
             remote_progress: String::new(),
             recording_stopping: false,
@@ -620,7 +665,18 @@ impl AppState {
     }
 
     pub fn downloading(&self) -> bool {
-        matches!(self.online_operation, OnlineOperationState::Running(_))
+        self.downloads.iter().any(Download::is_running)
+    }
+
+    pub fn running_downloads(&self) -> usize {
+        self.downloads.iter().filter(|d| d.is_running()).count()
+    }
+
+    /// Whether `url` is being downloaded now.
+    pub fn downloading_url(&self, url: &SourceUrl) -> bool {
+        self.downloads
+            .iter()
+            .any(|d| d.is_running() && d.url == *url)
     }
 
     pub fn saving_live(&self) -> bool {
@@ -636,7 +692,8 @@ impl AppState {
     /// What is running, if anything.
     pub fn unfinished(&self) -> Option<Unfinished> {
         let others: Vec<&'static str> = [
-            (self.downloading(), "a download"),
+            (self.running_downloads() == 1, "a download"),
+            (self.running_downloads() > 1, "downloads"),
             (self.running_render_id().is_some(), "a clip"),
             (self.saving_live(), "a live clip"),
             (
@@ -732,15 +789,22 @@ impl AppState {
         if self.auto.task.is_some() {
             return SystemStatus::new(Kind::Loading, "Convey", self.auto.status.clone());
         }
-        if let OnlineOperationState::Running(kind) = &self.online_operation {
-            return SystemStatus::new(
-                Kind::Loading,
-                match *kind {
-                    OnlineOperationKind::Download => "Downloading",
-                    OnlineOperationKind::Record => "Recording",
-                },
-                "Online media transfer in progress",
-            );
+        match self.running_downloads() {
+            0 => {}
+            1 => {
+                return SystemStatus::new(
+                    Kind::Loading,
+                    "Downloading",
+                    "Online media transfer in progress",
+                );
+            }
+            n => {
+                return SystemStatus::new(
+                    Kind::Loading,
+                    "Downloading",
+                    format!("{n} downloads in progress"),
+                );
+            }
         }
         if let RecordingState::Running { title, .. } = &self.recording {
             return SystemStatus::new(

@@ -29,7 +29,7 @@ line is logged too.
 
 ## Requirements
 
-- **Rust** 1.92 or newer (required by Slint 1.18).
+- **Rust** 1.95 or newer (required by Slint 1.19).
 - **Media tools install automatically on first launch** into Cliptera's private
   per-user folder, while a small window says so. An internet connection is
   needed for the initial download.
@@ -51,7 +51,7 @@ line is logged too.
   libwayland-client`. Building from source on Fedora additionally needs
   `sudo dnf install gcc pkgconf-pkg-config fontconfig-devel freetype-devel
   libxkbcommon-devel wayland-devel libX11-devel libxcb-devel openssl-devel`
-  and Rust 1.92+ from [rustup](https://rustup.rs). Do not install Fedora's
+  and Rust 1.95+ from [rustup](https://rustup.rs). Do not install Fedora's
   `ffmpeg-free` for Cliptera: it lacks H.264/AAC. The automatic media tools
   (conda-forge FFmpeg, yt-dlp, libmpv) are used instead and need no `dnf`
   packages or RPM Fusion.

@@ -11,8 +11,10 @@ use std::time::Duration;
 use cliptera::app::state::{AppMode, LiveClipState, NoticeKind, RenderState};
 use cliptera::app::{Action, AppState};
 use cliptera::domain::{AutoEditSettings, PlaybackStatus, RenderMode, Timecode};
+use cliptera::ui::UiState;
 use i_slint_backend_testing::AccessibleRole;
 use rig::{facts, video, Rig};
+use slint::ComponentHandle;
 
 fn rendered(state: &AppState) -> bool {
     !matches!(
@@ -135,6 +137,32 @@ fn local_files_are_clipped_made_vertical_and_cut() {
     rig.wait("the first clip", rendered);
     assert_length(&rig.path("out/v1.2 final.mp4"), 4.0);
     assert_eq!(rig.value("Output filename"), "");
+
+    // Left playing, a page's video plays on unseen, sound only, and is back
+    // where its sound is, still playing: not loaded again.
+    rig.app.dispatch(Action::TogglePlay);
+    rig.wait("the other file to play", |s| {
+        s.playback.status == PlaybackStatus::Playing && s.playback.position > at(300)
+    });
+    rig.tab("Download");
+    assert!(rig.app.with_state(|s| !s.playback.has_media()));
+    let left = rig.app.with_state(|s| s.playback.position);
+    rig.pump(Duration::from_millis(1200));
+    rig.tab("Clip");
+    rig.app.with_state(|s| {
+        assert_eq!(s.playback.status, PlaybackStatus::Playing);
+        let gone = s.playback.position.as_secs_f64() - left.as_secs_f64();
+        assert!(gone > 0.8, "{left:?} → {:?}", s.playback.position);
+        assert!(s
+            .loaded_media()
+            .is_some_and(|m| m.file_name() == "second.mp4"));
+    });
+    rig.pump(Duration::from_millis(300));
+    assert!(
+        rig.app.window().global::<UiState>().get_has_frame(),
+        "the picture is back"
+    );
+    rig.app.dispatch(Action::TogglePlay);
 
     // 9:16 of a part of a file, opened there: each page has its own.
     rig.tab("9:16");

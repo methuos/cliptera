@@ -273,6 +273,13 @@ pub enum SourceEvent {
         request: SourceRequestId,
         result: Result<RemoteMediaInfo, SourceError>,
     },
+    /// A link typed into one of Download's boxes was checked.
+    BoxInspected {
+        slot: usize,
+        request: SourceRequestId,
+        url: SourceUrl,
+        result: Result<RemoteMediaInfo, SourceError>,
+    },
     Progress {
         operation: Operation,
         phase: String,
@@ -302,10 +309,12 @@ pub struct SourceService {
     running: Option<AbortHandle>,
     preview: Option<AbortHandle>,
     preview_id: Option<SourceRequestId>,
-    transfer: Option<AbortHandle>,
+    /// Downloads run side by side, each in its own slot.
+    transfers: Vec<(Operation, AbortHandle)>,
+    /// Links of Download's boxes being checked, each on its own.
+    checks: Vec<(SourceRequestId, AbortHandle)>,
     clip: Option<AbortHandle>,
     live_clip_process: Option<AbortHandle>,
-    transfer_id: Option<Operation>,
     clip_id: Option<Operation>,
     live_id: Option<Operation>,
     record: Option<AbortHandle>,
@@ -323,10 +332,10 @@ impl SourceService {
             running: None,
             preview: None,
             preview_id: None,
-            transfer: None,
+            transfers: Vec::new(),
+            checks: Vec::new(),
             clip: None,
             live_clip_process: None,
-            transfer_id: None,
             clip_id: None,
             live_id: None,
             record: None,
@@ -352,6 +361,43 @@ impl SourceService {
             }));
         }));
         request
+    }
+
+    /// Checks the link typed into Download's box `slot`, beside any other
+    /// check: none replaces another.
+    pub fn inspect_for_box(
+        &mut self,
+        slot: usize,
+        url: SourceUrl,
+        tool: PathBuf,
+    ) -> SourceRequestId {
+        self.next_request += 1;
+        let request = SourceRequestId(self.next_request);
+        let inspection = self.backend.inspect(&tool, &url);
+        let sink = self.background.sink();
+        let handle = self.background.spawn(async move {
+            let result = inspection.await;
+            sink.send(ServiceEvent::Source(SourceEvent::BoxInspected {
+                slot,
+                request,
+                url,
+                result,
+            }));
+        });
+        self.checks.push((request, handle));
+        request
+    }
+
+    /// Stops checking a box's link; nothing is sent for it.
+    pub fn cancel_check(&mut self, request: SourceRequestId) {
+        if let Some(at) = self.checks.iter().position(|(id, _)| *id == request) {
+            self.checks.swap_remove(at).1.abort();
+        }
+    }
+
+    /// Forgets a box's check that ended.
+    pub fn finish_check(&mut self, request: SourceRequestId) {
+        self.checks.retain(|(id, _)| *id != request);
     }
 
     pub fn resolve_preview(
@@ -386,6 +432,11 @@ impl SourceService {
         true
     }
 
+    /// A preview is being looked up.
+    pub fn previewing(&self) -> bool {
+        self.preview_id.is_some()
+    }
+
     pub fn cancel_preview(&mut self) {
         self.preview_id = None;
         if let Some(task) = self.preview.take() {
@@ -403,14 +454,15 @@ impl SourceService {
     }
     pub fn is_current(&self, operation: Operation) -> bool {
         match operation {
-            Operation::Transfer(_) => self.transfer_id == Some(operation),
+            Operation::Transfer(_) => self.transfers.iter().any(|(id, _)| *id == operation),
             Operation::Record(_) => self.record_id == Some(operation),
             Operation::Clip(_) => self.clip_id == Some(operation),
             Operation::Live(_) => self.live_id == Some(operation),
         }
     }
-    /// Starts a download or a recording. Each kind has its own slot, so a
-    /// download never replaces or cancels a running recording and vice versa.
+    /// Starts a download or a recording. A download goes beside those
+    /// running; a new recording replaces the one there was. Neither touches
+    /// the other kind.
     pub fn transfer(
         &mut self,
         url: SourceUrl,
@@ -420,11 +472,7 @@ impl SourceService {
         let kind = request.kind;
         self.next_request += 1;
         let operation = match kind {
-            OnlineOperationKind::Download => {
-                self.cancel_transfer();
-                self.transfer_id = Some(Operation::Transfer(self.next_request));
-                Operation::Transfer(self.next_request)
-            }
+            OnlineOperationKind::Download => Operation::Transfer(self.next_request),
             OnlineOperationKind::Record => {
                 self.cancel_recording();
                 self.record_id = Some(Operation::Record(self.next_request));
@@ -443,7 +491,7 @@ impl SourceService {
             }));
         });
         match kind {
-            OnlineOperationKind::Download => self.transfer = Some(handle),
+            OnlineOperationKind::Download => self.transfers.push((operation, handle)),
             OnlineOperationKind::Record => self.record = Some(handle),
         }
         operation
@@ -524,10 +572,19 @@ impl SourceService {
         }
     }
 
-    /// Cancels the running download only.
-    pub fn cancel_transfer(&mut self) {
-        self.transfer_id = None;
-        if let Some(handle) = self.transfer.take() {
+    /// Cancels one download; the others go on.
+    pub fn cancel_transfer(&mut self, operation: Operation) {
+        if let Some(at) = self.transfers.iter().position(|(id, _)| *id == operation) {
+            self.transfers.swap_remove(at).1.abort();
+        }
+    }
+
+    /// Cancels every download, and every box's check.
+    pub fn cancel_transfers(&mut self) {
+        for (_, handle) in self.transfers.drain(..) {
+            handle.abort();
+        }
+        for (_, handle) in self.checks.drain(..) {
             handle.abort();
         }
     }
@@ -573,9 +630,8 @@ impl SourceService {
     }
 
     /// Forgets a finished download's slot without aborting anything.
-    pub fn finish_transfer(&mut self) {
-        self.transfer_id = None;
-        self.transfer = None;
+    pub fn finish_transfer(&mut self, operation: Operation) {
+        self.transfers.retain(|(id, _)| *id != operation);
     }
 
     pub fn cancel_clip(&mut self) {

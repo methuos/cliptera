@@ -165,6 +165,26 @@ pub trait PlaybackBackend {
     fn set_video_filter(&mut self, _graph: &str) -> Result<(), PlaybackError> {
         Err(unsupported())
     }
+    /// For a page that isn't shown: it plays on, sound only. Nothing is
+    /// drawn, and unless `keep_decoding` (a live stream's footage stays
+    /// whole for clipping) the picture isn't decoded either. Back on its
+    /// page, the picture returns where the sound is.
+    fn hide_picture(&mut self, _hidden: bool, _keep_decoding: bool) {}
+    /// Parked behind another page's player: reports nothing until it is
+    /// that page's player again.
+    fn set_quiet(&mut self, _quiet: bool) {}
+    /// Where it stands now, read from the player itself.
+    fn standing(&self) -> Option<Standing> {
+        None
+    }
+}
+
+/// Where a player stands: what [`PlaybackEvent`]s would have said.
+#[derive(Debug, Clone, Copy, PartialEq, Default)]
+pub struct Standing {
+    pub paused: bool,
+    pub ended: bool,
+    pub position: Timecode,
 }
 
 fn unsupported() -> PlaybackError {
@@ -276,6 +296,16 @@ pub(crate) mod tests {
         }
         fn set_video_filter(&mut self, graph: &str) -> Result<(), PlaybackError> {
             self.record(format!("filter {graph}"))
+        }
+        fn hide_picture(&mut self, hidden: bool, keep_decoding: bool) {
+            let _ = self.record(match (hidden, keep_decoding) {
+                (false, _) => "picture".into(),
+                (true, true) => "hide picture, decoding".into(),
+                (true, false) => "hide picture".into(),
+            });
+        }
+        fn set_quiet(&mut self, quiet: bool) {
+            let _ = self.record(format!("quiet {quiet}"));
         }
     }
 }

@@ -146,6 +146,8 @@ pub struct DownloadSettings {
     pub quality: VideoQuality,
     pub audio_only: bool,
     pub vertical: bool,
+    /// Record plays the live stream it records.
+    pub watch: bool,
 }
 
 #[derive(Debug, Clone, PartialEq, Eq, Default, Serialize, Deserialize)]
@@ -521,6 +523,7 @@ mod tests {
                 quality: VideoQuality::P720p,
                 audio_only: true,
                 vertical: true,
+                watch: true,
             },
             auto_edit: AutoEditSettings {
                 part_seconds: 90,

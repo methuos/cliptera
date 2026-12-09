@@ -40,7 +40,8 @@
     </td>
     <td width="33%" valign="top">
       <b>Download</b><br>
-      Save a whole video, or only its sound, in the quality you choose.
+      Save whole videos, or only their sound, in the quality you choose:
+      up to three at once, each from its own link box.
     </td>
     <td width="33%" valign="top">
       <b>Record</b><br>
@@ -105,7 +106,7 @@ them to the start, and they play first, as its intro, with a flash between
 them. Then export for any platform: 16:9, 9:16, 1:1 or 4:5.
 
 <p align="center">
-  <img src="docs/images/edit.png" alt="The Edit page: a vertical video with an Arabic and an English text, above a timeline with three clips, two texts and a song">
+  <img src="docs/images/edit.png" alt="The Edit page: a vertical video with an Arabic and an English text, above a timeline with three clips, the Hook row, two texts and a song">
 </p>
 
 ### Settings: make it yours
@@ -310,7 +311,7 @@ doesn't work yet.
 
 ## Build from source
 
-You need [Rust](https://rustup.rs) 1.92 or newer. On Ubuntu or Debian, first
+You need [Rust](https://rustup.rs) 1.95 or newer. On Ubuntu or Debian, first
 install the build tools and libraries:
 
 ```sh

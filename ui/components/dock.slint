@@ -69,14 +69,15 @@ component ClipActions inherits HorizontalLayout {
 component DownloadActions inherits HorizontalLayout {
     spacing: 8px;
     ToneButton {
-        text: UiState.online-busy ? @tr("Downloading…") : @tr("Download");
+        // Every box with a link that isn't downloading yet.
+        text: @tr("Download all");
         icon: Icons.download;
         tone: Theme.mode-download;
         enabled: UiState.can-download;
         clicked => { UiState.start-download(); }
     }
     ToneButton {
-        text: @tr("Cancel");
+        text: @tr("Cancel all");
         icon: Icons.close;
         tone: Theme.danger-strong;
         button-style: ButtonStyle.soft;

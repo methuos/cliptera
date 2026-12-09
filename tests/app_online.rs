@@ -10,7 +10,7 @@ mod rig;
 use std::path::Path;
 use std::time::Duration;
 
-use cliptera::app::state::{AppMode, OnlineOperationState, RemoteStatus, RenderState};
+use cliptera::app::state::{AppMode, DownloadState, RemoteStatus, RenderState};
 use cliptera::app::{Action, AppState};
 use cliptera::domain::{PlaybackStatus, ThemeMode};
 use rig::{facts, video, Rig};
@@ -87,13 +87,18 @@ fn an_online_video_is_clipped_made_vertical_and_downloaded() {
 
     rig.choose(13.5, 17.0);
     rig.click("Start Clip");
-    // It waits on pages that show something else, and is still there after.
+    // On a page that shows something else it plays on, heard but not seen,
+    // and is still playing, further on, when its page is back.
     rig.tab("Edit");
-    rig.wait("it to pause", |s| {
-        s.playback.status == PlaybackStatus::Paused
+    let left = rig.app.with_state(|s| s.playback.position);
+    rig.wait("it to play on", |s| {
+        s.playback.status == PlaybackStatus::Playing
+            && s.playback.position.as_secs_f64() > left.as_secs_f64() + 0.5
     });
     rig.tab("Clip");
-    assert!(rig.app.with_state(|s| s.playback.has_media()));
+    assert!(rig.app.with_state(|s| {
+        s.playback.has_media() && s.playback.status == PlaybackStatus::Playing
+    }));
     rig.shot("vod-clipping");
     rig.wait("the clip", rendered);
     let state = rig.app.with_state(|s| s.render_state.clone());
@@ -137,27 +142,27 @@ fn an_online_video_is_clipped_made_vertical_and_downloaded() {
     assert_length(&output, 3.5);
     rig.shot("vod-vertical-saved");
 
-    // Downloads: whole, its sound, cancelled.
+    // Downloads, from Download's link boxes: whole, its sound, cancelled.
     rig.tab("Download");
-    rig.fill(
-        "Source URL",
-        &format!("{}/watch/ranked_night.mp4\n", server.address),
-    );
-    rig.wait("the video", |s| matches!(s.remote, RemoteStatus::Ready(_)));
-    rig.shot("vod-download");
+    let link = format!("{}/watch/ranked_night.mp4", server.address);
     let download = |audio: bool| {
         rig.app.dispatch(Action::SetAudioOnly(audio));
         rig.pump(Duration::from_millis(80));
-        rig.click("Download");
-        assert!(rig.app.with_state(AppState::downloading));
+        rig.fill("Link 1", &link);
+        rig.click("Download link 1");
+        rig.wait("the check", AppState::downloading);
         // Other pages stay usable.
         rig.tab("Record");
         assert_eq!(rig.app.with_state(|s| s.mode), AppMode::Record);
         rig.tab("Download");
         rig.wait("the download", |s| !s.downloading());
-        let state = rig.app.with_state(|s| s.online_operation.clone());
+        // Saved, the box is free for the next link.
+        assert_eq!(rig.value("Link 1"), "");
+        let state = rig
+            .app
+            .with_state(|s| s.downloads.last().unwrap().state.clone());
         match state {
-            OnlineOperationState::Finished { output, .. } => output,
+            DownloadState::Finished { output } => output,
             other => panic!("{other:?}"),
         }
     };
@@ -171,13 +176,64 @@ fn an_online_video_is_clipped_made_vertical_and_downloaded() {
     rig.app.dispatch(Action::SetAudioOnly(false));
     rig.app.dispatch(Action::SetVertical(true));
     rig.pump(Duration::from_millis(80));
-    rig.click("Download");
+    rig.fill("Link 2", &link);
+    rig.click("Download link 2");
+    rig.wait("the check", AppState::downloading);
     rig.pump(Duration::from_millis(1500));
     rig.shot("vod-downloading");
-    rig.click("Cancel");
+    rig.click("Cancel link 2");
     assert!(!rig.app.with_state(AppState::downloading));
+    assert_eq!(rig.value("Link 2"), link, "a cancelled box keeps its link");
     rig.pump(Duration::from_millis(700));
     assert_eq!(rig.saved(), before, "a cancelled download leaves nothing");
+    assert_eq!(rig.errors(), [] as [String; 0]);
+
+    // Three videos, one per box, download at once from a slow site.
+    rig.app.dispatch(Action::SetVertical(false));
+    rig.pump(Duration::from_millis(80));
+    for name in ["first_round", "second_round", "third_round"] {
+        std::fs::copy(
+            dir.path().join("ranked_night.mp4"),
+            dir.path().join(format!("{name}.mp4")),
+        )
+        .unwrap();
+    }
+    let slow = files::FileServer::new(dir.path(), Some(1_500_000));
+    for (n, name) in ["first_round", "second_round", "third_round"]
+        .into_iter()
+        .enumerate()
+    {
+        rig.fill(
+            &format!("Link {}", n + 1),
+            &format!("{}/watch/{name}.mp4", slow.address),
+        );
+    }
+    rig.pump(Duration::from_millis(80));
+    rig.click("Download all");
+    rig.wait("the three downloads to start", |s| {
+        s.running_downloads() == 3
+    });
+    rig.pump(Duration::from_millis(300));
+    rig.shot("vod-three-downloads");
+    rig.wait("the three downloads", |s| !s.downloading());
+    let saved: Vec<_> = rig.app.with_state(|s| {
+        s.downloads
+            .iter()
+            .rev()
+            .take(3)
+            .map(|d| d.state.clone())
+            .collect()
+    });
+    for state in saved {
+        let DownloadState::Finished { output } = state else {
+            panic!("{state:?}")
+        };
+        assert_length(&output, 40.0);
+    }
+    for n in 1..=3 {
+        assert_eq!(rig.value(&format!("Link {n}")), "");
+    }
+    rig.shot("vod-three-downloaded");
     assert_eq!(rig.errors(), [] as [String; 0]);
 
     // A preview that can't play says so, and offers to try again.

@@ -24,7 +24,11 @@ export component RecordPage inherits VerticalLayout {
     ClipCard {
         vertical-stretch: 1000;
         options: false;
-        below: 170px;
+        below: 210px;
+        // Tall enough for what is beside the picture, however small the
+        // window: the page scrolls instead. (Not from the column's own
+        // height, which follows its width and so the picture's.)
+        min-height: 330px;
 
         VerticalLayout {
             spacing: 8px;
@@ -36,6 +40,12 @@ export component RecordPage inherits VerticalLayout {
                 toggled(value) => { UiState.set-audio-only(value); }
             }
             VerticalChoice { }
+            CheckRow {
+                label: @tr("Watch the stream");
+                sublabel: @tr("Off, it uses less data and power.");
+                checked: UiState.watch;
+                toggled(value) => { UiState.set-watch(value); }
+            }
         }
         // Whole sentences, on two lines where the column is narrow.
         Rectangle {

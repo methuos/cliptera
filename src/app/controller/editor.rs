@@ -72,6 +72,11 @@ pub struct EditorParts {
     music: Option<PathBuf>,
     last_error: Option<String>,
     tag: Option<Tag>,
+    /// Edit was left while its preview played: it plays on, sound only.
+    hidden: bool,
+    /// Paused because another page's video began to play: it plays again
+    /// when Edit is back.
+    resume: bool,
 }
 
 impl EditorParts {
@@ -92,6 +97,8 @@ impl EditorParts {
             music: None,
             last_error: None,
             tag: None,
+            hidden: false,
+            resume: false,
         }
     }
 
@@ -572,6 +579,7 @@ impl AppController {
         edit.hook_playing = Some(0);
         edit.flash_at = None;
         edit.playing = true;
+        self.pause_for_edit();
         self.preview("play", |p| p.play());
         // The music comes in with the video, as in the export.
         self.preview_music("pause", |p| p.pause());
@@ -1178,10 +1186,27 @@ impl AppController {
         }
         self.request_thumbs();
         self.load_preview();
+        if std::mem::take(&mut self.editor.hidden) {
+            self.preview("show the picture", |p| {
+                p.hide_picture(false, false);
+                Ok(())
+            });
+        }
+        if std::mem::take(&mut self.editor.resume) && !self.state.edit.playing {
+            self.edit_toggle_play();
+        }
     }
 
+    /// Left while it plays, the preview plays on, sound only: its picture is
+    /// neither drawn nor decoded until Edit is back.
     pub(super) fn leave_edit(&mut self) {
-        self.edit_pause();
+        if self.state.edit.playing {
+            self.preview("hide the picture", |p| {
+                p.hide_picture(true, false);
+                Ok(())
+            });
+            self.editor.hidden = true;
+        }
     }
 
     /// Loads the timeline's cuts if they changed.
@@ -1381,9 +1406,18 @@ impl AppController {
             self.edit_seek(0.0);
         }
         self.state.edit.playing = true;
+        self.pause_for_edit();
         self.preview("play", |p| p.play());
         self.sync_music();
         self.edit_changed()
+    }
+
+    /// Another page's video starts playing.
+    pub(super) fn edit_pause_for_another(&mut self) {
+        if self.state.edit.playing {
+            self.editor.resume = true;
+        }
+        self.edit_pause();
     }
 
     fn edit_pause(&mut self) {

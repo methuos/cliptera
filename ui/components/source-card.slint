@@ -556,13 +556,15 @@ export component ClipCard inherits Card {
     in property <bool> options: true;
     // The height of what the page puts under the source's details.
     in property <length> below: 0px;
-    // Of the card's width, what the picture may take: most of it, as long
-    // as what is beside it keeps its room.
+    // Of the card's width, what the picture takes: all of it but the column
+    // beside it, which keeps its own width however long the title is (that
+    // is cut). On a window too wide for the picture's height, the picture
+    // gets the room on its sides, not the column.
     property <float> share: (root.width - clamp(root.width * 0.28, 280px, 380px)) / max(root.width, 1px);
     // The player's controls go under the picture.
     property <length> controls: UiState.playback.loaded ? 30px : 0px;
     property <length> picture-height: root.height - 18px - root.controls;
-    property <length> picture-width: min(root.picture-height * 16 / 9, root.width * root.share);
+    property <length> picture-width: root.width * root.share;
     min-height: 140px;
     preferred-height: 140px;
     // A taller picture would not get any wider.

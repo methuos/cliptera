@@ -4,10 +4,13 @@
 //! as [`Action::Service`] events.
 
 mod auto_edit;
+mod downloads;
 mod editor;
+mod players;
 mod update;
 
 pub use editor::{EditPlayers, EditPlayersFactory, EditorParts};
+pub use players::PlayerFactory;
 
 use std::path::{Path, PathBuf};
 use std::time::{Duration, Instant};
@@ -41,9 +44,9 @@ use crate::services::tools::{ToolAvailability, ToolKind, ToolService, ToolSource
 
 use super::action::{Action, Update};
 use super::state::{
-    AppMode, AppState, LiveClipState, LiveClipTransform, MediaStatus, Notice, NoticeKind,
-    OnlineOperationState, RecordingState, RemoteStatus, RenderState, UrlField,
-    STUDIO_RANGE_SECONDS,
+    AppMode, AppState, Download, DownloadBox, DownloadState, LiveClipState, LiveClipTransform,
+    MediaStatus, Notice, NoticeKind, RecordingState, RemoteStatus, RenderState, UrlField,
+    LISTED_DOWNLOADS, MAX_DOWNLOADS, STUDIO_RANGE_SECONDS,
 };
 
 const MIN_SELECTION_MICROS: u64 = 10_000;
@@ -66,8 +69,18 @@ pub struct AppController {
     live_recovery: LiveRecovery,
     /// When the player began copying footage for a live clip.
     live_copy_started: Option<Instant>,
-    /// The live stream was muted on a page that doesn't show it.
-    muted_live: bool,
+    /// The player plays on, sound only, for a page that doesn't show it.
+    picture_hidden: bool,
+    /// Paused for Edit's preview: it plays again when its page is back.
+    resume_on_show: bool,
+    /// The players of pages not shown, each with its video.
+    parked_players: Vec<players::ParkedPlayer>,
+    /// Players with nothing loaded, for pages that need one.
+    spare_players: Vec<Box<dyn PlaybackBackend>>,
+    /// Makes a player for a page that has none; without it the pages share one.
+    new_player: Option<PlayerFactory>,
+    /// Where every player's frames go.
+    frame_sink: Option<std::sync::Arc<FrameSink>>,
     /// A page with a source of its own, shown once the player has handed
     /// over the live footage it is copying.
     next_page: Option<AppMode>,
@@ -122,7 +135,12 @@ impl AppController {
             live_cache: None,
             live_recovery: LiveRecovery::default(),
             live_copy_started: None,
-            muted_live: false,
+            picture_hidden: false,
+            resume_on_show: false,
+            parked_players: Vec::new(),
+            spare_players: Vec::new(),
+            new_player: None,
+            frame_sink: None,
             next_page: None,
             recovered: false,
             editor,
@@ -153,22 +171,6 @@ impl AppController {
         );
     }
 
-    /// Settings' choice of decoder, for every player that shows video.
-    fn apply_hardware_decoding(&mut self) {
-        let on = self.state.settings.hardware_decoding;
-        if let Some(player) = &mut self.player {
-            player.set_hardware_decoding(on);
-        }
-        self.editor.set_hardware_decoding(on);
-    }
-
-    /// Where the player sends decoded video frames.
-    pub fn set_frame_sink(&mut self, sink: FrameSink) {
-        if let Some(player) = &mut self.player {
-            player.set_frame_sink(sink);
-        }
-    }
-
     /// Asks the player for the current frame at full resolution.
     pub fn capture_frame(&mut self, sink: CaptureSink) -> Result<(), PlaybackError> {
         match &mut self.player {
@@ -188,11 +190,15 @@ impl AppController {
         self.editor.shutdown();
         self.sources.cancel();
         self.sources.cancel_clip();
-        self.sources.cancel_transfer();
+        self.sources.cancel_transfers();
         // What was recorded stays on disk and is saved the next time.
         self.sources.leave_recording();
         self.sources.cancel_live_clip();
         self.remote_clip_job = None;
+        // The other pages' players too: one may still be playing its sound.
+        self.new_player = None;
+        self.parked_players.clear();
+        self.spare_players.clear();
         if self.player.take().is_some() {
             tracing::debug!("Player shut down");
             self.live_cache = None;
@@ -238,14 +244,22 @@ impl AppController {
             // Adds to the edit; the open source stays.
             return self.drop_into_edit(paths.clone());
         }
-        // Settings shows no video: one opened from there is shown on Clip.
-        if self.state.mode == AppMode::Settings
+        // Settings and Download show no video: one opened from there (Ctrl+O,
+        // or dropped on the window) is shown on Clip.
+        if matches!(self.state.mode, AppMode::Settings | AppMode::Download)
             && matches!(
                 &action,
                 Action::OpenMedia(_) | Action::OpenRecent(_) | Action::OpenDroppedFiles(_)
             )
         {
             self.set_mode(AppMode::Clip);
+            if self.state.mode != AppMode::Clip {
+                // Clip waits for the live clip being copied.
+                return self.problem(
+                    "One moment",
+                    "The live clip is still being copied from the stream",
+                );
+            }
             self.handle(action);
             return Update::Mode;
         }
@@ -314,7 +328,7 @@ impl AppController {
                 let update = self.update_settings(|s| s.download.quality = quality);
                 if update != Update::Nothing {
                     if let RemoteStatus::Ready(source) = &self.state.remote {
-                        if matches!(self.state.mode, AppMode::Clip | AppMode::Studio) {
+                        if self.previews_on(self.state.mode, source.metadata.is_live()) {
                             let source = (**source).clone();
                             self.load_remote_into_player(&source);
                         }
@@ -326,6 +340,7 @@ impl AppController {
                 self.update_settings(|s| s.download.audio_only = enabled)
             }
             Action::SetVertical(enabled) => self.update_settings(|s| s.download.vertical = enabled),
+            Action::SetWatch(watch) => self.set_watch(watch),
             Action::RefreshTools => {
                 self.refresh_tools();
                 Update::Tools
@@ -363,21 +378,47 @@ impl AppController {
             Action::ClearSource => self.clear_source(),
             Action::RecordLink => self.record_link(),
             Action::RefreshLive => self.refresh_live(),
-            Action::StartDownload => self.start_online_operation(OnlineOperationKind::Download),
-            Action::StartRecording => self.start_online_operation(OnlineOperationKind::Record),
+            Action::StartDownload => self.start_all_boxes(),
+            Action::DownloadBoxEdited { slot, text } => self.edit_box(slot, text),
+            Action::StartBox(slot) => self.start_box(slot),
+            Action::CancelBox(slot) => self.cancel_box(slot),
+            Action::StartRecording => self.start_recording(),
             Action::CancelOnlineOperation => {
-                // Cancels the download only; a recording has its own Cancel.
-                self.sources.cancel_transfer();
-                if matches!(
-                    &self.state.online_operation,
-                    OnlineOperationState::Running(_)
-                ) {
-                    tracing::warn!("Download cancelled");
-                    self.state.online_operation = OnlineOperationState::Idle;
-                    self.state.online_progress = "Cancelled".into();
+                // Downloads only; a recording has its own Cancel.
+                let running: Vec<u64> = self
+                    .state
+                    .downloads
+                    .iter()
+                    .filter(|d| d.is_running())
+                    .map(|d| d.id)
+                    .collect();
+                let checking = self.cancel_box_checks();
+                if running.is_empty() {
+                    return if checking {
+                        Update::Source
+                    } else {
+                        Update::Nothing
+                    };
+                }
+                for id in running {
+                    self.cancel_download(id);
+                }
+                Update::Source
+            }
+            Action::CancelDownload(id) => {
+                if self.cancel_download(id) {
                     Update::Source
                 } else {
                     Update::Nothing
+                }
+            }
+            Action::ClearDownloads => {
+                let before = self.state.downloads.len();
+                self.state.downloads.retain(Download::is_running);
+                if self.state.downloads.len() == before {
+                    Update::Nothing
+                } else {
+                    Update::Source
                 }
             }
             Action::SetStudioCrop { cam, crop } => self.update_settings(|s| {
@@ -599,10 +640,6 @@ impl AppController {
         if self.state.running_render_id().is_none() {
             self.state.render_state = RenderState::Idle;
             self.state.render_note = None;
-        }
-        if !self.state.downloading() {
-            self.state.online_operation = OnlineOperationState::Idle;
-            self.state.online_progress.clear();
         }
         self.state.download_notice = None;
         self.state.preview_error = None;
@@ -1394,6 +1431,7 @@ impl AppController {
         if !self.has_clip_range() {
             return Update::Nothing;
         }
+        self.pause_the_others();
         self.with_player("seek to the clip start", |p| p.seek(selection.start()));
         self.with_player("play the selection", |p| p.play());
         self.state.play_until = Some(selection.end());
@@ -1418,11 +1456,17 @@ impl AppController {
         match self.state.playback.status {
             PlaybackStatus::Empty => {}
             PlaybackStatus::Playing => self.with_player("pause", |p| p.pause()),
-            PlaybackStatus::Paused => self.with_player("play", |p| p.play()),
-            PlaybackStatus::Ended => self.with_player("play", |p| {
-                p.seek(Timecode::ZERO)?;
-                p.play()
-            }),
+            PlaybackStatus::Paused => {
+                self.pause_the_others();
+                self.with_player("play", |p| p.play());
+            }
+            PlaybackStatus::Ended => {
+                self.pause_the_others();
+                self.with_player("play", |p| {
+                    p.seek(Timecode::ZERO)?;
+                    p.play()
+                });
+            }
         }
         Update::Nothing
     }
@@ -1505,7 +1549,9 @@ impl AppController {
         // real playback immediately. The player event stream remains the
         // source of truth for the Playing state.
         // It only reports a change, and it may have been playing before.
-        let status = match player.play() {
+        let started = player.play();
+        self.pause_the_others();
+        let status = match started {
             Ok(()) => PlaybackStatus::Playing,
             Err(err) => {
                 tracing::error!("Could not start online playback: {err}");
@@ -1775,13 +1821,12 @@ impl AppController {
             self.state.download_notice = Some(LIVE_DOWNLOAD_NOTICE.into());
         }
         self.settle_player();
-        if matches!(mode, AppMode::Clip | AppMode::Studio)
-            && !self.state.playback.has_media()
-            && self.state.preview_error.is_none()
-        {
+        if !self.state.playback.has_media() && self.state.preview_error.is_none() {
             if let RemoteStatus::Ready(source) = &self.state.remote {
-                let source = (**source).clone();
-                self.load_remote_into_player(&source);
+                if self.previews_on(mode, source.metadata.is_live()) {
+                    let source = (**source).clone();
+                    self.load_remote_into_player(&source);
+                }
             }
         }
         Update::Mode
@@ -1818,10 +1863,13 @@ impl AppController {
         if self.state.remote.pending_request().is_some() {
             self.sources.cancel();
         }
+        // Paused for Edit, it plays again on its own page, not here.
+        let resume = std::mem::take(&mut self.resume_on_show);
         self.bring_source_back();
+        let live = self.live_source();
         let owner = std::mem::replace(&mut self.state.source_page, page);
         self.state.park_source(owner);
-        self.stop_player();
+        self.park_player(owner, live, resume);
         self.live_recovery = LiveRecovery::default();
         let back = self.state.unpark_source(page);
         self.state.media = back.media;
@@ -1830,7 +1878,10 @@ impl AppController {
         self.state.output_name = back.output_name;
         self.state.download_notice = back.download_notice;
         self.state.preview_error = back.preview_error;
+        let kept = self.unpark_player(page);
         match (&self.state.media, &self.state.remote) {
+            // Its player kept the video, where it was.
+            _ if kept => {}
             (MediaStatus::Ready(media), _) => {
                 let media = media.clone();
                 self.load_into_player(&media);
@@ -1847,7 +1898,7 @@ impl AppController {
                 self.validate_url();
             }
             (_, RemoteStatus::Ready(source))
-                if matches!(page, AppMode::Clip | AppMode::Studio)
+                if self.previews_on(page, source.metadata.is_live())
                     && self.state.preview_error.is_none() =>
             {
                 let source = (**source).clone();
@@ -1871,28 +1922,6 @@ impl AppController {
             if self.state.playback.has_media() {
                 self.stop_player();
             }
-        }
-    }
-
-    /// On pages that don't show the open source it makes no sound. A live
-    /// stream keeps running, so that its recent footage can still be clipped
-    /// afterwards; anything else waits.
-    fn set_source_aside(&mut self) {
-        let shown = self.state.mode == AppMode::Auto && self.state.loaded_media().is_some();
-        if shown || self.state.playback.status != PlaybackStatus::Playing {
-            return;
-        }
-        if !self.state.active_source().is_some_and(|s| s.is_live()) {
-            self.with_player("pause", |p| p.pause());
-        } else if !self.state.playback.muted && !self.muted_live {
-            self.with_player("mute", |p| p.set_muted(true));
-            self.muted_live = true;
-        }
-    }
-
-    fn bring_source_back(&mut self) {
-        if std::mem::take(&mut self.muted_live) {
-            self.with_player("unmute", |p| p.set_muted(false));
         }
     }
 
@@ -2001,6 +2030,7 @@ impl AppController {
                 }
                 match result {
                     Ok(media) => {
+                        self.pause_the_others();
                         let Some(player) = &mut self.player else {
                             return Update::Nothing;
                         };
@@ -2024,6 +2054,12 @@ impl AppController {
                 }
                 Update::Source
             }
+            SourceEvent::BoxInspected {
+                slot,
+                request,
+                url,
+                result,
+            } => self.box_inspected(slot, request, url, result),
             SourceEvent::Inspected { request, result } => {
                 let url = match &self.state.remote {
                     RemoteStatus::Validating {
@@ -2045,7 +2081,7 @@ impl AppController {
                             tracing::warn!("{LIVE_DOWNLOAD_NOTICE}");
                             self.state.download_notice = Some(LIVE_DOWNLOAD_NOTICE.into());
                         }
-                        if matches!(self.state.mode, AppMode::Clip | AppMode::Studio) {
+                        if self.previews_on(self.state.mode, source.metadata.is_live()) {
                             self.load_remote_into_player(&source);
                         }
                         self.state.remote = RemoteStatus::Ready(Box::new(source));
@@ -2073,8 +2109,12 @@ impl AppController {
                     None => phase,
                 };
                 match operation {
-                    crate::services::operation::Operation::Transfer(_) => {
-                        self.state.online_progress = text;
+                    crate::services::operation::Operation::Transfer(id) => {
+                        let Some(download) = self.state.downloads.iter_mut().find(|d| d.id == id)
+                        else {
+                            return Update::Nothing;
+                        };
+                        download.state = DownloadState::Running { progress: text };
                         Update::Source
                     }
                     crate::services::operation::Operation::Record(_) => {
@@ -2127,26 +2167,30 @@ impl AppController {
                     };
                     return Update::Source;
                 }
-                self.sources.finish_transfer();
-                self.state.online_progress.clear();
-                match result {
+                self.sources.finish_transfer(operation);
+                let crate::services::operation::Operation::Transfer(id) = operation else {
+                    return Update::Nothing;
+                };
+                let state = match result {
                     Ok(output) => {
                         tracing::info!("Online media saved: {}", output.display());
                         self.saved_to_edit(std::slice::from_ref(&output));
-                        self.state.online_operation = OnlineOperationState::Finished {
-                            kind,
-                            output: output.clone(),
-                        };
+                        self.free_box(id, None);
+                        DownloadState::Finished { output }
                     }
                     Err(error) => {
-                        tracing::error!("Online operation failed: {error}");
+                        tracing::error!("Download failed: {error}");
                         self.problem_elsewhere(
                             &[AppMode::Download],
                             "The download failed",
                             &error.to_string(),
                         );
-                        self.state.online_operation = OnlineOperationState::Failed { kind, error };
+                        self.free_box(id, Some(error.user_message()));
+                        DownloadState::Failed { error }
                     }
+                };
+                if let Some(download) = self.state.downloads.iter_mut().find(|d| d.id == id) {
+                    download.state = state;
                 }
                 Update::Source
             }
@@ -2211,18 +2255,96 @@ impl AppController {
         }
     }
 
-    fn start_online_operation(&mut self, kind: OnlineOperationKind) -> Update {
-        let already_running = match kind {
-            OnlineOperationKind::Download => matches!(
-                &self.state.online_operation,
-                OnlineOperationState::Running(_)
-            ),
-            OnlineOperationKind::Record => self.state.recording.is_running(),
+    /// Stops download `id` and takes it off the list. Returns whether it
+    /// was running.
+    fn cancel_download(&mut self, id: u64) -> bool {
+        let Some(at) = self
+            .state
+            .downloads
+            .iter()
+            .position(|d| d.id == id && d.is_running())
+        else {
+            return false;
         };
-        if already_running {
-            tracing::warn!("This operation is already running");
-            return Update::Nothing;
+        self.sources
+            .cancel_transfer(crate::services::operation::Operation::Transfer(id));
+        let download = self.state.downloads.remove(at);
+        tracing::warn!("Download cancelled: {}", download.url);
+        // Its box keeps the link, to start it again.
+        for entry in &mut self.state.download_boxes {
+            if entry.download == Some(id) {
+                entry.download = None;
+            }
         }
+        true
+    }
+
+    /// What yt-dlp is given to download or record `source`, or why it can't.
+    fn transfer_request(
+        &self,
+        source: &RemoteMediaSource,
+        kind: OnlineOperationKind,
+    ) -> Result<(PathBuf, OnlineTransferRequest), &'static str> {
+        let tool = self
+            .state
+            .tool(ToolKind::YtDlp)
+            .and_then(|status| status.usable_path().map(Path::to_path_buf))
+            .ok_or("yt-dlp is required for online download and recording")?;
+        let (Ok(ffmpeg), Ok(ffprobe)) = (
+            self.tool_path(ToolKind::Ffmpeg),
+            self.tool_path(ToolKind::Ffprobe),
+        ) else {
+            return Err("FFmpeg and ffprobe are required");
+        };
+        let request = OnlineTransferRequest {
+            ffprobe,
+            kind,
+            output_dir: self.online_folder(),
+            name: recording_name(source),
+            quality: self.state.settings.download.quality,
+            audio_only: self.state.settings.download.audio_only,
+            vertical: self.state.settings.download.vertical,
+            ffmpeg: Some(ffmpeg),
+        };
+        Ok((tool, request))
+    }
+
+    /// Downloads `source` beside the downloads running. Returns its number,
+    /// or why it can't start.
+    pub(super) fn start_download(
+        &mut self,
+        source: &RemoteMediaSource,
+    ) -> Result<u64, &'static str> {
+        if self.state.running_downloads() >= MAX_DOWNLOADS {
+            return Err("Three downloads are running; wait for one to end");
+        }
+        let (tool, request) = self.transfer_request(source, OnlineOperationKind::Download)?;
+        tracing::info!("Starting download: {}", source.url);
+        let crate::services::operation::Operation::Transfer(id) =
+            self.sources.transfer(source.url.clone(), tool, request)
+        else {
+            unreachable!("a download is a transfer");
+        };
+        let downloads = &mut self.state.downloads;
+        // The oldest that ended make room.
+        while downloads.len() >= LISTED_DOWNLOADS {
+            let Some(at) = downloads.iter().position(|d| !d.is_running()) else {
+                break;
+            };
+            downloads.remove(at);
+        }
+        downloads.push(Download {
+            id,
+            title: MediaSource::Remote(source.clone()).title(),
+            url: source.url.clone(),
+            state: DownloadState::Running {
+                progress: "Preparing source…".into(),
+            },
+        });
+        Ok(id)
+    }
+
+    fn start_recording(&mut self) -> Update {
         let source = match &self.state.remote {
             RemoteStatus::Ready(source) => (**source).clone(),
             _ => {
@@ -2230,67 +2352,29 @@ impl AppController {
                 return Update::Nothing;
             }
         };
-        if kind == OnlineOperationKind::Download && source.metadata.is_live() {
-            tracing::warn!("{LIVE_DOWNLOAD_NOTICE}");
-            self.state.download_notice = Some(LIVE_DOWNLOAD_NOTICE.into());
-            return Update::Source;
+        if self.state.recording.is_running() {
+            tracing::warn!("A recording is already running");
+            return Update::Nothing;
         }
-        if kind == OnlineOperationKind::Record && !source.metadata.is_live() {
+        if !source.metadata.is_live() {
             tracing::warn!("Record is for live sources; this source is not live");
             return Update::Nothing;
         }
-        let tool = self
-            .state
-            .tool(ToolKind::YtDlp)
-            .and_then(|status| status.usable_path().map(Path::to_path_buf));
-        let Some(tool) = tool else {
-            tracing::error!("yt-dlp is required for online download and recording");
-            return Update::Nothing;
-        };
-        let output_dir = self.online_folder();
-        let (ffmpeg, ffprobe) = match (
-            self.tool_path(ToolKind::Ffmpeg),
-            self.tool_path(ToolKind::Ffprobe),
-        ) {
-            (Ok(a), Ok(b)) => (a, b),
-            _ => {
-                tracing::warn!("FFmpeg and ffprobe are required");
+        let (tool, request) = match self.transfer_request(&source, OnlineOperationKind::Record) {
+            Ok(both) => both,
+            Err(why) => {
+                tracing::error!("{why}");
                 return Update::Nothing;
             }
         };
-        let request = OnlineTransferRequest {
-            ffprobe,
-            kind,
-            output_dir,
-            name: recording_name(&source),
-            quality: self.state.settings.download.quality,
-            audio_only: self.state.settings.download.audio_only,
-            vertical: self.state.settings.download.vertical,
-            ffmpeg: Some(ffmpeg),
-        };
-        tracing::info!(
-            "{}: {}",
-            match kind {
-                OnlineOperationKind::Download => "Starting download",
-                OnlineOperationKind::Record => "Starting recording",
-            },
-            source.url
-        );
+        tracing::info!("Starting recording: {}", source.url);
         self.sources.transfer(source.url.clone(), tool, request);
-        match kind {
-            OnlineOperationKind::Download => {
-                self.state.online_operation = OnlineOperationState::Running(kind);
-                self.state.online_progress = "Preparing source…".into();
-            }
-            OnlineOperationKind::Record => {
-                self.state.recording = RecordingState::Running {
-                    title: MediaSource::Remote(source.clone()).title(),
-                    url: source.url.clone(),
-                };
-                self.state.recording_stopping = false;
-                self.state.recording_progress = "Connecting to live stream…".into();
-            }
-        }
+        self.state.recording = RecordingState::Running {
+            title: MediaSource::Remote(source.clone()).title(),
+            url: source.url.clone(),
+        };
+        self.state.recording_stopping = false;
+        self.state.recording_progress = "Connecting to live stream…".into();
         Update::Source
     }
 
@@ -2607,6 +2691,27 @@ mod tests {
 
     use super::*;
     use crate::app::state::AutoTask;
+
+    /// Types `url` into Download's box `slot` and presses its button.
+    fn type_into_box(h: &mut Harness, slot: usize, url: &str) -> Update {
+        h.controller.dispatch(Action::DownloadBoxEdited {
+            slot,
+            text: url.into(),
+        });
+        h.controller.dispatch(Action::StartBox(slot))
+    }
+
+    /// A download said to be running.
+    pub(super) fn running_download(id: u64, url: &str) -> Download {
+        Download {
+            id,
+            url: crate::domain::source::SourceUrl::parse(url).unwrap(),
+            title: "A video".into(),
+            state: DownloadState::Running {
+                progress: "Downloading… — 10%".into(),
+            },
+        }
+    }
     use crate::domain::media::tests::bare_media;
     use crate::domain::{RenderMode, ThemeMode};
     use crate::services::auto_edit::tests::FakeAutoEdit;
@@ -2625,6 +2730,7 @@ mod tests {
     use crate::services::tools::tests::{FakeLocator, FakeVerifier};
 
     mod editing;
+    mod players;
 
     use std::cell::RefCell;
     use std::rc::Rc;
@@ -2978,26 +3084,25 @@ mod tests {
             Update::Nothing
         );
 
-        // Replace the preview source with a VOD and download it.
+        // A video downloads from one of Download's boxes meanwhile.
         h.controller.dispatch(Action::SetMode(AppMode::Download));
-        enter_url(&mut h, "https://youtu.be/abc");
-        assert_eq!(h.controller.dispatch(Action::ValidateUrl), Update::Source);
+        assert_eq!(
+            type_into_box(&mut h, 0, "https://youtu.be/abc"),
+            Update::Source
+        );
         let inspected = next_source_event(&mut h);
         h.controller
             .dispatch(Action::Service(ServiceEvent::Source(inspected)));
-        assert!(
-            matches!(&h.controller.state.remote, RemoteStatus::Ready(s) if !s.metadata.is_live())
-        );
-        assert_eq!(h.controller.dispatch(Action::StartDownload), Update::Source);
+        assert!(h.controller.state.downloading());
         let downloaded = next_source_event(&mut h);
         h.controller
             .dispatch(Action::Service(ServiceEvent::Source(downloaded)));
         assert!(matches!(
-            &h.controller.state.online_operation,
-            OnlineOperationState::Finished {
-                kind: OnlineOperationKind::Download,
+            h.controller.state.downloads.as_slice(),
+            [Download {
+                state: DownloadState::Finished { .. },
                 ..
-            }
+            }]
         ));
 
         // The recording still targets the original live URL.
@@ -3023,34 +3128,197 @@ mod tests {
     }
 
     #[test]
+    fn three_boxes_download_at_once_each_on_its_own() {
+        let mut h = online_harness(FakeBackend::returning(Ok(sample_info())));
+        h.controller.dispatch(Action::SetMode(AppMode::Download));
+        let boxes = |h: &Harness| h.controller.state.download_boxes.clone();
+        // An empty box doesn't start; what isn't a link says so.
+        assert_eq!(h.controller.dispatch(Action::StartBox(0)), Update::Nothing);
+        assert_eq!(type_into_box(&mut h, 0, "not a link"), Update::Source);
+        assert!(boxes(&h)[0].problem.is_some() && !boxes(&h)[0].busy());
+
+        // Download all starts every box with a link; the same video in two
+        // boxes downloads once.
+        for (slot, url) in [
+            (0, "https://youtu.be/a"),
+            (1, "https://youtu.be/b"),
+            (2, "https://youtu.be/a"),
+        ] {
+            h.controller.dispatch(Action::DownloadBoxEdited {
+                slot,
+                text: url.into(),
+            });
+        }
+        assert_eq!(h.controller.dispatch(Action::StartDownload), Update::Source);
+        let now = boxes(&h);
+        assert!(now[0].checking.is_some() && now[1].checking.is_some());
+        assert!(now[2].checking.is_none(), "{:?}", now[2]);
+        assert!(now[2]
+            .problem
+            .as_deref()
+            .is_some_and(|p| p.contains("box 1")));
+        // A link being checked stays as it is.
+        assert_eq!(
+            h.controller.dispatch(Action::DownloadBoxEdited {
+                slot: 0,
+                text: "https://youtu.be/z".into()
+            }),
+            Update::Nothing
+        );
+        assert_eq!(
+            type_into_box(&mut h, 2, "https://youtu.be/c"),
+            Update::Source
+        );
+
+        // Checked, each box downloads, all three at once. What the downloads
+        // report waits, to see them running together.
+        let mut later = Vec::new();
+        while boxes(&h).iter().any(|b| b.checking.is_some()) {
+            match next_source_event(&mut h) {
+                event @ SourceEvent::BoxInspected { .. } => {
+                    h.controller
+                        .dispatch(Action::Service(ServiceEvent::Source(event)));
+                }
+                event => later.push(event),
+            }
+        }
+        assert_eq!(h.controller.state.running_downloads(), 3);
+        let ids: Vec<u64> = boxes(&h).iter().map(|b| b.download.unwrap()).collect();
+
+        // Each reports in its own box.
+        h.controller.dispatch(Action::Service(ServiceEvent::Source(
+            SourceEvent::Progress {
+                operation: crate::services::operation::Operation::Transfer(ids[1]),
+                phase: "Downloading…".into(),
+                fraction: Some(0.5),
+            },
+        )));
+        let progress = |h: &Harness, id: u64| {
+            h.controller
+                .state
+                .downloads
+                .iter()
+                .find(|d| d.id == id)
+                .map(|d| d.state.clone())
+        };
+        assert_eq!(
+            progress(&h, ids[1]),
+            Some(DownloadState::Running {
+                progress: "Downloading… — 50%".into()
+            })
+        );
+        assert_eq!(
+            progress(&h, ids[0]),
+            Some(DownloadState::Running {
+                progress: "Preparing source…".into()
+            })
+        );
+
+        // Cancelling box 1 stops only its download, and keeps its link.
+        assert_eq!(h.controller.dispatch(Action::CancelBox(0)), Update::Source);
+        assert_eq!(h.controller.state.running_downloads(), 2);
+        assert_eq!(boxes(&h)[0].download, None);
+        assert_eq!(boxes(&h)[0].text, "https://youtu.be/a");
+
+        // The others end; a saved one empties its box. What the cancelled
+        // one may have reported is let go.
+        for event in later {
+            h.controller
+                .dispatch(Action::Service(ServiceEvent::Source(event)));
+        }
+        while h.controller.state.downloading() {
+            let event = next_source_event(&mut h);
+            h.controller
+                .dispatch(Action::Service(ServiceEvent::Source(event)));
+        }
+        while let Some(ServiceEvent::Source(event)) =
+            h.events.recv_timeout(Duration::from_millis(200))
+        {
+            h.controller
+                .dispatch(Action::Service(ServiceEvent::Source(event)));
+        }
+        let now = boxes(&h);
+        assert!(now.iter().all(|b| !b.busy()), "{now:?}");
+        assert_eq!(
+            now.iter().map(|b| b.text.as_str()).collect::<Vec<_>>(),
+            ["https://youtu.be/a", "", ""]
+        );
+        let urls: Vec<&str> = h
+            .controller
+            .state
+            .downloads
+            .iter()
+            .map(|d| {
+                assert!(matches!(d.state, DownloadState::Finished { .. }), "{d:?}");
+                d.url.as_str()
+            })
+            .collect();
+        assert_eq!(urls, ["https://youtu.be/b", "https://youtu.be/c"]);
+
+        // Ended ones can be taken off the list.
+        assert_eq!(
+            h.controller.dispatch(Action::ClearDownloads),
+            Update::Source
+        );
+        assert!(h.controller.state.downloads.is_empty());
+    }
+
+    #[test]
+    fn a_box_refuses_a_live_stream_and_keeps_its_link() {
+        let mut info = sample_info();
+        info.live_status = crate::domain::source::LiveStatus::IsLive;
+        info.duration = None;
+        let mut h = online_harness(FakeBackend::returning(Ok(info)));
+        assert_eq!(
+            type_into_box(&mut h, 1, "https://kick.com/someone"),
+            Update::Source
+        );
+        let inspected = next_source_event(&mut h);
+        h.controller
+            .dispatch(Action::Service(ServiceEvent::Source(inspected)));
+        let entry = &h.controller.state.download_boxes[1];
+        assert!(entry
+            .problem
+            .as_deref()
+            .is_some_and(|p| p.contains("Record")));
+        assert_eq!(entry.text, "https://kick.com/someone");
+        assert!(!entry.busy() && h.controller.state.downloads.is_empty());
+    }
+
+    #[test]
     fn cancel_affects_only_its_own_operation() {
         let mut h = online_harness(FakeBackend::returning(Ok(sample_info())));
         h.controller.state.remote =
             RemoteStatus::Ready(Box::new(live_source("https://www.twitch.tv/a")));
         h.controller.dispatch(Action::StartRecording);
         // Cancelling a download leaves the recording alone.
-        h.controller.state.online_operation =
-            OnlineOperationState::Running(OnlineOperationKind::Download);
+        h.controller
+            .state
+            .downloads
+            .push(running_download(7, "https://youtu.be/abc"));
         assert_eq!(
             h.controller.dispatch(Action::CancelOnlineOperation),
             Update::Source
         );
+        assert!(h.controller.state.downloads.is_empty());
         assert!(h.controller.state.recording.is_running());
         assert!(!h.controller.state.recording_stopping);
 
         // Cancelling the recording leaves a finished download alone.
-        h.controller.state.online_operation = OnlineOperationState::Finished {
-            kind: OnlineOperationKind::Download,
-            output: PathBuf::from("video.mp4"),
-        };
+        h.controller.state.downloads.push(Download {
+            state: DownloadState::Finished {
+                output: PathBuf::from("video.mp4"),
+            },
+            ..running_download(8, "https://youtu.be/abc")
+        });
         assert_eq!(
             h.controller.dispatch(Action::CancelRecording),
             Update::Source
         );
         assert_eq!(h.controller.state.recording, RecordingState::Idle);
         assert!(matches!(
-            h.controller.state.online_operation,
-            OnlineOperationState::Finished { .. }
+            h.controller.state.downloads[0].state,
+            DownloadState::Finished { .. }
         ));
         // The aborted recording never reports back.
         assert!(h
@@ -3087,11 +3355,12 @@ mod tests {
             .download_notice
             .as_deref()
             .is_some_and(|n| n.contains("Record")));
-        assert_eq!(h.controller.dispatch(Action::StartDownload), Update::Source);
+        // Download downloads from its boxes, not from the link opened there.
         assert_eq!(
-            h.controller.state.online_operation,
-            OnlineOperationState::Idle
+            h.controller.dispatch(Action::StartDownload),
+            Update::Nothing
         );
+        assert!(h.controller.state.downloads.is_empty());
         // No reconnect/preview in Download.
         let loads = commands
             .borrow()
@@ -3205,7 +3474,7 @@ mod tests {
     }
 
     #[test]
-    fn an_online_video_waits_on_pages_that_dont_show_it() {
+    fn an_online_video_plays_on_unseen_on_pages_that_dont_show_it() {
         let player = FakePlayer::default();
         let commands = player.0.clone();
         let mut h = Harness::with_player(Ok(bare_media("ignored", 20_000)), player);
@@ -3214,15 +3483,17 @@ mod tests {
             sample_info(),
         )));
         h.controller.state.playback.status = PlaybackStatus::Playing;
+        // Its sound goes on; its picture isn't even decoded.
         h.controller.dispatch(Action::SetMode(AppMode::Edit));
-        assert_eq!(*commands.borrow(), ["pause"]);
-        // Still loaded: nothing is fetched again.
+        assert_eq!(*commands.borrow(), ["hide picture"]);
+        assert_eq!(h.controller.state.playback.status, PlaybackStatus::Playing);
+        // Still loaded: nothing is fetched again, the picture is back.
         h.controller.dispatch(Action::SetMode(AppMode::Clip));
-        assert_eq!(*commands.borrow(), ["pause"]);
+        assert_eq!(*commands.borrow(), ["hide picture", "picture"]);
     }
 
     #[test]
-    fn what_plays_waits_while_settings_are_open() {
+    fn what_plays_goes_on_unseen_while_settings_are_open() {
         let player = FakePlayer::default();
         let commands = player.0.clone();
         let mut h = Harness::with_player(Ok(bare_media("ignored", 20_000)), player);
@@ -3235,58 +3506,87 @@ mod tests {
             h.controller.dispatch(Action::SetMode(AppMode::Settings)),
             Update::Mode
         );
-        assert_eq!(*commands.borrow(), ["pause"]);
+        assert_eq!(*commands.borrow(), ["hide picture"]);
         assert!(h.controller.state.playback.has_media(), "still loaded");
         h.controller.dispatch(Action::SetMode(AppMode::Clip));
-        assert_eq!(*commands.borrow(), ["pause"]);
+        assert_eq!(*commands.borrow(), ["hide picture", "picture"]);
         assert!(matches!(h.controller.state.remote, RemoteStatus::Ready(_)));
 
-        // A live stream goes on in silence, so that its recent footage can
-        // still be clipped afterwards.
+        // A live stream's picture is still decoded, so that its recent
+        // footage can be clipped afterwards.
         h.controller.state.remote =
             RemoteStatus::Ready(Box::new(live_source("https://kick.com/a")));
         h.controller.state.playback.status = PlaybackStatus::Playing;
         commands.borrow_mut().clear();
         h.controller.dispatch(Action::SetMode(AppMode::Settings));
-        assert_eq!(*commands.borrow(), ["mute true"]);
+        assert_eq!(*commands.borrow(), ["hide picture, decoding"]);
         h.controller.dispatch(Action::SetMode(AppMode::Clip));
-        assert_eq!(*commands.borrow(), ["mute true", "mute false"]);
+        assert_eq!(*commands.borrow(), ["hide picture, decoding", "picture"]);
     }
 
     #[test]
-    fn a_video_opened_from_settings_is_shown_on_clip() {
+    fn a_video_opened_from_settings_or_download_is_shown_on_clip() {
+        let dir = tempfile::tempdir().unwrap();
+        for page in [AppMode::Settings, AppMode::Download] {
+            let mut h = Harness::new(vec!["ffprobe"], Ok(bare_media("ignored", 20_000)));
+            h.settle_tools(1);
+            h.controller.dispatch(Action::SetMode(page));
+            let file = video_file(&dir, "a.mp4");
+            assert_eq!(
+                h.controller.dispatch(Action::OpenMedia(file.clone())),
+                Update::Mode,
+                "{page:?}"
+            );
+            assert_eq!(h.controller.state().mode, AppMode::Clip);
+            assert!(matches!(
+                &h.controller.state().media,
+                MediaStatus::Opening { path, .. } if *path == file
+            ));
+
+            // So is one dropped on the window.
+            h.controller.dispatch(Action::SetMode(page));
+            let other = video_file(&dir, "b.mkv");
+            assert_eq!(
+                h.controller
+                    .dispatch(Action::OpenDroppedFiles(vec![other.clone()])),
+                Update::Mode,
+                "{page:?}"
+            );
+            assert_eq!(h.controller.state().mode, AppMode::Clip);
+            assert!(matches!(
+                &h.controller.state().media,
+                MediaStatus::Opening { path, .. } if *path == other
+            ));
+        }
+    }
+
+    #[test]
+    fn a_video_opened_from_settings_waits_for_a_live_clip_being_copied() {
         let mut h = Harness::new(vec!["ffprobe"], Ok(bare_media("ignored", 20_000)));
         h.settle_tools(1);
+        // 9:16 copies a live clip; Settings is shown meanwhile.
+        h.controller.dispatch(Action::SetMode(AppMode::Studio));
         h.controller.dispatch(Action::SetMode(AppMode::Settings));
+        h.controller.state.live_copying = true;
         let dir = tempfile::tempdir().unwrap();
         let file = video_file(&dir, "a.mp4");
+        // Clip can't be shown yet: said so, and nothing is opened.
         assert_eq!(
-            h.controller.dispatch(Action::OpenMedia(file.clone())),
-            Update::Mode
+            h.controller.dispatch(Action::OpenMedia(file)),
+            Update::Notice
         );
-        assert_eq!(h.controller.state().mode, AppMode::Clip);
-        assert!(matches!(
-            &h.controller.state().media,
-            MediaStatus::Opening { path, .. } if *path == file
-        ));
-
-        // So is one dropped on the window.
-        h.controller.dispatch(Action::SetMode(AppMode::Settings));
-        let other = video_file(&dir, "b.mkv");
-        assert_eq!(
-            h.controller
-                .dispatch(Action::OpenDroppedFiles(vec![other.clone()])),
-            Update::Mode
-        );
-        assert_eq!(h.controller.state().mode, AppMode::Clip);
-        assert!(matches!(
-            &h.controller.state().media,
-            MediaStatus::Opening { path, .. } if *path == other
-        ));
+        assert_eq!(h.controller.state().mode, AppMode::Settings);
+        assert!(matches!(h.controller.state().media, MediaStatus::Empty));
+        assert!(h
+            .controller
+            .state()
+            .notice
+            .as_ref()
+            .is_some_and(|n| n.title == "One moment"));
     }
 
     #[test]
-    fn a_video_opened_where_a_live_stream_was_muted_can_be_heard() {
+    fn a_video_opened_where_a_live_stream_was_hidden_is_seen() {
         let player = FakePlayer::default();
         let commands = player.0.clone();
         let mut h = Harness::with_player(Ok(bare_media("ignored", 20_000)), player);
@@ -3294,9 +3594,12 @@ mod tests {
             RemoteStatus::Ready(Box::new(live_source("https://kick.com/a")));
         h.controller.state.playback.status = PlaybackStatus::Playing;
         h.controller.dispatch(Action::SetMode(AppMode::Settings));
-        // Another page's video isn't left muted.
+        // Another page's video isn't left hidden.
         h.controller.dispatch(Action::SetMode(AppMode::Auto));
-        assert_eq!(*commands.borrow(), ["mute true", "mute false", "stop"]);
+        assert_eq!(
+            *commands.borrow(),
+            ["hide picture, decoding", "picture", "stop"]
+        );
         let dir = tempfile::tempdir().unwrap();
         let file = video_file(&dir, "a.mp4");
         h.controller.dispatch(Action::OpenMedia(file));
@@ -3304,7 +3607,7 @@ mod tests {
             commands
                 .borrow()
                 .iter()
-                .filter(|c| c.starts_with("mute"))
+                .filter(|c| c.contains("picture"))
                 .count(),
             2
         );
