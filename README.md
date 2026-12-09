@@ -100,7 +100,9 @@ and even out quiet and loud voices.
 
 Put clips in order, trim and split them, and change their speed, sound and
 colours. Add music, and texts in English or Arabic, each with its own colour
-and style. Then export for any platform: 16:9, 9:16, 1:1 or 4:5.
+and style. Build a **hook**: drag under the best moments of the video, then drag
+them to the start, and they play first, as its intro, with a flash between
+them. Then export for any platform: 16:9, 9:16, 1:1 or 4:5.
 
 <p align="center">
   <img src="docs/images/edit.png" alt="The Edit page: a vertical video with an Arabic and an English text, above a timeline with three clips, two texts and a song">
@@ -139,6 +141,8 @@ cropped and combined for these pictures.</sub>
 - **Updates itself.** New versions install from inside the app, on Windows and
   Linux.
 - **Your look.** Light, Dark and four colour themes.
+- **English or Arabic.** The whole window in either, switched in Settings at
+  once.
 
 ## Install
 
@@ -336,7 +340,8 @@ Icons come from [Lucide](https://lucide.dev) and
 [Simple Icons](https://simpleicons.org). Texts and subtitles use fonts from
 [Google Fonts](https://fonts.google.com): Montserrat, Poppins, TikTok Sans,
 Bebas Neue, Anton and Luckiest Guy for English, and Almarai, Cairo, Tajawal,
-Changa, Lalezar and El Messiri for Arabic.
+Changa, Lalezar, El Messiri, Aref Ruqaa, Amiri, Reem Kufi, Lemonada,
+Baloo Bhaijaan 2 and Rakkas for Arabic.
 
 ## License
 

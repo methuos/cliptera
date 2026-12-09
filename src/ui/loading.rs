@@ -64,7 +64,7 @@ impl Loading {
             shown: true,
             leaving,
             progress,
-            step: step.into(),
+            step: super::i18n::tr(step),
         })
     }
 }

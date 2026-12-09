@@ -1,5 +1,7 @@
 // Small marks on the mode tabs and the sidebar.
 
+import { Theme } from "../theme.slint";
+
 // Switched by one timer: an animation would redraw the window all the time.
 export global Blink {
     in-out property <bool> on: true;
@@ -18,14 +20,14 @@ export component WorkDot inherits Rectangle {
 export component CountBadge inherits Rectangle {
     in property <int> count;
     in property <color> tone;
-    width: max(16px, label.preferred-width + 8px);
-    height: 16px;
-    border-radius: 8px;
-    background: tone;
+    width: max(18px, label.preferred-width + 10px);
+    height: 18px;
+    border-radius: 9px;
+    background: Theme.fill(root.tone);
     label := Text {
         text: min(root.count, 99);
-        color: #ffffff;
-        font-size: 10px;
+        color: Theme.on-fill(root.tone);
+        font-size: Theme.font-xs;
         font-weight: 700;
     }
 }

@@ -21,6 +21,8 @@ use super::state::AppMode;
 #[derive(Debug, Clone, PartialEq)]
 pub enum Action {
     SetTheme(ThemeMode),
+    /// The window's language.
+    SetLanguage(crate::domain::Language),
     SetDefaultRenderMode(RenderMode),
     SetVideoQuality(VideoQuality),
     SetAudioOnly(bool),

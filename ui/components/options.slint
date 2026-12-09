@@ -11,13 +11,13 @@ export component QualityChoice inherits HorizontalLayout {
     in property <bool> live;
     horizontal-stretch: 0;
     spacing: 8px;
-    FieldLabel { text: "Quality"; vertical-alignment: center; }
+    FieldLabel { text: @tr("Quality"); vertical-alignment: center; }
     if !root.live: ComboBox {
-        accessible-label: "Video quality";
+        accessible-label: @tr("Video quality");
         enabled: UiState.quality-enabled;
         width: 150px;
         height: 28px;
-        model: ["Best available", "4K", "1080p60", "1080p", "720p", "480p"];
+        model: [@tr("Best available"), "4K", "1080p60", "1080p", "720p", "480p"];
         current-index: UiState.video-quality == VideoQualityChoice.best ? 0
             : UiState.video-quality == VideoQualityChoice.p2160p ? 1
             : UiState.video-quality == VideoQualityChoice.p1080p60 ? 2
@@ -33,11 +33,11 @@ export component QualityChoice inherits HorizontalLayout {
         }
     }
     if root.live: ComboBox {
-        accessible-label: "Video quality";
+        accessible-label: @tr("Video quality");
         enabled: UiState.quality-enabled;
         width: 150px;
         height: 28px;
-        model: ["Best available", "1080p60", "1080p", "720p", "480p"];
+        model: [@tr("Best available"), "1080p60", "1080p", "720p", "480p"];
         current-index: UiState.video-quality == VideoQualityChoice.best ? 0
             : UiState.video-quality == VideoQualityChoice.p1080p60 ? 1
             : UiState.video-quality == VideoQualityChoice.p1080p ? 2
@@ -53,20 +53,25 @@ export component QualityChoice inherits HorizontalLayout {
     }
 }
 
-export component RenderModeChoices inherits HorizontalLayout {
+// The label beside the choices, or above them where there is no room.
+export component RenderModeChoices inherits VerticalLayout {
+    in property <bool> stacked;
     horizontal-stretch: 0;
-    spacing: 8px;
-    FieldLabel { text: "Cut"; vertical-alignment: center; }
-    Segmented {
-        accessible-label: "Render mode";
-        options: ["Auto", "Fast Copy", "Accurate"];
-        segment-width: 70px;
-        width: 3 * 72px + 2px;
-        selected: UiState.render-mode == RenderModeChoice.auto ? 0
-            : UiState.render-mode == RenderModeChoice.stream-copy ? 1 : 2;
-        activated(index) => {
-            UiState.set-render-mode(index == 0 ? RenderModeChoice.auto
-                : index == 1 ? RenderModeChoice.stream-copy : RenderModeChoice.accurate);
+    spacing: 4px;
+    if root.stacked: FieldLabel { text: @tr("Cut"); }
+    HorizontalLayout {
+        spacing: 8px;
+        if !root.stacked: FieldLabel { text: @tr("Cut"); vertical-alignment: center; }
+        Segmented {
+            accessible-label: @tr("Render mode");
+            options: [@tr("Auto"), @tr("Fast Copy"), @tr("Accurate")];
+            segment-width: 70px;
+            selected: UiState.render-mode == RenderModeChoice.auto ? 0
+                : UiState.render-mode == RenderModeChoice.stream-copy ? 1 : 2;
+            activated(index) => {
+                UiState.set-render-mode(index == 0 ? RenderModeChoice.auto
+                    : index == 1 ? RenderModeChoice.stream-copy : RenderModeChoice.accurate);
+            }
         }
     }
 }
@@ -74,7 +79,7 @@ export component RenderModeChoices inherits HorizontalLayout {
 export component VerticalChoice inherits VerticalLayout {
     alignment: center;
     CheckRow {
-        label: "Vertical (9:16)";
+        label: @tr("Vertical (9:16)");
         checked: UiState.vertical-output;
         enabled: UiState.vertical-enabled;
         toggled(value) => { UiState.set-vertical-output(value); }
@@ -95,7 +100,7 @@ export component TransferOptions inherits Panel {
         VerticalLayout {
             alignment: center;
             CheckRow {
-                label: "Audio only";
+                label: @tr("Audio only");
                 checked: UiState.audio-only;
                 enabled: UiState.audio-enabled;
                 toggled(value) => { UiState.set-audio-only(value); }

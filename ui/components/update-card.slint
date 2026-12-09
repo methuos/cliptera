@@ -76,7 +76,7 @@ export component UpdateCard inherits Rectangle {
         if root.stage == UpdateStage.available: VerticalLayout {
             alignment: center;
             ToneButton {
-                text: "What's new";
+                text: @tr("What's new");
                 button-style: ButtonStyle.outline;
                 button-height: 30px;
                 clicked => { UiState.show-release-notes(); }
@@ -85,7 +85,7 @@ export component UpdateCard inherits Rectangle {
         if root.stage == UpdateStage.available: VerticalLayout {
             alignment: center;
             ToneButton {
-                text: UiState.app-update.installs ? "Update" : "Get it";
+                text: UiState.app-update.installs ? @tr("Update") : @tr("Get it");
                 icon: Icons.download;
                 button-height: 30px;
                 clicked => { UiState.install-update(); }
@@ -94,7 +94,7 @@ export component UpdateCard inherits Rectangle {
         if root.stage == UpdateStage.ready: VerticalLayout {
             alignment: center;
             ToneButton {
-                text: "Restart to update";
+                text: @tr("Restart to update");
                 icon: Icons.reset;
                 button-height: 30px;
                 clicked => { UiState.restart-to-update(); }
@@ -103,7 +103,7 @@ export component UpdateCard inherits Rectangle {
         if root.stage == UpdateStage.installed: VerticalLayout {
             alignment: center;
             ToneButton {
-                text: "Restart";
+                text: @tr("Restart");
                 icon: Icons.reset;
                 button-height: 30px;
                 clicked => { UiState.restart-to-update(); }
@@ -112,7 +112,7 @@ export component UpdateCard inherits Rectangle {
         if root.stage == UpdateStage.failed: VerticalLayout {
             alignment: center;
             ToneButton {
-                text: "Try again";
+                text: @tr("Try again");
                 button-style: ButtonStyle.outline;
                 button-height: 30px;
                 clicked => { UiState.check-for-updates(); }

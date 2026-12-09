@@ -157,6 +157,54 @@ fonts!(
             line: 1.563,
             letter: 0.660,
         },
+        /// Ruqaa calligraphy.
+        ArefRuqaa => Face {
+            name: "Aref Ruqaa",
+            family: "Aref Ruqaa Bold",
+            file: "ArefRuqaa-Bold.ttf",
+            line: 1.660,
+            letter: 0.688,
+        },
+        /// Classic Naskh, as books are set.
+        Amiri => Face {
+            name: "Amiri",
+            family: "Amiri Bold",
+            file: "Amiri-Bold.ttf",
+            line: 2.760,
+            letter: 0.735,
+        },
+        /// Geometric Kufi.
+        ReemKufi => Face {
+            name: "Reem Kufi",
+            family: "Reem Kufi Bold",
+            file: "ReemKufi-Bold.ttf",
+            line: 1.800,
+            letter: 0.800,
+        },
+        /// Round and friendly.
+        Lemonada => Face {
+            name: "Lemonada",
+            family: "Lemonada Bold",
+            file: "Lemonada-Bold.ttf",
+            line: 1.997,
+            letter: 0.775,
+        },
+        /// Heavy and round.
+        BalooBhaijaan => Face {
+            name: "Baloo Bhaijaan",
+            family: "Baloo Bhaijaan 2 ExtraBold",
+            file: "BalooBhaijaan2-ExtraBold.ttf",
+            line: 1.712,
+            letter: 0.678,
+        },
+        /// Bold display letters.
+        Rakkas => Face {
+            name: "Rakkas",
+            family: "Rakkas",
+            file: "Rakkas-Regular.ttf",
+            line: 1.491,
+            letter: 0.594,
+        },
     }
 );
 
@@ -242,8 +290,8 @@ mod tests {
         families.dedup();
         files.sort_unstable();
         files.dedup();
-        assert_eq!(families.len(), 12);
-        assert_eq!(files.len(), 12);
+        assert_eq!(families.len(), 18);
+        assert_eq!(files.len(), 18);
         let json = serde_json::to_string(&Fonts {
             latin: LatinFont::TiktokSans,
             arabic: ArabicFont::ElMessiri,
@@ -252,5 +300,7 @@ mod tests {
         assert_eq!(json, r#"{"latin":"tiktok_sans","arabic":"el_messiri"}"#);
         let back: Fonts = serde_json::from_str(r#"{"latin":"bebas_neue"}"#).unwrap();
         assert_eq!(back.arabic, ArabicFont::Almarai);
+        let back: Fonts = serde_json::from_str(r#"{"arabic":"aref_ruqaa"}"#).unwrap();
+        assert_eq!(back.arabic, ArabicFont::ArefRuqaa);
     }
 }

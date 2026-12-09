@@ -5,7 +5,7 @@
 import { ScrollView } from "std-widgets.slint";
 import { Theme } from "../theme.slint";
 import { Icon, Icons } from "icons.slint";
-import { EditUi, EditKind, EditClipView, EditTextView } from "../edit-state.slint";
+import { EditUi, EditKind, EditClipView, EditMomentView, EditTextView } from "../edit-state.slint";
 
 component Edge inherits TouchArea {
     in property <string> label;
@@ -95,18 +95,19 @@ component ClipBlock inherits Rectangle {
         fill: #000000a0;
         commands: "M 0 0 L 10 0 L 10 10 Z";
     }
+    // The name, over a shade, clear of the hook's mark under it.
     Rectangle {
         y: parent.height - self.height;
-        height: 16px;
-        background: @linear-gradient(180deg, #00000000, #000000b0);
+        height: 24px;
+        background: @linear-gradient(180deg, #00000000, #000000c0);
         Text {
             x: 7px;
             width: parent.width - 14px;
-            height: 100%;
-            text: (root.item.missing ? "Missing: " : "") + root.item.name
+            height: parent.height - 4px;
+            text: (root.item.missing ? @tr("Missing: ") : "") + root.item.name
                 + (root.item.note == "" ? "" : "  ·  " + root.item.note);
             color: root.item.missing ? #ff8080 : #ffffff;
-            font-size: 10px;
+            font-size: Theme.font-xs;
             font-weight: 600;
             vertical-alignment: center;
             overflow: elide;
@@ -145,14 +146,14 @@ component ClipBlock inherits Rectangle {
         x: 0;
         height: 100%;
         visible: root.item.selected && root.width > 24px;
-        label: "Trim start";
+        label: @tr("Trim start");
         dropped(by) => { EditUi.trim-clip(root.item.id, by / 1px / root.pps, 0); }
     }
     right := Edge {
         x: parent.width - self.width;
         height: 100%;
         visible: root.item.selected && root.width > 24px;
-        label: "Trim end";
+        label: @tr("Trim end");
         dropped(by) => { EditUi.trim-clip(root.item.id, 0, by / 1px / root.pps); }
     }
 }
@@ -180,14 +181,14 @@ component TextBlock inherits Rectangle {
     accessible-role: button;
     accessible-label: self.item.text;
 
-    Icon { x: 6px; y: (parent.height - self.height) / 2; source: Icons.text; tint: Theme.text; size: 11px; }
+    Icon { x: 6px; y: (parent.height - self.height) / 2; source: Icons.text; tint: Theme.text; size: 12px; }
     Text {
-        x: 21px;
-        width: max(0px, parent.width - 26px);
+        x: 23px;
+        width: max(0px, parent.width - 28px);
         height: 100%;
         text: root.item.text;
         color: Theme.text;
-        font-size: 10px;
+        font-size: Theme.font-xs;
         vertical-alignment: center;
         overflow: elide;
     }
@@ -219,7 +220,7 @@ component TextBlock inherits Rectangle {
         x: 0;
         height: 100%;
         visible: root.item.selected && root.width > 24px;
-        label: "Text start";
+        label: @tr("Text start");
         dropped(by) => {
             EditUi.time-text-item(root.item.id,
                 clamp(root.item.start + by / 1px / root.pps, 0, root.item.end - 0.1), root.item.end);
@@ -229,7 +230,7 @@ component TextBlock inherits Rectangle {
         x: parent.width - self.width;
         height: 100%;
         visible: root.item.selected && root.width > 24px;
-        label: "Text end";
+        label: @tr("Text end");
         dropped(by) => {
             EditUi.time-text-item(root.item.id, root.item.start,
                 max(root.item.start + 0.1, root.item.end + by / 1px / root.pps));
@@ -237,10 +238,94 @@ component TextBlock inherits Rectangle {
     }
 }
 
+// One of the hook's moments on its row. Picked, it waits under its part of
+// the video, outlined; dragged to the start it is in the intro, solid, its
+// number its place there. Dragged along the row, it goes where it is
+// dropped: among the intro's moments, or back under its part.
+component MomentBlock inherits Rectangle {
+    in property <EditMomentView> item;
+    in property <float> pps;
+    // How far past the intro a drop still counts as at the start.
+    in property <float> reach;
+    callback focus-keys();
+    property <length> offset: 0px;
+    property <bool> dragging: false;
+
+    x: max(0px, self.item.start * self.pps * 1px + self.offset);
+    width: max(4px, self.item.length * self.pps * 1px - 1px);
+    border-radius: 4px;
+    background: !self.item.placed
+        ? Theme.hook.transparentize(touch.has-hover || self.dragging ? 0.55 : 0.75)
+        : touch.has-hover || self.dragging ? Theme.fill(Theme.hook).brighter(0.12) : Theme.fill(Theme.hook);
+    border-width: self.item.selected ? 2px : self.item.placed ? 0px : 1px;
+    border-color: self.item.selected ? (Theme.dark ? #ffffff : #2b0a4a) : Theme.hook;
+    drop-shadow-blur: self.dragging ? 8px : 0px;
+    drop-shadow-color: #00000080;
+    clip: true;
+    accessible-role: button;
+    accessible-label: self.item.placed ? @tr("Hook moment ") + self.item.number
+        : @tr("Picked moment: drag it to the start");
+
+    touch := TouchArea {
+        mouse-cursor: root.dragging ? grabbing : grab;
+        moved => {
+            if (self.pressed && (root.dragging || abs(self.mouse-x - self.pressed-x) > 4px)) {
+                root.dragging = true;
+                root.offset += self.mouse-x - self.pressed-x;
+            }
+        }
+        pointer-event(event) => {
+            if (event.kind == PointerEventKind.down && event.button == PointerEventButton.left) {
+                root.dragging = false;
+                root.offset = 0px;
+                root.focus-keys();
+            } else if (event.kind == PointerEventKind.up && event.button == PointerEventButton.left) {
+                if (root.dragging) {
+                    EditUi.place-moment(root.item.id, max(0, root.x / 1px / root.pps), root.reach);
+                } else {
+                    EditUi.select(EditKind.moment, root.item.id);
+                    EditUi.seek(root.item.from);
+                }
+                root.dragging = false;
+                root.offset = 0px;
+            } else if (event.kind == PointerEventKind.cancel) {
+                root.dragging = false;
+                root.offset = 0px;
+            }
+        }
+    }
+    // White on the solid moments; on a picked one, whatever shows the row
+    // through it.
+    property <color> ink: self.item.placed || Theme.dark ? #ffffff : #3b0764;
+    HorizontalLayout {
+        padding-left: 5px;
+        padding-right: 5px;
+        spacing: 4px;
+        alignment: start;
+        if root.width > 20px: VerticalLayout {
+            alignment: center;
+            Icon { source: root.item.placed ? Icons.hook : Icons.left; tint: root.ink; size: 12px; }
+        }
+        Text {
+            text: !root.item.placed
+                ? (root.width > 110px ? @tr("Drag to the start") : root.width > 40px ? @tr("Start") : "")
+                : root.width > 64px ? @tr("{}  ·  {} s", root.item.number, round(root.item.length * 10) / 10)
+                : root.item.number;
+            color: root.ink;
+            font-size: Theme.font-xs;
+            font-weight: 800;
+            vertical-alignment: center;
+            overflow: elide;
+        }
+    }
+}
+
 export component EditTimeline inherits Rectangle {
     callback focus-keys();
 
-    property <length> ruler: 18px;
+    property <length> ruler: 20px;
+    // The hook's row, under the clips.
+    property <length> lane: EditUi.clips.length > 0 ? 28px : 0px;
     property <length> clip-height: 56px;
     property <length> text-height: EditUi.text-rows * 22px;
     property <length> music-height: EditUi.music.active ? 24px : 0px;
@@ -249,6 +334,10 @@ export component EditTimeline inherits Rectangle {
         ? max(0.01, (scroll.visible-width - 2 * self.pad) / 1px / EditUi.total) * EditUi.zoom : 10;
     property <length> playhead: self.pad + EditUi.position * self.pps * 1px;
     property <length> drop-at: -100px;
+    // The part being dragged across in the hook's row, shown over the clips.
+    property <bool> hook-drag: false;
+    property <float> hook-from;
+    property <float> hook-at;
     // Labels at least this far apart.
     property <float> wanted: 74 / self.pps;
     property <float> step: self.wanted <= 0.5 ? 0.5 : self.wanted <= 1 ? 1 : self.wanted <= 2 ? 2
@@ -264,7 +353,7 @@ export component EditTimeline inherits Rectangle {
         }
     }
 
-    height: self.ruler + self.clip-height + self.text-height + self.music-height + 24px;
+    height: self.ruler + self.lane + self.clip-height + self.text-height + self.music-height + 24px;
     border-radius: Theme.radius;
     border-width: 1px;
     border-color: Theme.border;
@@ -274,7 +363,7 @@ export component EditTimeline inherits Rectangle {
     if EditUi.clips.length == 0: VerticalLayout {
         alignment: center;
         Text {
-            text: EditUi.importing > 0 ? "Reading video…" : "Add a video, or press + on one above, to start editing";
+            text: EditUi.importing > 0 ? @tr("Reading video…") : @tr("Add a video, or press + on one above, to start editing");
             color: Theme.text-faint;
             font-size: Theme.font-sm;
             horizontal-alignment: center;
@@ -325,7 +414,7 @@ export component EditTimeline inherits Rectangle {
                         visible: parent.x + self.x + self.width <= scroll.content-width;
                         text: EditUi.clock(i * root.step);
                         color: Theme.text-faint;
-                        font-size: 9px;
+                        font-size: Theme.font-xs;
                         font-family: Theme.mono-family;
                     }
                 }
@@ -344,6 +433,23 @@ export component EditTimeline inherits Rectangle {
                     changed dragging => { if (!self.dragging) { root.drop-at = -100px; } }
                     changed drop-x => { if (self.dragging) { root.drop-at = self.drop-x; } }
                 }
+                // The parts of the video in the hook, and the one being
+                // dragged across.
+                for moment in EditUi.moments: Rectangle {
+                    x: moment.from * root.pps * 1px;
+                    y: parent.height - 4px;
+                    width: max(2px, moment.length * root.pps * 1px - 1px);
+                    height: 4px;
+                    background: moment.placed ? Theme.hook : Theme.hook.transparentize(0.5);
+                }
+                if root.hook-drag: Rectangle {
+                    x: min(root.hook-from, root.hook-at) * root.pps * 1px;
+                    width: abs(root.hook-at - root.hook-from) * root.pps * 1px;
+                    border-radius: 5px;
+                    background: Theme.hook.transparentize(0.75);
+                    border-width: 2px;
+                    border-color: Theme.hook;
+                }
                 // Where the dragged clip will be put.
                 if root.drop-at > -50px: Rectangle {
                     x: root.drop-at - 1px;
@@ -352,9 +458,119 @@ export component EditTimeline inherits Rectangle {
                 }
             }
 
+            // The hook's row: drag under the best moments of the video to
+            // play them first.
+            if EditUi.clips.length > 0: Rectangle {
+                x: root.pad;
+                y: root.ruler + root.clip-height + 3px;
+                width: max(0px, EditUi.total * root.pps * 1px);
+                height: root.lane - 5px;
+                border-radius: 4px;
+                background: Theme.hook.transparentize(hook-area.has-hover ? 0.86 : 0.92);
+                border-width: 1px;
+                border-color: Theme.hook.transparentize(0.75);
+                accessible-role: slider;
+                accessible-label: @tr("Hook: drag under the best moments of the video to pick them");
+
+                hook-area := TouchArea {
+                    property <float> from;
+                    property <bool> drag: false;
+                    property <float> at: clamp(self.mouse-x / 1px / root.pps, 0, EditUi.total);
+                    mouse-cursor: crosshair;
+                    moved => {
+                        if (self.pressed && abs(self.mouse-x - self.pressed-x) > 4px) {
+                            self.drag = true;
+                        }
+                        root.hook-drag = self.drag && self.pressed;
+                        root.hook-from = self.from;
+                        root.hook-at = self.at;
+                    }
+                    pointer-event(event) => {
+                        if (event.kind == PointerEventKind.down && event.button == PointerEventButton.left) {
+                            self.from = self.at;
+                            self.drag = false;
+                            root.focus-keys();
+                        } else if (event.kind == PointerEventKind.up && event.button == PointerEventButton.left) {
+                            if (self.drag) {
+                                EditUi.add-to-hook(self.from, self.at);
+                            } else {
+                                EditUi.seek(self.at);
+                            }
+                            self.drag = false;
+                        } else if (event.kind == PointerEventKind.cancel) {
+                            self.drag = false;
+                        }
+                        root.hook-drag = false;
+                    }
+                }
+                if EditUi.moments.length == 0 && !hook-area.drag: HorizontalLayout {
+                    padding-left: 8px;
+                    padding-right: 8px;
+                    spacing: 5px;
+                    VerticalLayout {
+                        alignment: center;
+                        Icon { source: Icons.hook; tint: Theme.hook; size: 12px; }
+                    }
+                    Text {
+                        text: @tr("Hook: drag here under the best moments, then drag them to the start. What is at the start plays first.");
+                        color: Theme.hook;
+                        font-size: Theme.font-xs;
+                        font-weight: 600;
+                        vertical-alignment: center;
+                        horizontal-stretch: 1;
+                        min-width: 0px;
+                        overflow: elide;
+                    }
+                }
+                // The intro: where its moments play from, first.
+                if EditUi.hook.count > 0: Rectangle {
+                    x: 0;
+                    width: EditUi.hook.length * root.pps * 1px;
+                    border-radius: 4px;
+                    background: Theme.hook.transparentize(0.8);
+                }
+                // Those only picked under those in the intro.
+                for moment in EditUi.moments: Rectangle {
+                    if !moment.placed: MomentBlock {
+                        item: moment;
+                        pps: root.pps;
+                        reach: max(moment.length, 48 / max(root.pps, 0.001));
+                        y: 2px;
+                        height: parent.height - 4px;
+                        focus-keys => { root.focus-keys(); }
+                    }
+                }
+                for moment in EditUi.moments: Rectangle {
+                    if moment.placed: MomentBlock {
+                        item: moment;
+                        pps: root.pps;
+                        reach: max(moment.length, 48 / max(root.pps, 0.001));
+                        y: 2px;
+                        height: parent.height - 4px;
+                        focus-keys => { root.focus-keys(); }
+                    }
+                }
+                if hook-area.drag && hook-area.pressed: Rectangle {
+                    x: min(hook-area.from, hook-area.at) * root.pps * 1px;
+                    y: 2px;
+                    width: abs(hook-area.at - hook-area.from) * root.pps * 1px;
+                    height: parent.height - 4px;
+                    border-radius: 4px;
+                    background: Theme.hook.transparentize(0.45);
+                    border-width: 1px;
+                    border-color: Theme.hook;
+                    if self.width > 40px: Text {
+                        text: @tr("{} s", round(abs(hook-area.at - hook-area.from) * 10) / 10);
+                        color: Theme.dark ? #ffffff : #3b0764;
+                        font-size: Theme.font-xs;
+                        font-weight: 800;
+                    }
+                }
+            }
+
             Rectangle {
                 x: root.pad;
-                y: root.ruler + root.clip-height + 4px;
+                y: root.ruler + root.lane + root.clip-height + 4px;
                 width: parent.width - 2 * root.pad;
                 height: root.text-height;
                 for item in EditUi.texts: TextBlock {
@@ -369,7 +585,7 @@ export component EditTimeline inherits Rectangle {
 
             if EditUi.music.active: Rectangle {
                 x: root.pad;
-                y: root.ruler + root.clip-height + root.text-height + 6px;
+                y: root.ruler + root.lane + root.clip-height + root.text-height + 6px;
                 width: max(6px, EditUi.total * root.pps * 1px);
                 height: 20px;
                 border-radius: 4px;
@@ -377,7 +593,7 @@ export component EditTimeline inherits Rectangle {
                 border-width: EditUi.music.selected ? 2px : 0px;
                 border-color: Theme.start;
                 accessible-role: button;
-                accessible-label: "Music";
+                accessible-label: @tr("Music");
                 TouchArea {
                     mouse-cursor: pointer;
                     clicked => {
@@ -385,14 +601,14 @@ export component EditTimeline inherits Rectangle {
                         EditUi.select(EditKind.music, 0);
                     }
                 }
-                Icon { x: 6px; y: (parent.height - self.height) / 2; source: Icons.music; tint: Theme.text; size: 11px; }
+                Icon { x: 6px; y: (parent.height - self.height) / 2; source: Icons.music; tint: Theme.text; size: 12px; }
                 Text {
-                    x: 22px;
-                    width: max(0px, parent.width - 28px);
+                    x: 23px;
+                    width: max(0px, parent.width - 29px);
                     height: 100%;
                     text: EditUi.music.name;
                     color: Theme.text;
-                    font-size: 10px;
+                    font-size: Theme.font-xs;
                     vertical-alignment: center;
                     overflow: elide;
                 }

@@ -43,21 +43,21 @@ component ClipActions inherits HorizontalLayout {
     spacing: 8px;
     // A live stream is saved from the minutes box on the page.
     if UiState.timeline.live && UiState.live-clip-saving: ToneButton {
-        text: UiState.live-cancelling ? "Cancelling…" : "Cancel export";
+        text: UiState.live-cancelling ? @tr("Cancelling…") : @tr("Cancel export");
         icon: Icons.close;
         enabled: !UiState.live-cancelling;
         button-style: ButtonStyle.outline;
         clicked => { UiState.cancel-live-clip(); }
     }
     if !UiState.timeline.live: ToneButton {
-        text: "Start Clip";
+        text: @tr("Start Clip");
         icon: Icons.play;
         tone: Theme.start;
         enabled: UiState.render.can-start;
         clicked => { UiState.start-clip(); }
     }
     if !UiState.timeline.live: ToneButton {
-        text: "Stop / Cancel";
+        text: @tr("Stop / Cancel");
         icon: Icons.close;
         tone: Theme.danger-strong;
         button-style: ButtonStyle.soft;
@@ -69,14 +69,14 @@ component ClipActions inherits HorizontalLayout {
 component DownloadActions inherits HorizontalLayout {
     spacing: 8px;
     ToneButton {
-        text: UiState.online-busy ? "Downloading…" : "Download";
+        text: UiState.online-busy ? @tr("Downloading…") : @tr("Download");
         icon: Icons.download;
         tone: Theme.mode-download;
         enabled: UiState.can-download;
         clicked => { UiState.start-download(); }
     }
     ToneButton {
-        text: "Cancel";
+        text: @tr("Cancel");
         icon: Icons.close;
         tone: Theme.danger-strong;
         button-style: ButtonStyle.soft;
@@ -92,32 +92,32 @@ component RecordActions inherits HorizontalLayout {
     changed busy => { self.sure = false; }
     spacing: 8px;
     if !UiState.recording-busy: ToneButton {
-        text: "Start Recording";
+        text: @tr("Start Recording");
         icon: Icons.record;
         tone: Theme.mode-record;
         enabled: UiState.can-record;
         clicked => { UiState.start-recording(); }
     }
     if UiState.recording-busy && !root.sure: ToneButton {
-        text: UiState.recording-stopping ? "Finishing…" : "Stop & Save";
+        text: UiState.recording-stopping ? @tr("Finishing…") : @tr("Stop & Save");
         icon: Icons.stop;
         tone: Theme.mode-record;
         enabled: !UiState.recording-stopping;
         clicked => { UiState.stop-recording(); }
     }
     if UiState.recording-busy && !root.sure: ToneButton {
-        text: "Cancel recording";
+        text: @tr("Cancel recording");
         icon: Icons.trash;
         button-style: ButtonStyle.outline;
         clicked => { root.sure = true; }
     }
     if UiState.recording-busy && root.sure: ToneButton {
-        text: "Keep recording";
+        text: @tr("Keep recording");
         button-style: ButtonStyle.outline;
         clicked => { root.sure = false; }
     }
     if UiState.recording-busy && root.sure: ToneButton {
-        text: "Delete the footage";
+        text: @tr("Delete the footage");
         icon: Icons.trash;
         tone: Theme.danger-strong;
         button-style: ButtonStyle.soft;
@@ -134,14 +134,14 @@ component VerticalActions inherits HorizontalLayout {
     property <bool> saving: UiState.live-clip-saving || self.online;
     spacing: 8px;
     ToneButton {
-        text: root.saving ? "Building 9:16 clip…" : "Save 9:16 Clip";
+        text: root.saving ? @tr("Building 9:16 clip…") : @tr("Save 9:16 Clip");
         icon: Icons.download;
         tone: Theme.start;
         enabled: UiState.can-save-studio-clip;
         clicked => { UiState.save-studio-clip(); }
     }
     if root.saving: ToneButton {
-        text: UiState.live-cancelling ? "Cancelling…" : "Cancel export";
+        text: UiState.live-cancelling ? @tr("Cancelling…") : @tr("Cancel export");
         icon: Icons.close;
         enabled: !UiState.live-cancelling;
         button-style: ButtonStyle.outline;
@@ -158,15 +158,15 @@ component VerticalActions inherits HorizontalLayout {
 component AutoActions inherits HorizontalLayout {
     spacing: 8px;
     ToneButton {
-        text: UiState.auto-options.cut == 2 ? "Save with subtitles"
-            : UiState.auto-options.cut == 1 ? "Cut video" : "Cut pauses";
+        text: UiState.auto-options.cut == 2 ? @tr("Save with subtitles")
+            : UiState.auto-options.cut == 1 ? @tr("Cut video") : @tr("Cut pauses");
         icon: Icons.auto;
         tone: Theme.mode-auto;
         enabled: UiState.auto-can-start;
         clicked => { UiState.auto-start(); }
     }
     if UiState.auto-can-cancel: ToneButton {
-        text: "Cancel";
+        text: @tr("Cancel");
         icon: Icons.close;
         tone: Theme.danger-strong;
         button-style: ButtonStyle.soft;
@@ -175,8 +175,8 @@ component AutoActions inherits HorizontalLayout {
     // Subtitles to check before cutting. Narrow windows have room for a
     // word on each button.
     if UiState.auto-check == SubtitleCheck.unwritten && !UiState.auto-busy: ToneButton {
-        text: Metrics.wide ? "Write subtitles" : "Write";
-        accessible-label: "Write subtitles";
+        text: Metrics.wide ? @tr("Write subtitles") : @tr("Write");
+        accessible-label: @tr("Write subtitles");
         icon: Icons.text;
         tone: Theme.mode-auto;
         button-style: ButtonStyle.outline;
@@ -186,7 +186,7 @@ component AutoActions inherits HorizontalLayout {
     if !UiState.auto-speech-ready && UiState.auto-options.subtitles: ToneButton {
         // The download size, where there is room for it.
         text: Metrics.wide ? "Set up subtitles (" + UiState.auto-setup-size + ")" : "Set up";
-        accessible-label: "Set up subtitles";
+        accessible-label: @tr("Set up subtitles");
         icon: Icons.download;
         button-style: ButtonStyle.outline;
         enabled: !UiState.auto-busy;
@@ -245,7 +245,7 @@ export component ActionDock inherits Rectangle {
 
         if UiState.dock.output != "": IconButton {
             icon: Icons.folder;
-            label: "Show in folder";
+            label: @tr("Show in folder");
             size: 34px;
             clicked => { UiState.show-in-folder(UiState.dock.output); }
         }

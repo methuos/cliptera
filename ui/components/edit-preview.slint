@@ -1,7 +1,7 @@
 // The edited video at the playhead, with its texts, and the transport.
 
 import { Theme } from "../theme.slint";
-import { Icons } from "icons.slint";
+import { Icon, Icons } from "icons.slint";
 import { IconButton } from "controls.slint";
 import { Command } from "edit-controls.slint";
 import { EditUi, EditKind, EditCommand, EditOverlayView } from "../edit-state.slint";
@@ -30,7 +30,7 @@ component Overlay inherits Rectangle {
     y: self.cy - self.height / 2;
     background: self.item.style == 1 ? self.item.back : transparent;
     accessible-role: button;
-    accessible-label: "Text: " + self.item.text;
+    accessible-label: @tr("Text: ") + self.item.text;
 
     shown := Text {
         x: root.border;
@@ -88,7 +88,7 @@ component VolumeBar inherits Rectangle {
         : EditUi.muted ? 0 : EditUi.volume;
     width: 60px;
     accessible-role: slider;
-    accessible-label: "Preview volume";
+    accessible-label: @tr("Preview volume");
     accessible-value: round(self.shown * 100) + "%";
     Rectangle {
         y: (parent.height - self.height) / 2;
@@ -105,6 +105,8 @@ component VolumeBar inherits Rectangle {
 }
 
 export component EditPreview inherits VerticalLayout {
+    // Filling the screen: no panels to show or hide beside it.
+    in property <bool> full: false;
     callback focus-keys();
     spacing: 6px;
 
@@ -112,9 +114,9 @@ export component EditPreview inherits VerticalLayout {
         vertical-stretch: 1;
         min-height: 130px;
         min-width: 200px;
-        background: Theme.player-bg;
-        border-radius: Theme.radius;
-        border-width: 1px;
+        background: root.full ? #000000 : Theme.player-bg;
+        border-radius: root.full ? 0px : Theme.radius;
+        border-width: root.full ? 0px : 1px;
         border-color: Theme.border;
         clip: true;
 
@@ -134,11 +136,19 @@ export component EditPreview inherits VerticalLayout {
                 background: #000000;
                 opacity: EditUi.shade;
             }
+            if EditUi.has-frame && EditUi.flash > 0: Rectangle {
+                background: #ffffff;
+                opacity: EditUi.flash;
+            }
             TouchArea {
                 mouse-cursor: pointer;
                 clicked => {
                     root.focus-keys();
                     EditUi.do(EditCommand.play);
+                }
+                double-clicked => {
+                    root.focus-keys();
+                    EditUi.do(EditCommand.full-screen);
                 }
             }
             for item in EditUi.overlays: Overlay {
@@ -148,10 +158,34 @@ export component EditPreview inherits VerticalLayout {
                 focus-keys => { root.focus-keys(); }
             }
         }
+        // Only here, never in the export: which moment of the hook plays.
+        if EditUi.hook-badge != "" && EditUi.has-frame: Rectangle {
+            x: canvas.x + 8px;
+            y: canvas.y + 8px;
+            width: badge.preferred-width + 16px;
+            height: 24px;
+            border-radius: 12px;
+            background: Theme.fill(Theme.hook);
+            badge := HorizontalLayout {
+                x: 8px;
+                spacing: 5px;
+                VerticalLayout {
+                    alignment: center;
+                    Icon { source: Icons.hook; tint: #ffffff; size: 12px; }
+                }
+                Text {
+                    text: EditUi.hook-badge;
+                    color: #ffffff;
+                    font-size: Theme.font-xs;
+                    font-weight: 800;
+                    vertical-alignment: center;
+                }
+            }
+        }
         if EditUi.preview-text != "": Text {
             width: parent.width - 24px;
             text: EditUi.preview-text;
-            color: #ffffff88;
+            color: #ffffffb3;
             font-size: Theme.font-sm;
             horizontal-alignment: center;
             wrap: word-wrap;
@@ -161,15 +195,27 @@ export component EditPreview inherits VerticalLayout {
     HorizontalLayout {
         height: 28px;
         spacing: 4px;
-        Command { icon: Icons.left; label: "Previous frame"; command: step-back; enabled: EditUi.total > 0; }
+        padding-left: root.full ? 12px : 0px;
+        padding-right: root.full ? 12px : 0px;
+        // Closes the media, or opens it again, to give the preview its room.
+        if !root.full: IconButton {
+            size: 28px;
+            icon: EditUi.media-open ? Icons.left-close : Icons.left-open;
+            label: EditUi.media-open ? @tr("Hide media") : @tr("Show media");
+            clicked => {
+                EditUi.media-open = !EditUi.media-open;
+                root.focus-keys();
+            }
+        }
+        Command { icon: Icons.left; label: @tr("Previous frame"); command: step-back; enabled: EditUi.total > 0; }
         IconButton {
             size: 28px;
             icon: EditUi.playing ? Icons.pause : Icons.play;
-            label: EditUi.playing ? "Pause (Space)" : "Play (Space)";
+            label: EditUi.playing ? @tr("Pause (Space)") : @tr("Play (Space)");
             enabled: EditUi.total > 0;
             clicked => { root.focus-keys(); EditUi.do(EditCommand.play); }
         }
-        Command { icon: Icons.right; label: "Next frame"; command: step-forward; enabled: EditUi.total > 0; }
+        Command { icon: Icons.right; label: @tr("Next frame"); command: step-forward; enabled: EditUi.total > 0; }
         Text {
             text: EditUi.time-text;
             color: Theme.text-muted;
@@ -182,9 +228,28 @@ export component EditPreview inherits VerticalLayout {
         }
         Command {
             icon: EditUi.muted ? Icons.muted : Icons.volume;
-            label: EditUi.muted ? "Unmute" : "Mute";
+            label: EditUi.muted ? @tr("Unmute") : @tr("Mute");
             command: mute;
         }
         VolumeBar { }
+        IconButton {
+            size: 28px;
+            icon: EditUi.full-screen ? Icons.minimize : Icons.maximize;
+            label: EditUi.full-screen ? @tr("Exit full screen (F or Esc)") : @tr("Full screen (F)");
+            enabled: EditUi.total > 0 || EditUi.full-screen;
+            clicked => {
+                EditUi.do(EditCommand.full-screen);
+                root.focus-keys();
+            }
+        }
+        if !root.full: IconButton {
+            size: 28px;
+            icon: EditUi.inspector-open ? Icons.right-close : Icons.right-open;
+            label: EditUi.inspector-open ? @tr("Hide the settings panel") : @tr("Show the settings panel");
+            clicked => {
+                EditUi.inspector-open = !EditUi.inspector-open;
+                root.focus-keys();
+            }
+        }
     }
 }

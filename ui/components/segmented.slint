@@ -2,6 +2,8 @@ import { Theme } from "../theme.slint";
 
 // A compact set of mutually exclusive options. Selection is owned by the
 // caller: `selected` is an input and `activated` reports a user choice.
+// Each option is at least `segment-width` wide, and wider where its words
+// need it (in any language), so none is cut off.
 export component Segmented inherits Rectangle {
     in property <[string]> options;
     in property <int> selected;
@@ -22,7 +24,8 @@ export component Segmented inherits Rectangle {
         spacing: 2px;
 
         for option[index] in root.options: Rectangle {
-            width: root.segment-width;
+            // As wide chosen or not, so nothing moves when it is chosen.
+            width: max(root.segment-width, measure.preferred-width + 16px);
             border-radius: Theme.radius-sm;
             background: index == root.selected ? Theme.surface
                 : touch.has-hover && root.enabled ? Theme.surface-raised
@@ -41,6 +44,13 @@ export component Segmented inherits Rectangle {
                 }
             }
 
+            measure := Text {
+                visible: false;
+                accessible-role: none;
+                text: option;
+                font-size: Theme.font-sm;
+                font-weight: 600;
+            }
             Text {
                 text: option;
                 color: index == root.selected ? Theme.text : Theme.text-muted;

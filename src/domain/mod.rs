@@ -30,8 +30,8 @@ pub use job::{JobId, Progress};
 pub use media::Media;
 pub use playback::{Playback, PlaybackStatus};
 pub use settings::{
-    AutoEditSettings, CutMode, DownloadSettings, EditSettings, Recent, Settings, StudioSettings,
-    SubtitleKind, SubtitleLanguage, SubtitleSettings, ThemeMode, VideoQuality,
+    AutoEditSettings, CutMode, DownloadSettings, EditSettings, Language, Recent, Settings,
+    StudioSettings, SubtitleKind, SubtitleLanguage, SubtitleSettings, ThemeMode, VideoQuality,
 };
 pub use source::{MediaSource, RemoteMediaInfo, RemoteMediaSource, SourcePlatform, SourceUrl};
 pub use studio::{

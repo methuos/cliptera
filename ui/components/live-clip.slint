@@ -29,14 +29,14 @@ export component LiveClipBox inherits Rectangle {
                 horizontal-stretch: 1;
 
                 Text {
-                    text: "Clip the last minutes";
+                    text: @tr("Clip the last minutes");
                     color: Theme.text;
                     font-size: Theme.font-lg;
                     font-weight: 700;
                 }
 
                 Text {
-                    text: "Type how many minutes and press Enter: 1 saves the last minute up to what is playing.";
+                    text: @tr("Type how many minutes and press Enter: 1 saves the last minute up to what is playing.");
                     color: Theme.text-muted;
                     font-size: Theme.font-xs;
                     overflow: elide;
@@ -48,7 +48,7 @@ export component LiveClipBox inherits Rectangle {
                 alignment: center;
 
                 Text {
-                    text: "Kept so far";
+                    text: @tr("Kept so far");
                     color: Theme.text-muted;
                     font-size: Theme.font-xs;
                     horizontal-alignment: right;
@@ -74,21 +74,21 @@ export component LiveClipBox inherits Rectangle {
                 mono: true;
                 placeholder: "1";
                 accessible-role: text-input;
-                accessible-label: "Minutes to clip";
+                accessible-label: @tr("Minutes to clip");
                 accepted(text) => {
                     UiState.clip-last(text);
                 }
             }
 
             Text {
-                text: "minutes";
+                text: @tr("minutes");
                 color: Theme.text-muted;
                 font-size: Theme.font-sm;
                 vertical-alignment: center;
             }
 
             ToneButton {
-                text: UiState.live-clip-saving ? "Saving clip…" : "Clip";
+                text: UiState.live-clip-saving ? @tr("Saving clip…") : @tr("Clip");
                 icon: Icons.download;
                 tone: Theme.start;
                 enabled: minutes.text != "" && !UiState.live-clip-saving;

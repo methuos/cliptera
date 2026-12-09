@@ -57,8 +57,8 @@ component PreviewTile inherits Rectangle {
         }
         Text {
             text: UiState.preview-text;
-            color: #ffffff80;
-            font-size: 10px;
+            color: #ffffffa6;
+            font-size: Theme.font-xs;
             horizontal-alignment: center;
             overflow: elide;
         }
@@ -67,14 +67,14 @@ component PreviewTile inherits Rectangle {
     if UiState.source.live: Rectangle {
         x: 6px;
         y: 6px;
-        width: live-text.preferred-width + 10px;
-        height: 16px;
-        border-radius: 3px;
+        width: live-text.preferred-width + 12px;
+        height: 20px;
+        border-radius: 4px;
         background: #e11d48;
         live-text := Text {
-            text: "LIVE";
+            text: @tr("LIVE");
             color: #ffffff;
-            font-size: 9px;
+            font-size: Theme.font-xs;
             font-weight: 800;
         }
     }
@@ -141,10 +141,10 @@ export component Transport inherits HorizontalLayout {
             size: 24px;
             icon: UiState.playback.playing ? Icons.pause : Icons.play;
             label: UiState.playback.playing
-                ? "Pause"
+                ? @tr("Pause")
                 : UiState.source.live
-                ? "Continue"
-                : "Play";
+                ? @tr("Continue")
+                : @tr("Play");
             clicked => {
                 UiState.toggle-play();
             }
@@ -155,7 +155,7 @@ export component Transport inherits HorizontalLayout {
         IconButton {
             size: 24px;
             icon: Icons.reset;
-            label: "Refresh live stream";
+            label: @tr("Refresh live stream");
             clicked => {
                 UiState.refresh-live();
             }
@@ -173,7 +173,7 @@ export component Transport inherits HorizontalLayout {
         horizontal-stretch: 1;
         min-width: 40px;
         ValueBar {
-            label: "Seek";
+            label: @tr("Seek");
             value: UiState.playback.position;
             committed(fraction) => {
                 UiState.seek(fraction);
@@ -185,7 +185,7 @@ export component Transport inherits HorizontalLayout {
         IconButton {
             size: 24px;
             icon: UiState.playback.muted ? Icons.muted : Icons.volume;
-            label: UiState.playback.muted ? "Unmute" : "Mute";
+            label: UiState.playback.muted ? @tr("Unmute") : @tr("Mute");
             clicked => {
                 UiState.toggle-mute();
             }
@@ -195,7 +195,7 @@ export component Transport inherits HorizontalLayout {
         alignment: center;
         ValueBar {
             width: 64px;
-            label: "Volume";
+            label: @tr("Volume");
             live: true;
             value: UiState.playback.volume;
             committed(fraction) => {
@@ -208,14 +208,14 @@ export component Transport inherits HorizontalLayout {
 component Chip inherits Rectangle {
     in property <string> text;
     in property <color> tone: Theme.text-muted;
-    height: 18px;
-    width: chip-text.preferred-width + 12px;
-    border-radius: 9px;
+    height: 20px;
+    width: chip-text.preferred-width + 14px;
+    border-radius: 10px;
     background: tone.transparentize(0.86);
     chip-text := Text {
         text: root.text;
         color: root.tone;
-        font-size: 10px;
+        font-size: Theme.font-xs;
         font-weight: 700;
     }
 }
@@ -226,7 +226,7 @@ component RecentRow inherits Rectangle {
     border-radius: Theme.radius-sm;
     background: touch.has-hover ? Theme.surface-raised : transparent;
     accessible-role: button;
-    accessible-label: "Open " + root.recent.title;
+    accessible-label: @tr("Open ") + root.recent.title;
     touch := TouchArea {
         mouse-cursor: pointer;
         clicked => { UiState.open-recent(root.recent.target); }
@@ -262,8 +262,15 @@ component RecentRow inherits Rectangle {
 
 component SourceInfo inherits HorizontalLayout {
     in property <bool> options: false;
+    // The player's controls, unless the card puts them under the picture.
+    in property <bool> transport: true;
     // Room for what was opened before.
     in property <int> rows: 1;
+    // Too narrow for a choice and its label side by side.
+    in property <bool> narrow: false;
+    // Lines too long for the column take another row: the card has the
+    // height for them.
+    in property <bool> wrap-lines: false;
 
     // Nothing loaded yet, but something was before.
     if UiState.source.state == SourceStateKind.none && UiState.recents.length > 0: VerticalLayout {
@@ -273,7 +280,7 @@ component SourceInfo inherits HorizontalLayout {
         HorizontalLayout {
             spacing: 8px;
             Text {
-                text: "Open again";
+                text: @tr("Open again");
                 color: Theme.text;
                 font-size: Theme.font;
                 font-weight: 600;
@@ -285,10 +292,10 @@ component SourceInfo inherits HorizontalLayout {
                 width: forget-text.preferred-width + 8px;
                 mouse-cursor: pointer;
                 accessible-role: button;
-                accessible-label: "Clear list";
+                accessible-label: @tr("Clear list");
                 clicked => { UiState.forget-recent(); }
                 forget-text := Text {
-                    text: "Clear list";
+                    text: @tr("Clear list");
                     color: forget.has-hover ? Theme.text : Theme.text-faint;
                     font-size: Theme.font-xs;
                     vertical-alignment: center;
@@ -308,23 +315,23 @@ component SourceInfo inherits HorizontalLayout {
         spacing: 3px;
         horizontal-stretch: 1;
         Text {
-            text: UiState.mode == AppModeKind.auto ? "No video opened" : "No source loaded";
+            text: UiState.mode == AppModeKind.auto ? @tr("No video opened") : @tr("No source loaded");
             color: Theme.text;
             font-size: Theme.font;
             font-weight: 600;
             overflow: elide;
         }
         Text {
-            text: UiState.mode == AppModeKind.auto ? "Open a video that is already on this computer."
-                : UiState.mode == AppModeKind.download ? "Paste a link to a finished video above."
-                : UiState.mode == AppModeKind.record ? "Paste a link to a live stream above."
-                : "Paste a video link above, or open a local file.";
+            text: UiState.mode == AppModeKind.auto ? @tr("Open a video that is already on this computer.")
+                : UiState.mode == AppModeKind.download ? @tr("Paste a link to a finished video above.")
+                : UiState.mode == AppModeKind.record ? @tr("Paste a link to a live stream above.")
+                : @tr("Paste a video link above, or open a local file.");
             color: Theme.text-muted;
             font-size: Theme.font-sm;
             overflow: elide;
         }
         if UiState.drop-supported: Text {
-            text: "You can also drop a video file onto the window.";
+            text: @tr("You can also drop a video file onto the window.");
             color: Theme.text-faint;
             font-size: Theme.font-xs;
             overflow: elide;
@@ -399,10 +406,10 @@ component SourceInfo inherits HorizontalLayout {
                 alignment: center;
                 Chip {
                     text: UiState.source.live
-                        ? "LIVE"
+                        ? @tr("LIVE")
                         : UiState.source.is-local
-                        ? "LOCAL FILE"
-                        : "ONLINE VIDEO";
+                        ? @tr("LOCAL FILE")
+                        : @tr("ONLINE VIDEO");
                     tone: UiState.source.live
                         ? Theme.danger
                         : UiState.source.is-local
@@ -416,12 +423,14 @@ component SourceInfo inherits HorizontalLayout {
             color: Theme.text;
             font-size: Theme.font-sm;
             font-family: Theme.mono-family;
+            wrap: root.wrap-lines ? TextWrap.word-wrap : TextWrap.no-wrap;
             overflow: elide;
         }
         if UiState.source.extra != "": Text {
             text: UiState.source.extra;
             color: Theme.text-muted;
             font-size: Theme.font-sm;
+            wrap: root.wrap-lines ? TextWrap.word-wrap : TextWrap.no-wrap;
             overflow: elide;
         }
         // The player's controls replace the path line while something plays.
@@ -435,7 +444,7 @@ component SourceInfo inherits HorizontalLayout {
             spacing: 8px;
             height: 24px;
             Text {
-                text: "No preview: " + UiState.preview-error;
+                text: @tr("No preview: ") + UiState.preview-error;
                 color: Theme.warning;
                 font-size: Theme.font-sm;
                 vertical-alignment: center;
@@ -444,21 +453,30 @@ component SourceInfo inherits HorizontalLayout {
                 overflow: elide;
             }
             ToneButton {
-                text: "Try again";
+                text: @tr("Try again");
                 icon: Icons.reset;
                 button-style: ButtonStyle.outline;
                 button-height: 24px;
                 clicked => { UiState.retry-preview(); }
             }
         }
-        if UiState.playback.loaded: Transport { }
-        if root.options: HorizontalLayout {
-            height: 28px;
-            spacing: 18px;
-            alignment: start;
-            if UiState.source.is-local: RenderModeChoices { }
-            if !UiState.source.is-local: QualityChoice { live: UiState.source.live; }
-            if UiState.source.live: VerticalChoice { }
+        if UiState.playback.loaded && root.transport: Transport { }
+        // One under another: beside the Clip page's picture they would not
+        // fit side by side.
+        if root.options: VerticalLayout {
+            spacing: 6px;
+            if UiState.source.is-local: HorizontalLayout {
+                alignment: start;
+                RenderModeChoices { stacked: root.narrow; }
+            }
+            if !UiState.source.is-local: HorizontalLayout {
+                alignment: start;
+                QualityChoice { live: UiState.source.live; }
+            }
+            if UiState.source.live: HorizontalLayout {
+                alignment: start;
+                VerticalChoice { }
+            }
         }
     }
 
@@ -531,26 +549,53 @@ export component SourceCard inherits Card {
     }
 }
 
-// The Clip page's card takes whatever height is left, so the source can be
-// watched while a clip is marked.
+// The card of the Clip and Record pages takes whatever height is left, so
+// the source can be watched while a clip is marked or a stream recorded.
 export component ClipCard inherits Card {
+    // The choices of how the clip is made, beside the picture.
+    in property <bool> options: true;
+    // The height of what the page puts under the source's details.
+    in property <length> below: 0px;
+    // Of the card's width, what the picture may take: most of it, as long
+    // as what is beside it keeps its room.
+    property <float> share: (root.width - clamp(root.width * 0.28, 280px, 380px)) / max(root.width, 1px);
+    // The player's controls go under the picture.
+    property <length> controls: UiState.playback.loaded ? 30px : 0px;
+    property <length> picture-height: root.height - 18px - root.controls;
+    property <length> picture-width: min(root.picture-height * 16 / 9, root.width * root.share);
     min-height: 140px;
     preferred-height: 140px;
     // A taller picture would not get any wider.
-    max-height: clamp(self.width * 0.5 * 9 / 16 + 18px, 140px, 420px);
+    max-height: clamp(self.width * self.share * 9 / 16 + 18px + self.controls, 140px, 1200px);
 
     PreviewTile {
         x: 9px;
         y: 9px;
-        height: root.height - 18px;
-        width: min(self.height * 16 / 9, root.width * 0.5);
+        height: root.picture-height;
+        width: root.picture-width;
     }
-    info := SourceInfo {
-        x: 9px + min((root.height - 18px) * 16 / 9, root.width * 0.5) + 14px;
+    if UiState.playback.loaded: Transport {
+        x: 9px;
+        y: 9px + root.picture-height + 6px;
+        width: root.picture-width;
+    }
+    // What is beside the picture: the source, and under it what the page
+    // puts there.
+    VerticalLayout {
+        x: 9px + root.picture-width + 14px;
         y: 9px;
         width: root.width - self.x - 12px;
         height: root.height - 18px;
-        options: true;
-        rows: max(2, floor((root.height - 18px - 30px) / 26px));
+        spacing: 10px;
+        info := SourceInfo {
+            vertical-stretch: 1;
+            options: root.options;
+            transport: false;
+            // From the card's size, not the column's own: its lines follow it.
+            narrow: root.width - root.picture-width - 35px < 300px;
+            wrap-lines: root.height - 28px - root.below >= 180px;
+            rows: max(2, floor((root.height - 18px - 30px - root.below) / 26px));
+        }
+        @children
     }
 }

@@ -38,7 +38,7 @@ export component LoadingScreen inherits Rectangle {
         }
         Rectangle { height: 22px; }
         Text {
-            text: "Cliptera";
+            text: @tr("Cliptera");
             color: Theme.text;
             font-size: 34px;
             font-weight: 800;
@@ -46,7 +46,7 @@ export component LoadingScreen inherits Rectangle {
         }
         Rectangle { height: 4px; }
         Text {
-            text: "Precision clip cutting for streams & VODs";
+            text: @tr("Precision clip cutting for streams & VODs");
             color: Theme.text-muted;
             font-size: Theme.font-sm;
             horizontal-alignment: center;
@@ -61,7 +61,7 @@ export component LoadingScreen inherits Rectangle {
                 background: Theme.track;
                 clip: true;
                 accessible-role: progress-indicator;
-                accessible-label: "Loading Cliptera";
+                accessible-label: @tr("Loading Cliptera");
                 accessible-value-minimum: 0;
                 accessible-value-maximum: 100;
                 accessible-value: round(UiState.loading.progress * 100);
@@ -79,7 +79,7 @@ export component LoadingScreen inherits Rectangle {
         Rectangle { height: 12px; }
         Text {
             text: UiState.loading.step;
-            color: Theme.text-faint;
+            color: Theme.text-muted;
             font-size: Theme.font-xs;
             horizontal-alignment: center;
         }

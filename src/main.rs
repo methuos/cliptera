@@ -264,7 +264,14 @@ fn prepare_tools(force: bool, prepare_only: bool) -> AppResult<Result<ManagedToo
     if prepare_only || managed_tools::installed() {
         return Ok(managed_tools::prepare(force, !prepare_only));
     }
-    match ui::setup::run(|| managed_tools::prepare(false, true)) {
+    // In the language chosen, when the tools have to be set up again.
+    let language = settings_store()
+        .load()
+        .ok()
+        .flatten()
+        .map(|saved| saved.language)
+        .unwrap_or_default();
+    match ui::setup::run(language, || managed_tools::prepare(false, true)) {
         // Continues as a process that has loaded nothing yet.
         Ok(Setup::Done(tools)) => {
             drop(tools);

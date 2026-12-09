@@ -123,13 +123,14 @@ see [Settings](#settings). Only these are kept between starts.
 ```
 ┌──────────────┬───────────────────────────────────────────────────────┐
 │ Cliptera     │ Clip  Download  Record ●  9:16  Convey  Edit ②      │
-│ NAVIGATION   │ Create New Clip                          ┌ notices ─┐ │
-│              │ [🔗 https://…             ][Paste][Validate][Open]     │
-│              │ ● Platform: …                                          │
-│              │ ┌preview┐ Source title · meta · player · options       │
-│ ⚙ Settings   │ Clip Range ──●════════════════════════●──   Duration  │
-│ ● Status     │ START 00:00:02.000             END 00:00:05.000       │
-│              │ Output filename [..]                                  │
+│ NAVIGATION   │ Create New Clip  [🔗 https://…  ][Paste][Validate][Open]│
+│              │ ● Platform: …                            ┌ notices ─┐ │
+│              │ ┌────── preview ──────┐ Source title · meta · options  │
+│              │ │                     │                                │
+│ ⚙ Settings   │ └─────────────────────┘ Output filename [..]           │
+│ ● Status     │ ▶ 0:05 / 0:12 ───●─── 🔊                               │
+│              │ Clip Range  [Start here][End here][Play clip] 0:03.000 │
+│              │ START 00:00:02 ──●══════════●── 00:00:05 END          │
 │              ├───────────────────────────────────────────────────────┤
 │              │ [▶ Start Clip] [✕ Stop / Cancel]     Saved x.mp4 [📂] │
 └──────────────┴───────────────────────────────────────────────────────┘
@@ -145,11 +146,10 @@ see [Settings](#settings). Only these are kept between starts.
 
 - **Modes.** The sidebar navigation and the top tabs both show and set a
   single `mode` in `AppState`, so the two can't disagree.
-- **Clip Range** is the main control: a purple START handle, a green END
-  handle, a purple → blue → green selection, ticks, and time labels computed
-  from the real duration. Drag a handle, click the track, or press **Start
-  here** / **End here** (I / O) to move the start or the end to the playhead;
-  START and END under it show both to the millisecond. A live source has no
+- **Clip Range** is the main control, two short rows under the picture: its
+  buttons and the clip's length, then the track between START and END, each
+  shown to the millisecond. Drag a handle, click the track, or press **Start
+  here** / **End here** (I / O) to move the start or the end to the playhead. A live source has no
   fixed end, so it has no Clip Range and is clipped by typed minutes instead.
 - **Each page has its own source.** A file or link opened on Clip, Download, Record,
   9:16 or Convey stays on that page and is not shown on the others; it is there,
@@ -161,11 +161,15 @@ see [Settings](#settings). Only these are kept between starts.
   them.
 - **Action bar.** A page's buttons, its progress and its last result stay in view at
   the bottom of the page, however small the window is.
-- **Preview slot.** The source card has a picture on its left; Clip's larger one
-  takes the height that is left. A local file plays there: libmpv renders
-  in software into Cliptera's own window (no separate mpv window), and the
-  card's controls play/pause (or click the video), seek, mute and set the
-  volume. Position always comes from mpv. It never shows a fake frame.
+- **Preview slot.** On Clip, Record and 9:16 the page's title and its link
+  box share one row, so the picture below has the height. The source card has
+  the picture on its left; on Clip and Record it takes the height that is left
+  and all of the width but a column beside it, with the source's details and
+  what the page asks for: the output file name on Clip, the quality, Audio only,
+  Vertical and the recording's state on Record. A local file plays there:
+  libmpv renders in software into Cliptera's own window (no separate mpv
+  window), and the controls under the picture play/pause (or click the video),
+  seek, mute and set the volume. Position always comes from mpv. It never shows a fake frame.
 - **Layout.** The window resizes down to 480×360, so it can be tiled to half or
   a quarter of the screen. Below 1100 px wide the sidebar starts hidden; pages
   scroll when they don't fit.
@@ -175,7 +179,9 @@ see [Settings](#settings). Only these are kept between starts.
   page but Edit, which has keys of its own): Space plays or pauses, the arrows
   seek 5 s (with Shift 1 s), M mutes. On Clip and 9:16, where there is a Clip
   Range (a video or a file, not a live stream), I is **Start here**, O **End
-  here** and P **Play clip**. Moving the window left or right uses the
+  here** and P **Play clip**. The letters are keys: with an Arabic keyboard
+  layout the same keys work (I where it writes ه, Ctrl+Z where it writes ئ).
+  Moving the window left or right uses the
   desktop's own shortcut (Super+Left / Super+Right on GNOME, Win+Left /
   Win+Right on Windows); Wayland does not let apps position themselves.
 
@@ -231,13 +237,33 @@ closes.
 - Split, trim, reorder, duplicate, undo; speed, volume, filters, colours, fades,
   rotate and flip; texts (Arabic too) dragged on the video; music under it; 16:9,
   9:16, 1:1 or 4:5 with bars, fill or blur; 720p, 1080p or 4K.
+- **Hook.** The best moments of the video, played before it so viewers stay for
+  the rest. There is no menu: it is all done on the purple **Hook** row under
+  the video. Drag across the row under a part of the video, and that part
+  appears under it, outlined, picked. Drag it to the start of the row: it is in
+  the hook, solid and numbered. Pick as many as you like, from anywhere in the
+  video, and drag each to the start; where you drop one among the others is
+  its place, and dragging one again changes it. One dragged back along the
+  row, away from the start, is only picked again. The video itself stays as it
+  is. The export plays the hook's moments first, in the order of their
+  numbers, then the whole video, with a white flash between moments and
+  before the video; the first moment starts at once. Each moment plays with its
+  clip's look and sound, and the video's texts and music stay with the video,
+  after the hook. The **Hook** button over the timeline plays the hook as the
+  export will, then the video, and turns orange when it runs over 10 s, longer
+  than viewers wait. Del takes out a selected moment; trimming, splitting or
+  deleting a clip changes the moments taken from it with it.
+- **Room for the preview.** The buttons at either end of the preview's
+  controls close the media and the settings panels, and open them again. The
+  full-screen button (or F, or a double-click on the picture) fills the screen
+  with the preview; Esc leaves it.
 - **Texts** are drawn in the fonts chosen in **Settings → Edit**: one for
   English and one for Arabic, each text in the one for its letters. The preview
   shows them as the export draws them. A new text starts in the colour chosen
   there; the text panel offers ten colours (white, black and eight bright
   ones), outlined, in a box or plain. Its **Change** button opens the
   settings.
-- Space plays, S splits, I / O cut away what is before / after the playhead, Del
+- Space plays, S splits, F fills the screen, I / O cut away what is before / after the playhead, Del
   deletes, arrows step a frame, Ctrl+Z / Ctrl+Shift+Z undo and redo, Ctrl+D copies,
   Ctrl+E exports.
 - A file on the timeline can be deleted from its folder without breaking the edit:
@@ -278,8 +304,12 @@ video** or **Save with subtitles**). The original is never changed.
   Podcast keeps them for when Song is chosen again.
 - **How they look** is set in **Settings → Convey**, shown on the page with a
   **Change** button: a background (**None**: outlined letters; **Dark**: light
-  text on a dark box; **Light**: dark text on a light box) and an English and
-  an Arabic font, each line in the one for its letters.
+  text on a dark box; **Light**: dark text on a light box), a text colour and
+  an English and an Arabic font, each line in the one for its letters.
+- **Text colour.** Chosen in **Settings → Convey**, like Edit's in Settings →
+  Edit: **Automatic** (white, or dark on the light box), one of the colours of
+  reels, or any other typed as `#RRGGBB`. In Karaoke the word being said stands out in a
+  colour of its own, which changes when the text's is too close to it.
 - **Check the words.** No speech recognition is right every time, least of all
   for singing over music. **Write subtitles** transcribes the video without
   cutting it and lists every line with its time: a song's lyrics as soon as
@@ -295,7 +325,8 @@ video** or **Save with subtitles**). The original is never changed.
   brings the sound to −14 LUFS.
 
 **Set up subtitles** downloads the speech recognition into Cliptera's private tools
-folder, once. It can be cancelled and goes on later. No audio or video leaves the
+folder, once. It can be cancelled and goes on later: pressing it again finishes
+what was downloaded, even when it was cancelled half way. No audio or video leaves the
 computer. What it downloads depends on the computer:
 
 | | NVIDIA card with 3 GB or more, driver 525 or newer (on Windows a GTX 10 series card or newer) | Anything else |
@@ -322,11 +353,11 @@ made. Only Settings is kept between starts.
 
 | Section | What it sets |
 | --- | --- |
-| General | Output location; decoding and encoding video on the graphics card; the keyboard shortcuts |
+| General | The window's language (**English** or **العربية**); output location; decoding and encoding video on the graphics card; the keyboard shortcuts |
 | Appearance | The theme (see [Themes](#themes)) |
 | 9:16 | Webcam corners: **Sharp** or **Rounded**, on the frame and in the saved clip |
 | Edit | The English font and the Arabic font of texts, and the colour new texts start in: one of ten, or any typed as `#RRGGBB` |
-| Convey | The subtitles' background (**None**, **Dark**, **Light**), and their English and Arabic fonts |
+| Convey | The subtitles' background (**None**, **Dark**, **Light**), their colour (Automatic, one of ten, or any typed as `#RRGGBB`), and their English and Arabic fonts |
 | About | Feedback, and checking for updates |
 
 The fonts are among the most used on reels and clips, and are built into
@@ -341,6 +372,12 @@ the others at the same size, so changing the font doesn't change the size.
 | Bebas Neue | Changa ExtraBold |
 | Anton | Lalezar |
 | Luckiest Guy | El Messiri Bold |
+| | Aref Ruqaa Bold (Ruqaa calligraphy) |
+| | Amiri Bold (classic Naskh) |
+| | Reem Kufi Bold (geometric Kufi) |
+| | Lemonada Bold (round) |
+| | Baloo Bhaijaan 2 ExtraBold (heavy, round) |
+| | Rakkas (bold display) |
 
 All are under the SIL Open Font License 1.1, except Luckiest Guy (Apache 2.0);
 see [`assets/fonts`](../assets/fonts/README.md).

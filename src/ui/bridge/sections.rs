@@ -77,7 +77,11 @@ fn look_text(subtitles: &SubtitleSettings) -> String {
         CaptionBackground::Light => "Light box",
     };
     let [latin, arabic] = subtitles.fonts.faces();
-    format!("{background} · {}, {}", latin.name, arabic.name)
+    let color = match subtitles.text_color {
+        Some(rgb) => format!(" · {} letters", hex(rgb)),
+        None => String::new(),
+    };
+    format!("{background}{color} · {}, {}", latin.name, arabic.name)
 }
 
 impl Bridge {
@@ -141,6 +145,37 @@ impl Bridge {
         });
 
         let bridge = self.clone();
+        state.on_set_subtitle_text_color(move |chosen| {
+            let subtitles = SubtitleSettings {
+                text_color: Some(rgb(chosen)),
+                ..bridge.settings(|s| s.subtitles)
+            };
+            bridge.dispatch(Action::SetSubtitleSettings(subtitles));
+        });
+
+        let bridge = self.clone();
+        state.on_set_subtitle_text_auto(move || {
+            let subtitles = SubtitleSettings {
+                text_color: None,
+                ..bridge.settings(|s| s.subtitles)
+            };
+            bridge.dispatch(Action::SetSubtitleSettings(subtitles));
+        });
+
+        let bridge = self.clone();
+        state.on_set_subtitle_text_hex(move |text| {
+            let Some(rgb) = parse_hex(&text) else {
+                return false;
+            };
+            let subtitles = SubtitleSettings {
+                text_color: Some(rgb),
+                ..bridge.settings(|s| s.subtitles)
+            };
+            bridge.dispatch(Action::SetSubtitleSettings(subtitles));
+            true
+        });
+
+        let bridge = self.clone();
         state.on_set_subtitle_fonts(move |latin, arabic| {
             let subtitles = SubtitleSettings {
                 fonts: fonts(latin, arabic),
@@ -167,7 +202,16 @@ impl Bridge {
         state.set_subtitle_background(index_of(&CaptionBackground::ALL, background));
         state.set_subtitle_latin_font(index_of(LatinFont::ALL, settings.subtitles.fonts.latin));
         state.set_subtitle_arabic_font(index_of(ArabicFont::ALL, settings.subtitles.fonts.arabic));
-        state.set_subtitle_look(look_text(&settings.subtitles).into());
+        state.set_subtitle_look(crate::ui::i18n::tr(look_text(&settings.subtitles)));
+        let text = settings.subtitles.text_color;
+        state.set_subtitle_text_auto(text.is_none());
+        // Shown in the samples: white, or dark on a light box, by itself.
+        let shown = text.unwrap_or(match background {
+            CaptionBackground::Light => 0x141414,
+            _ => 0xFFFFFF,
+        });
+        state.set_subtitle_text_color(color(shown));
+        state.set_subtitle_text_hex(text.map(hex).unwrap_or_default().into());
     }
 }
 
@@ -185,14 +229,20 @@ mod tests {
         assert_eq!(parse_hex("#ggg"), None);
         assert_eq!(parse_hex("+12345"), None);
         assert_eq!(hex(0x00A0FF), "#00A0FF");
-        let subtitles = SubtitleSettings {
+        let mut subtitles = SubtitleSettings {
             background: CaptionBackground::Dark,
             fonts: Fonts {
                 latin: LatinFont::Anton,
                 arabic: ArabicFont::Cairo,
             },
+            text_color: None,
         };
         assert_eq!(look_text(&subtitles), "Dark box · Anton, Cairo");
+        subtitles.text_color = Some(0xFFE52C);
+        assert_eq!(
+            look_text(&subtitles),
+            "Dark box · #FFE52C letters · Anton, Cairo"
+        );
         assert_eq!(
             fonts(3, 5),
             Fonts {

@@ -1,6 +1,6 @@
 [package]
 name = "cliptera"
-version = "0.1.0"
+version = "0.2.0"
 edition = "2021"
 rust-version = "1.92"
 description = "A professional native desktop video clipping application"
@@ -42,12 +42,14 @@ tracing = "0.1"
 tracing-subscriber = { version = "0.3", features = ["env-filter", "fmt"] }
 url = "2"
 
-# Windows: a console for terminal starts, and job objects so that stopping a
-# tool also stops the programs it started (Unix uses process groups).
+# Windows: a console for terminal starts, job objects so that stopping a
+# tool also stops the programs it started (Unix uses process groups), and
+# short names of folders for a tool that can't read others.
 [target.'cfg(windows)'.dependencies]
 windows-sys = { version = "0.61", features = [
     "Win32_Foundation",
     "Win32_Security",
+    "Win32_Storage_FileSystem",
     "Win32_System_Console",
     "Win32_System_JobObjects",
     "Win32_System_Threading",

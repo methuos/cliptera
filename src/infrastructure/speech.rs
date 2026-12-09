@@ -167,6 +167,15 @@ fn run_within(
     command: &mut std::process::Command,
     limit: Duration,
 ) -> Option<(bool, String, String)> {
+    run_while(command, limit, &|| true)
+}
+
+/// Like [`run_within`], but also ended as soon as `goes_on` answers `false`.
+fn run_while(
+    command: &mut std::process::Command,
+    limit: Duration,
+    goes_on: &dyn Fn() -> bool,
+) -> Option<(bool, String, String)> {
     let dir = session::scratch().ok()?;
     let (out, err) = (dir.path().join("out"), dir.path().join("err"));
     let mut child = command
@@ -179,11 +188,13 @@ fn run_within(
     let status = loop {
         match child.try_wait() {
             Ok(Some(status)) => break status,
-            Ok(None) if started.elapsed() < limit => {
+            Ok(None) if started.elapsed() < limit && goes_on() => {
                 std::thread::sleep(Duration::from_millis(100));
             }
             _ => {
-                tracing::warn!("{:?} did not answer in time", command.get_program());
+                if goes_on() {
+                    tracing::warn!("{:?} did not answer in time", command.get_program());
+                }
                 let _ = child.kill();
                 let _ = child.wait();
                 return None;
@@ -256,6 +267,55 @@ pub fn environment(command: &mut std::process::Command, binary: &Path) {
     }
 }
 
+/// `path` as whisper-cli can open it. On Windows it reads its command line
+/// in the system's code page (its cli.cpp says so), which has no room for
+/// most letters of other languages: a folder named in them, a Windows user's
+/// for one, which every model and sound file is in, is given by its short
+/// name, all ASCII. Elsewhere, and when there is no short name, the path is
+/// given as it is.
+pub fn arg(path: &Path) -> std::ffi::OsString {
+    #[cfg(windows)]
+    if !path.to_str().is_some_and(str::is_ascii) {
+        if let Some(short) = short_path(path) {
+            return short;
+        }
+    }
+    path.as_os_str().to_owned()
+}
+
+/// A file `name`d in `dir` that whisper-cli is to write, as it can write it.
+pub fn arg_in(dir: &Path, name: &str) -> std::ffi::OsString {
+    let mut path = PathBuf::from(arg(dir));
+    path.push(name);
+    path.into_os_string()
+}
+
+/// The 8.3 name Windows gives an existing file or folder, if it is ASCII.
+/// Volumes can be set up without such names.
+#[cfg(windows)]
+fn short_path(path: &Path) -> Option<std::ffi::OsString> {
+    use std::os::windows::ffi::{OsStrExt, OsStringExt};
+    use windows_sys::Win32::Storage::FileSystem::GetShortPathNameW;
+
+    let wide: Vec<u16> = path.as_os_str().encode_wide().chain([0]).collect();
+    // SAFETY: a NUL-terminated string; with no buffer it answers the size
+    // needed, NUL included.
+    let needed = unsafe { GetShortPathNameW(wide.as_ptr(), std::ptr::null_mut(), 0) };
+    if needed == 0 {
+        return None;
+    }
+    let mut buffer = vec![0u16; needed as usize];
+    // SAFETY: the buffer holds `needed` characters; it answers how many it
+    // wrote, NUL left out.
+    let written = unsafe { GetShortPathNameW(wide.as_ptr(), buffer.as_mut_ptr(), needed) };
+    if written == 0 || written >= needed {
+        return None;
+    }
+    buffer.truncate(written as usize);
+    let short = std::ffi::OsString::from_wide(&buffer);
+    short.to_str().is_some_and(str::is_ascii).then_some(short)
+}
+
 /// Reports what a setup does.
 pub struct Setup<'a> {
     /// Receives each phase and how much of it is done.
@@ -302,24 +362,18 @@ pub fn install(setup: &Setup) -> Result<(), String> {
     let home = home().ok_or("Cannot locate the per-user data folder")?;
     std::fs::create_dir_all(&home).map_err(|e| e.to_string())?;
     let lock = std::fs::File::create(home.join("install.lock")).map_err(|e| e.to_string())?;
-    // One that was just cancelled is still putting its things away.
-    let free = (0..50).any(|_| {
-        let locked = fs2::FileExt::try_lock_exclusive(&lock).is_ok();
-        if !locked {
-            std::thread::sleep(Duration::from_millis(100));
-        }
-        locked
-    });
-    if !free {
-        return Err("Subtitles are already being installed".into());
-    }
+    wait_for_lock(&lock, setup)?;
     if has_card(&home) {
         match card() {
             Some(card) if card.suits() => {
                 // A problem with the download is the user's to know about;
                 // nothing about the card is decided from it.
                 install_for_card(&home, setup)?;
-                match card_check(&home) {
+                let check = card_check(&home, setup);
+                if !setup.goes_on() {
+                    return Err(managed_tools::STOPPED.into());
+                }
+                match check {
                     CardCheck::Works => return Ok(()),
                     CardCheck::Busy => return Err(CARD_BUSY.into()),
                     CardCheck::Fails => {
@@ -335,6 +389,35 @@ pub fn install(setup: &Setup) -> Result<(), String> {
     }
     install_simple(&home, setup)
 }
+
+/// One that was just cancelled may still be putting its things away: a model
+/// being loaded for the check, a package tool being stopped. It is waited
+/// for, as long as the user doesn't cancel this one too.
+fn wait_for_lock(lock: &std::fs::File, setup: &Setup) -> Result<(), String> {
+    let started = std::time::Instant::now();
+    let mut told = false;
+    loop {
+        if fs2::FileExt::try_lock_exclusive(lock).is_ok() {
+            return Ok(());
+        }
+        if !setup.goes_on() {
+            return Err(managed_tools::STOPPED.into());
+        }
+        let waited = started.elapsed();
+        if waited > LOCK_PATIENCE {
+            return Err("Subtitles are already being set up in another Cliptera window".into());
+        }
+        if !told && waited > Duration::from_millis(500) {
+            (setup.progress)("Finishing the setup that was cancelled", None);
+            told = true;
+        }
+        std::thread::sleep(Duration::from_millis(100));
+    }
+}
+
+/// Longer than a stopped setup takes to end, shorter than another window's
+/// whole setup.
+const LOCK_PATIENCE: Duration = Duration::from_secs(60);
 
 const CARD_BUSY: &str = "The graphics card couldn't be used right now. Close games and \
     other programs that use it, or restart the computer, then set up subtitles again.";
@@ -381,8 +464,9 @@ enum CardCheck {
     Fails,
 }
 
-/// Recognises a second of silence on the card.
-fn card_check(home: &Path) -> CardCheck {
+/// Recognises a second of silence on the card. A setup that is stopped ends
+/// it at once.
+fn card_check(home: &Path, setup: &Setup) -> CardCheck {
     let Some(tools) = with_card(home) else {
         return CardCheck::Fails;
     };
@@ -395,13 +479,15 @@ fn card_check(home: &Path) -> CardCheck {
     }
     let spec = ProcessSpec::new(&tools.binary)
         .arg("-m")
-        .arg(&tools.model)
+        .arg(arg(&tools.model))
         .arg("-f")
-        .arg(&wav);
+        .arg(arg(&wav));
     let mut command = spec.to_command();
     environment(&mut command, &tools.binary);
     // Loading the model from a slow disk takes a while.
-    match run_within(&mut command, Duration::from_secs(5 * 60)) {
+    match run_while(&mut command, Duration::from_secs(5 * 60), &|| {
+        setup.goes_on()
+    }) {
         None => CardCheck::Busy,
         Some((worked, _, log)) => judge_card(worked, &log),
     }
@@ -523,6 +609,84 @@ mod tests {
         )
         .unwrap();
         assert!(worked && out == "out\n" && err == "err\n");
+    }
+
+    #[test]
+    fn a_new_setup_waits_for_a_cancelled_one_unless_cancelled_too() {
+        let dir = tempfile::tempdir().unwrap();
+        let path = dir.path().join("install.lock");
+        let old = std::fs::File::create(&path).unwrap();
+        fs2::FileExt::lock_exclusive(&old).unwrap();
+        let said = std::sync::Mutex::new(Vec::new());
+        let stop = AtomicBool::new(false);
+        let progress = |text: &str, _| said.lock().unwrap().push(text.to_owned());
+        let setup = Setup {
+            progress: &progress,
+            stop: &stop,
+        };
+        let new = std::fs::File::create(&path).unwrap();
+        std::thread::scope(|scope| {
+            scope.spawn(|| {
+                std::thread::sleep(Duration::from_millis(900));
+                fs2::FileExt::unlock(&old).unwrap();
+            });
+            assert_eq!(wait_for_lock(&new, &setup), Ok(()));
+        });
+        assert_eq!(
+            said.lock().unwrap().as_slice(),
+            ["Finishing the setup that was cancelled"]
+        );
+
+        fs2::FileExt::unlock(&new).unwrap();
+        fs2::FileExt::lock_exclusive(&old).unwrap();
+        stop.store(true, Ordering::Relaxed);
+        let started = std::time::Instant::now();
+        assert_eq!(
+            wait_for_lock(&new, &setup).unwrap_err(),
+            managed_tools::STOPPED
+        );
+        assert!(started.elapsed() < Duration::from_secs(2));
+    }
+
+    #[cfg(unix)]
+    #[test]
+    fn a_stopped_setup_ends_the_program_it_waits_for() {
+        let stop = AtomicBool::new(false);
+        let started = std::time::Instant::now();
+        let mut slow = std::process::Command::new("sleep");
+        let watcher = || {
+            if started.elapsed() > Duration::from_millis(300) {
+                stop.store(true, Ordering::Relaxed);
+            }
+            !stop.load(Ordering::Relaxed)
+        };
+        assert_eq!(
+            run_while(slow.arg("30"), Duration::from_secs(60), &watcher),
+            None
+        );
+        assert!(started.elapsed() < Duration::from_secs(5));
+    }
+
+    #[test]
+    fn whisper_is_given_paths_it_can_open() {
+        let dir = tempfile::tempdir().unwrap();
+        // A Windows user named in Arabic has the models in such a folder.
+        let folder = dir.path().join("أحمد");
+        std::fs::create_dir(&folder).unwrap();
+        let model = folder.join("ggml-large-v3-q5_0.bin");
+        std::fs::write(&model, b"model").unwrap();
+        let given = PathBuf::from(arg(&model));
+        assert_eq!(std::fs::read(&given).unwrap(), b"model", "{given:?}");
+        let written = PathBuf::from(arg_in(&folder, "0"));
+        assert_eq!(written.file_name().unwrap(), "0");
+        std::fs::write(written.with_extension("json"), b"{}").unwrap();
+        assert!(folder.join("0.json").is_file());
+        if cfg!(windows) {
+            // Short, where the volume has short names, as it does by default.
+            assert!(given == model || given.to_str().is_some_and(str::is_ascii));
+        } else {
+            assert_eq!(given, model);
+        }
     }
 
     #[test]

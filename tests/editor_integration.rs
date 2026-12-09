@@ -436,3 +436,86 @@ fn blurred_backgrounds_keep_the_colours_of_frames_the_card_decoded() {
         }
     }
 }
+
+#[test]
+fn the_hook_plays_its_moments_first_then_the_video_with_its_text_and_music() {
+    if !available() {
+        return;
+    }
+    let dir = tempfile::tempdir().unwrap();
+    let song = dir.path().join("song.wav");
+    run(
+        &[
+            "-f",
+            "lavfi",
+            "-i",
+            "sine=880:duration=1.5",
+            "-af",
+            "volume=4",
+        ],
+        &song,
+    );
+    let mut project = EditProject {
+        assets: vec![
+            read(1, &colours(dir.path())).unwrap(),
+            read(2, &silent(dir.path())).unwrap(),
+            read(3, &song).unwrap(),
+        ],
+        next_id: 3,
+        ..Default::default()
+    };
+    project.timeline.fit = Fit::Fill;
+    project.append(1).unwrap();
+    project.append(2).unwrap();
+    project.timeline.music = Some(Music {
+        asset: 3,
+        volume: 1.0,
+        fade_out: false,
+    });
+    // On the video's first second, where a title goes.
+    project.add_text(0.0, 0xFFFFFF);
+    let text = &mut project.timeline.texts[0];
+    text.end = 1.0;
+    text.text = "WAIT".into();
+    text.style = TextStyle::Box;
+    text.y = 0.16;
+    text.size = 0.075;
+    // A second of the white clip without sound, then a second of blue.
+    for (from, to) in [(11.0, 12.0), (7.0, 8.0)] {
+        let picked = project.add_to_hook(from, to);
+        assert_eq!(picked.len(), 1);
+        let end = project.timeline.hook_length();
+        assert!(project.timeline.place_moment(picked[0], end, 0.5));
+    }
+    assert_eq!(project.timeline.length(), 14.0, "the video is as it was");
+
+    let out = render(&project, &dir.path().join("hooked.mp4")).unwrap();
+    assert!((length(&out) - 16.0).abs() < 0.1, "{}", length(&out));
+    let middle = (320, 180);
+    for (t, colour) in [
+        // The first moment catches the eye at once: no flash.
+        (0.02, WHITE),
+        (0.9, WHITE),
+        // The next moment, and the video, flash in from white.
+        (1.01, WHITE),
+        (1.5, BLUE),
+        (2.01, WHITE),
+        (2.6, RED),
+        (6.5, GREEN),
+        (11.5, BLUE),
+        (13.0, WHITE),
+    ] {
+        let seen = pixel(&out, t, middle);
+        assert!(near(seen, colour), "{t}: {seen:?}");
+    }
+    // The video's text stays on its pictures, after the hook.
+    let title = (320, 58);
+    assert!(near(pixel(&out, 0.5, title), WHITE));
+    assert!(near(pixel(&out, 1.5, title), BLUE));
+    assert!(!near(pixel(&out, 2.6, title), RED));
+    assert!(near(pixel(&out, 3.5, title), RED));
+    // The moments keep their own sound; the music comes in with the video.
+    assert!(loudness(&out, 0.1, 0.9) < -45.0);
+    assert!(loudness(&out, 1.1, 1.9) > -30.0);
+    assert!(loudness(&out, 12.5, 15.5) > -25.0);
+}

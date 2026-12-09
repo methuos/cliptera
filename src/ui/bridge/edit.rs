@@ -1,5 +1,6 @@
 //! Edit: its callbacks, and what of its state the window shows.
 
+use crate::ui::i18n::Translate;
 use std::cell::RefCell;
 use std::collections::HashMap;
 use std::sync::Arc;
@@ -10,7 +11,8 @@ use super::*;
 use crate::app::editor::{EditAction, EditParam, EditorState, Selected};
 use crate::app::state::{AppMode, AppState};
 use crate::domain::editor::{
-    Aspect, EditClip, Filter, Fit, Id, Quality, TextStyle, LETTERS, TEXT_COLORS,
+    Aspect, EditClip, Entrance, Filter, Fit, Id, Quality, TextStyle, HOOK_ADVISED, HOOK_ENTRANCE,
+    LETTERS, TEXT_COLORS,
 };
 use crate::domain::fonts::Fonts;
 use crate::ui::generated as ui;
@@ -23,9 +25,17 @@ pub(super) struct EditModels {
     clips: Rc<VecModel<ui::EditClipView>>,
     texts: Rc<VecModel<ui::EditTextView>>,
     overlays: Rc<VecModel<ui::EditOverlayView>>,
+    moments: Rc<VecModel<ui::EditMomentView>>,
     images: RefCell<HashMap<usize, (Arc<VideoFrame>, Image)>>,
     /// Revision last shown.
     shown: Cell<Option<u64>>,
+}
+
+impl EditModels {
+    /// Shows the whole project again next time, as in another language.
+    pub(super) fn forget_shown(&self) {
+        self.shown.set(None);
+    }
 }
 
 impl Default for EditModels {
@@ -35,6 +45,7 @@ impl Default for EditModels {
             clips: Rc::default(),
             texts: Rc::default(),
             overlays: Rc::default(),
+            moments: Rc::default(),
             images: RefCell::default(),
             shown: Cell::new(None),
         }
@@ -92,6 +103,7 @@ impl Bridge {
         ui.set_clips(ModelRc::from(self.edit.clips.clone()));
         ui.set_texts(ModelRc::from(self.edit.texts.clone()));
         ui.set_overlays(ModelRc::from(self.edit.overlays.clone()));
+        ui.set_moments(ModelRc::from(self.edit.moments.clone()));
         let colors: Vec<Color> = TEXT_COLORS.iter().map(|c| rgb(*c)).collect();
         ui.set_text_colors(ModelRc::new(VecModel::from(colors)));
         ui.on_clock(|seconds| {
@@ -138,6 +150,7 @@ impl Bridge {
                 EditKind::Clip => Selected::Clip(id as Id),
                 EditKind::Text => Selected::Text(id as Id),
                 EditKind::Music => Selected::Music,
+                EditKind::Moment => Selected::Moment(id as Id),
             }))
         });
         let bridge = self.clone();
@@ -164,6 +177,18 @@ impl Bridge {
                 id as Id,
                 f64::from(start),
                 f64::from(end),
+            ))
+        });
+        let bridge = self.clone();
+        ui.on_add_to_hook(move |from, to| {
+            bridge.edit_action(EditAction::AddToHook(f64::from(from), f64::from(to)))
+        });
+        let bridge = self.clone();
+        ui.on_place_moment(move |id, at, reach| {
+            bridge.edit_action(EditAction::PlaceMoment(
+                id as Id,
+                f64::from(at),
+                f64::from(reach),
             ))
         });
         let bridge = self.clone();
@@ -263,7 +288,7 @@ impl Bridge {
                         Some((w, h)) => format!("{length}  {w}×{h}"),
                         None => format!("{length}  sound"),
                     }
-                    .into(),
+                    .tr(),
                     has_picture: frame.is_some(),
                     picture: frame.map(&mut image).unwrap_or_default(),
                     audio: !asset.has_video(),
@@ -303,6 +328,36 @@ impl Bridge {
             })
             .collect();
         update(&self.edit.clips, clips);
+
+        // The intro's moments packed from the start, in their order; those
+        // only picked under their parts.
+        let mut intro = 0.0;
+        let mut number = 0;
+        let moments = timeline
+            .hook
+            .iter()
+            .filter_map(|moment| {
+                let (from, to) = timeline.moment_span(moment)?;
+                let start = if moment.placed {
+                    number += 1;
+                    intro += to - from;
+                    intro - (to - from)
+                } else {
+                    from
+                };
+                Some(ui::EditMomentView {
+                    id: moment.id as i32,
+                    number: if moment.placed { number } else { 0 },
+                    start: start as f32,
+                    from: from as f32,
+                    length: (to - from) as f32,
+                    placed: moment.placed,
+                    selected: edit.selected == Selected::Moment(moment.id),
+                })
+            })
+            .collect();
+        update(&self.edit.moments, moments);
+        ui.set_hook(hook_view(edit));
         *self.edit.images.borrow_mut() = images;
 
         let rows = timeline.text_rows();
@@ -372,6 +427,9 @@ impl Bridge {
                 }
             }
             Selected::Music if timeline.music.is_some() => kind = EditKind::Music,
+            Selected::Moment(id) if timeline.hook.iter().any(|m| m.id == id) => {
+                kind = EditKind::Moment
+            }
             _ => {}
         }
         ui.set_kind(kind);
@@ -389,9 +447,9 @@ impl Bridge {
                     (project.frame_rate().as_f64() * 100.0).round() / 100.0
                 ),
             }
-            .into(),
+            .tr(),
         );
-        let (pw, ph) = project.preview_canvas();
+        let (pw, ph) = project.preview_canvas(false);
         ui.set_canvas_aspect(pw as f32 / ph as f32);
         ui.set_output_name(edit.output_name.as_str().into());
         let output = AppController::edit_output(state);
@@ -410,6 +468,7 @@ impl Bridge {
         ui.set_volume(edit.volume);
         ui.set_muted(edit.muted);
         ui.set_zoom(edit.zoom);
+        ui.set_full_screen(edit.full_screen);
         ui.set_can_undo(!edit.undo.is_empty());
         ui.set_can_redo(!edit.redo.is_empty());
         ui.set_can_export(edit.can_export());
@@ -418,7 +477,7 @@ impl Bridge {
             // Never show a frame of what is no longer there.
             ui.set_has_frame(false);
         }
-        ui.set_preview_text(preview_text(edit).into());
+        ui.set_preview_text(crate::ui::i18n::tr(preview_text(edit)));
     }
 
     /// Texts are shown in `fonts`, as they are exported.
@@ -431,6 +490,23 @@ impl Bridge {
             1.0 - timeline.clips[index].fade_level(at)
         });
         ui.set_shade(shade as f32);
+        // The flash of a jump while the hook plays.
+        let flash = edit.flash_at.filter(|_| edit.playing).map_or(0.0, |from| {
+            let entrance = Entrance {
+                length: HOOK_ENTRANCE,
+            };
+            if t >= from {
+                entrance.cover(t - from)
+            } else {
+                0.0
+            }
+        });
+        ui.set_flash(flash as f32);
+        let badge = match edit.hook_playing {
+            Some(index) => format!("HOOK  {} / {}", index + 1, timeline.intro().count()),
+            None => String::new(),
+        };
+        ui.set_hook_badge(crate::ui::i18n::tr(badge));
         // The end of the video shows its last moment.
         let at = t.min(timeline.length() - 0.02);
         let overlays = timeline
@@ -457,9 +533,26 @@ impl Bridge {
         update(&self.edit.overlays, overlays);
         ui.set_exporting(edit.export.is_some());
         ui.set_progress(edit.export.unwrap_or(0.0));
-        ui.set_status(edit.status.as_str().into());
+        ui.set_status(crate::ui::i18n::tr(edit.status.as_str()));
         let output = edit.saved_output().map(|path| path.display().to_string());
         ui.set_saved_path(output.unwrap_or_default().into());
+    }
+}
+
+/// What the timeline and its Hook button show of the hook.
+fn hook_view(edit: &EditorState) -> ui::EditHookView {
+    let timeline = &edit.project.timeline;
+    let (count, length) = (timeline.intro().count(), timeline.hook_length());
+    let summary = match count {
+        0 => String::new(),
+        1 => format!("1 moment · {length:.1} s"),
+        n => format!("{n} moments · {length:.1} s"),
+    };
+    ui::EditHookView {
+        count: count as i32,
+        length: length as f32,
+        summary: crate::ui::i18n::tr(summary),
+        long: length > HOOK_ADVISED,
     }
 }
 
@@ -517,6 +610,8 @@ fn command_action(command: EditCommand) -> EditAction {
         EditCommand::Redo => EditAction::Redo,
         EditCommand::ClearTimeline => EditAction::ClearTimeline,
         EditCommand::ClearUnused => EditAction::ClearUnused,
+        EditCommand::PlayHook => EditAction::PlayHook,
+        EditCommand::FullScreen => EditAction::ToggleFullScreen,
         EditCommand::Export => EditAction::Export,
         EditCommand::CancelExport => EditAction::CancelExport,
     }

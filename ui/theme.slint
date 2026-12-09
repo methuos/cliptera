@@ -91,7 +91,7 @@ export global Theme {
         track: #e4e4ec,
         text: #16161d,
         muted: #545468,
-        faint: #8b8b9d,
+        faint: #636373,
         accent: #7c3aed,
         accent-strong: #6d28d9,
         accent-soft: #7c3aed1c,
@@ -99,7 +99,7 @@ export global Theme {
         on-accent: #ffffff,
         range-start: #7c3aed,
         range-mid: #2563eb,
-        range-end: #16a34a,
+        range-end: #15803d,
     };
 
     // Near-black charcoal. Purple is Cliptera's identity.
@@ -122,7 +122,7 @@ export global Theme {
         track: #202029,
         text: #ececf1,
         muted: #a3a3b3,
-        faint: #6e6e7e,
+        faint: #8a8a9c,
         accent: #8b5cf6,
         accent-strong: #a78bfa,
         accent-soft: #8b5cf62b,
@@ -308,8 +308,8 @@ export global Theme {
     out property <color> text-on-accent: current.on-accent;
     out property <color> brand-from: current.brand-from;
     out property <color> brand-to: current.brand-to;
-    out property <color> start: dark ? #10b981 : #059669;
-    out property <color> success: dark ? #34d399 : #059669;
+    out property <color> start: dark ? #10b981 : #047857;
+    out property <color> success: dark ? #34d399 : #047857;
     out property <color> warning: dark ? #fbbf24 : #b45309;
     out property <color> danger: dark ? #f87171 : #dc2626;
     out property <color> danger-strong: dark ? #ef4444 : #dc2626;
@@ -318,23 +318,26 @@ export global Theme {
     // Mode accents (sidebar navigation and main tabs). Each page keeps its
     // colour in every theme.
     out property <color> mode-clip: dark ? #a78bfa : #7c3aed;
-    out property <color> mode-download: dark ? #34d399 : #059669;
+    out property <color> mode-download: dark ? #34d399 : #047857;
     out property <color> mode-record: dark ? #f87171 : #dc2626;
     out property <color> mode-watch: dark ? #818cf8 : #4f46e5;
 
     out property <color> mode-auto: dark ? #f472b6 : #be185d;
     out property <color> mode-edit: dark ? #f59e0b : #b45309;
+    // Edit's hook: the moments put before the video.
+    out property <color> hook: dark ? #c084fc : #7e22ce;
     out property <color> mode-settings: dark ? #94a3b8 : #475569;
 
-    // Behind text.
+    // Behind text: dark enough for white text to read on it.
     public pure function fill(tone: color) -> color {
         return tone == accent ? current.accent-fill
             : !dark ? tone
-            : tone == start || tone == mode-download || tone == success ? #059669
+            : tone == start || tone == mode-download || tone == success ? #047857
             : tone == mode-record || tone == danger || tone == danger-strong ? #dc2626
             : tone == mode-watch ? #4f46e5
             : tone == mode-auto ? #be185d
-            : tone == mode-edit ? #c2620a
+            : tone == mode-edit ? #b45309
+            : tone == hook ? #9333ea
             : tone;
     }
     // The text on `fill(tone)`.
@@ -357,11 +360,13 @@ export global Theme {
     out property <length> gap: 12px;
     out property <length> gap-lg: 16px;
 
-    // Typography
-    out property <length> font-xs: 11px;
-    out property <length> font-sm: 12px;
-    out property <length> font: 13px;
-    out property <length> font-lg: 15px;
-    out property <length> font-xl: 18px;
+    // Typography: the steps of the Fluent widgets' own scale, from their
+    // caption (12px) to their subtitle (20px). Nothing is smaller than
+    // font-xs, so every word reads at a glance.
+    out property <length> font-xs: 12px;
+    out property <length> font-sm: 13px;
+    out property <length> font: 14px;
+    out property <length> font-lg: 16px;
+    out property <length> font-xl: 20px;
     out property <string> mono-family: "monospace";
 }

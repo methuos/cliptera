@@ -90,4 +90,16 @@ fn setup_finishes_can_be_tried_again_and_left() {
     .unwrap();
     click_soon(&left.window, "Cancel");
     assert_eq!(left.run().unwrap(), Setup::Cancelled);
+
+    // In Arabic when it is chosen, as `setup::run` does: the tools may have
+    // to be set up again long after the first start.
+    let arabic = Dialog::new(|| {
+        std::thread::sleep(Duration::from_secs(30));
+        Ok::<(), String>(())
+    })
+    .unwrap();
+    cliptera::ui::i18n::choose(cliptera::domain::Language::Arabic);
+    click_soon(&arabic.window, "إلغاء");
+    assert_eq!(arabic.run().unwrap(), Setup::Cancelled);
+    cliptera::ui::i18n::choose(cliptera::domain::Language::English);
 }

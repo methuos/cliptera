@@ -223,6 +223,42 @@ struct Frames {
     video_width: AtomicI64,
     video_height: AtomicI64,
     card: CardMark,
+    opening: Mutex<Opening>,
+}
+
+/// A file being opened, and where to go once it is: mpv refuses to seek in
+/// a file that is still opening, as Edit's preview is each time its
+/// timeline changes.
+#[derive(Default)]
+struct Opening {
+    since: Option<Instant>,
+    seek: Option<String>,
+}
+
+/// After this a file that never said it opened is taken as open: a seek is
+/// never held back for good.
+const OPENING_PATIENCE: Duration = Duration::from_secs(10);
+
+impl Opening {
+    /// Keeps `seconds` for when the file is open; `false` if it is open.
+    fn hold(&mut self, seconds: &str) -> bool {
+        match self.since {
+            Some(since) if since.elapsed() < OPENING_PATIENCE => {
+                self.seek = Some(seconds.to_owned());
+                true
+            }
+            _ => {
+                self.since = None;
+                false
+            }
+        }
+    }
+
+    /// The file opened: where to go now, if anywhere.
+    fn opened(&mut self) -> Option<String> {
+        self.since = None;
+        self.seek.take()
+    }
 }
 
 /// Whether this player counts towards the session's mark that video is
@@ -363,18 +399,7 @@ impl MpvPlayer {
     }
 
     fn command_with_reply(&self, reply_userdata: u64, args: &[&[u8]]) -> Result<(), PlaybackError> {
-        let owned = args
-            .iter()
-            .map(|arg| CString::new(*arg))
-            .collect::<Result<Vec<_>, _>>()
-            .map_err(|_| PlaybackError::Backend("argument contains a NUL byte".into()))?;
-        let mut pointers: Vec<*const c_char> = owned.iter().map(|a| a.as_ptr()).collect();
-        pointers.push(std::ptr::null());
-        // SAFETY: a null-terminated array of valid strings; mpv copies them.
-        let code = unsafe {
-            (self.core.api.command_async)(self.core.handle, reply_userdata, pointers.as_mut_ptr())
-        };
-        self.core.check(code)
+        self.core.command(reply_userdata, args)
     }
 
     fn command(&self, args: &[&[u8]]) -> Result<(), PlaybackError> {
@@ -434,6 +459,26 @@ impl MpvPlayer {
 }
 
 impl Core {
+    /// Sends a command without waiting for it; its reply carries
+    /// `reply_userdata`. Callable from any thread.
+    fn command(&self, reply_userdata: u64, args: &[&[u8]]) -> Result<(), PlaybackError> {
+        let owned = args
+            .iter()
+            .map(|arg| CString::new(*arg))
+            .collect::<Result<Vec<_>, _>>()
+            .map_err(|_| PlaybackError::Backend("argument contains a NUL byte".into()))?;
+        let mut pointers: Vec<*const c_char> = owned.iter().map(|a| a.as_ptr()).collect();
+        pointers.push(std::ptr::null());
+        // SAFETY: a null-terminated array of valid strings; mpv copies them.
+        let code =
+            unsafe { (self.api.command_async)(self.handle, reply_userdata, pointers.as_mut_ptr()) };
+        self.check(code)
+    }
+
+    fn seek(&self, seconds: &str) -> Result<(), PlaybackError> {
+        self.command(0, &[b"seek", seconds.as_bytes(), b"absolute+exact"])
+    }
+
     fn check(&self, code: c_int) -> Result<(), PlaybackError> {
         if code < 0 {
             Err(PlaybackError::Backend(self.api.error_text(code)))
@@ -723,6 +768,7 @@ impl PlaybackBackend for MpvPlayer {
     }
     fn stop(&mut self) -> Result<(), PlaybackError> {
         *lock(&self.frames.capture) = None;
+        lock(&self.frames.opening).opened();
         self.frames.card.set(false);
         self.command(&[b"stop"])
     }
@@ -737,7 +783,10 @@ impl PlaybackBackend for MpvPlayer {
 
     fn seek(&mut self, position: Timecode) -> Result<(), PlaybackError> {
         let seconds = format!("{:.6}", position.as_secs_f64());
-        self.command(&[b"seek", seconds.as_bytes(), b"absolute+exact"])
+        if lock(&self.frames.opening).hold(&seconds) {
+            return Ok(());
+        }
+        self.core.seek(&seconds)
     }
 
     fn set_volume(&mut self, volume: f32) -> Result<(), PlaybackError> {
@@ -809,7 +858,15 @@ impl MpvPlayer {
     fn open(&self, media: &[u8]) -> Result<(), PlaybackError> {
         // Starting a card's decoder is when a driver is likeliest to fail.
         self.frames.card.set(self.decoder != "no");
-        self.command(&[b"loadfile", media])
+        *lock(&self.frames.opening) = Opening {
+            since: Some(Instant::now()),
+            seek: None,
+        };
+        let opened = self.command(&[b"loadfile", media]);
+        if opened.is_err() {
+            lock(&self.frames.opening).opened();
+        }
+        opened
     }
 
     /// Online media is kept on disk, in a file mpv deletes when playback
@@ -1313,6 +1370,15 @@ fn event_loop(
                     _ => {}
                 }
             }
+            ffi::EVENT_FILE_LOADED => {
+                // A seek asked for while it was opening.
+                let seek = lock(&frames.opening).opened();
+                if let Some(seconds) = seek {
+                    if let Err(error) = core.seek(&seconds) {
+                        tracing::warn!(target: "cliptera::playback", "Seek after opening failed: {error}");
+                    }
+                }
+            }
             ffi::EVENT_END_FILE => {
                 if event.data.is_null() {
                     tracing::debug!(target: "cliptera::playback", "mpv end-file event had no data");
@@ -1322,6 +1388,7 @@ fn event_loop(
                 // mpv_event_end_file.
                 let end = unsafe { &*(event.data as *const ffi::EventEndFile) };
                 if end.reason == ffi::END_FILE_REASON_ERROR {
+                    lock(&frames.opening).opened();
                     send(PlaybackEvent::Failed(core.api.error_text(end.error)));
                 }
             }
@@ -2047,6 +2114,14 @@ mod tests {
         player.set_video_filter("").unwrap();
         player.load_sequence(&[cut(&red, 0.0, 1.0)], 0.5).unwrap();
         shows([255, 0, 0], (640, 360));
+        // Moved at once, while the changed timeline is still opening, as
+        // a click on Edit's timeline right after an edit does.
+        player
+            .load_sequence(&[cut(&red, 0.0, 1.0), cut(&blue, 0.0, 1.0)], 0.2)
+            .unwrap();
+        player.seek(Timecode::from_millis(1_500)).unwrap();
+        // Blue, at its own size: no look is set.
+        shows([0, 0, 255], (180, 320));
         let errors: Vec<_> = events
             .drain()
             .into_iter()

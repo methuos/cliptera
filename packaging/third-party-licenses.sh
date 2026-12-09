@@ -1,8 +1,8 @@
 #!/usr/bin/env bash
 # Writes the licenses of everything built into Cliptera besides its own code
-# (the Rust crates, and the fonts of Edit's texts and Convey's subtitles) to
-# one text file. The packages ship it beside the program, as those licenses
-# require.
+# (the Rust crates, the fonts of Edit's texts and Convey's subtitles, and the
+# interface's icons) to one text file. The packages ship it beside the
+# program, as those licenses require.
 #
 # Needs cargo-about: cargo install --locked cargo-about --features cli
 # Usage: bash packaging/third-party-licenses.sh <output file>
@@ -41,3 +41,10 @@ for license in assets/fonts/licenses/*.txt; do
         cat "$license"
     } >>"$output"
 done
+# The interface's icons are compiled into the program too.
+{
+    printf '\n%s\n' "================================================================================"
+    printf '%s\n' "Lucide icons (assets/icons), used in the interface"
+    printf '%s\n\n' "ISC License, and the MIT License for those derived from Feather"
+    cat assets/icons/LICENSE
+} >>"$output"

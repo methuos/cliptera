@@ -309,9 +309,9 @@ async fn detect(
         extract(request, *span, &wav).await?;
         let spec = ProcessSpec::new(&tools.binary)
             .arg("-m")
-            .arg(&tools.model)
+            .arg(speech::arg(&tools.model))
             .arg("-f")
-            .arg(&wav)
+            .arg(speech::arg_in(dir.path(), "speech.wav"))
             .args(["-t", &threads(), "-l", "auto", "-dl"]);
         let mut command = spec.to_command();
         speech::environment(&mut command, &tools.binary);
@@ -392,12 +392,12 @@ async fn detect_each(
         let dir = session::scratch().map_err(|e| e.to_string())?;
         let mut spec = ProcessSpec::new(&tools.binary)
             .arg("-m")
-            .arg(&precise.language_model)
+            .arg(speech::arg(&precise.language_model))
             .args(["-t", &threads(), "-l", "auto", "-dl"]);
         for (i, span) in batch.iter().enumerate() {
-            let wav = dir.path().join(format!("{i}.wav"));
-            extract(request, *span, &wav).await?;
-            spec = spec.arg("-f").arg(wav);
+            let name = format!("{i}.wav");
+            extract(request, *span, &dir.path().join(&name)).await?;
+            spec = spec.arg("-f").arg(speech::arg_in(dir.path(), &name));
         }
         let mut current = 0;
         run_whisper(&spec, tools, |line| {
@@ -620,7 +620,7 @@ async fn transcribe(
     let dir = session::scratch().map_err(|e| e.to_string())?;
     let mut spec = ProcessSpec::new(&tools.binary)
         .arg("-m")
-        .arg(&tools.model)
+        .arg(speech::arg(&tools.model))
         .args(["-t", &threads(), "-l", language.code()])
         // No carried context: a mistake would repeat through the video.
         .args(["-mc", "0"])
@@ -636,13 +636,13 @@ async fn transcribe(
         None => spec.args(["-bs", "1", "-bo", "1", "-nf", "-np"]),
     };
     for (n, span) in spans.iter().enumerate() {
-        let wav = dir.path().join(format!("{n}.wav"));
-        extract(request, *span, &wav).await?;
+        let name = format!("{n}.wav");
+        extract(request, *span, &dir.path().join(&name)).await?;
         spec = spec
             .arg("-f")
-            .arg(wav)
+            .arg(speech::arg_in(dir.path(), &name))
             .arg("-of")
-            .arg(dir.path().join(n.to_string()));
+            .arg(speech::arg_in(dir.path(), &n.to_string()));
     }
     let mut finished = 0;
     let before = |count: usize| length(&spans[..count.min(spans.len())]);

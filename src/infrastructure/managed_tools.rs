@@ -507,25 +507,52 @@ pub(crate) fn create_environment(
     let root = tools_root()?;
     let client = https_client(Duration::from_secs(180))?;
     let manager = package_manager(&client, &root, platform)?;
-    let existing = env.join("conda-meta/history").exists();
-    let spec = ProcessSpec::new(&manager)
-        .args(["--no-rc", "--root-prefix"])
-        .arg(root.join("cache"))
-        .arg(if existing { "update" } else { "create" })
-        .args(["--yes", "--prefix"])
-        .arg(env)
-        .args(["--override-channels", "--channel", "conda-forge"])
-        .args(["--strict-channel-priority", package]);
-    let mut command = spec.to_command();
-    if !card {
-        // Without this a machine with an NVIDIA driver gets gigabytes of CUDA.
-        command.env("CONDA_OVERRIDE_CUDA", "");
-    }
     let downloads = root.join("cache/pkgs");
     let before = archives_size(&downloads);
-    run_command_while(&mut command, Duration::from_secs(4 * 60 * 60), &|| {
-        progress(archives_size(&downloads).saturating_sub(before))
-    })
+    let run = |verb: &str| {
+        let spec = ProcessSpec::new(&manager)
+            .args(["--no-rc", "--root-prefix"])
+            .arg(root.join("cache"))
+            .arg(verb)
+            .args(["--yes", "--prefix"])
+            .arg(env)
+            .args(["--override-channels", "--channel", "conda-forge"])
+            .args(["--strict-channel-priority", package]);
+        let mut command = spec.to_command();
+        if !card {
+            // Without this a machine with an NVIDIA driver gets gigabytes of CUDA.
+            command.env("CONDA_OVERRIDE_CUDA", "");
+        }
+        run_command_while(&mut command, Duration::from_secs(4 * 60 * 60), &|| {
+            progress(archives_size(&downloads).saturating_sub(before))
+        })
+    };
+    let verb = environment_verb(env);
+    if verb == "create" && env.exists() {
+        // Not an environment: nothing in it can be used.
+        fs::remove_dir_all(env).map_err(|e| e.to_string())?;
+    }
+    match run(verb) {
+        Err(error) if verb == "install" && error != STOPPED => {
+            // What a cancelled setup left can't always be finished: the
+            // packages already downloaded are kept in the cache.
+            tracing::warn!("Setting up {} again: {error}", env.display());
+            fs::remove_dir_all(env).map_err(|e| e.to_string())?;
+            run("create")
+        }
+        result => result,
+    }
+}
+
+/// A setup that was stopped leaves an environment with nothing or only part
+/// of its package in it. `update` refuses a package that isn't there yet;
+/// `install` adds what is missing and leaves what is complete.
+fn environment_verb(env: &Path) -> &'static str {
+    if env.join("conda-meta").is_dir() {
+        "install"
+    } else {
+        "create"
+    }
 }
 
 /// How much there is of downloaded packages, unpacked copies aside. They lie
@@ -1240,6 +1267,17 @@ mod tests {
         assert!(updater.try_lock_exclusive().is_err());
         FileExt::unlock(&app).unwrap();
         updater.try_lock_exclusive().unwrap();
+    }
+
+    #[test]
+    fn a_cancelled_environment_is_finished_rather_than_updated() {
+        let dir = tempfile::tempdir().unwrap();
+        let env = dir.path().join("env-card");
+        assert_eq!(environment_verb(&env), "create");
+        // What micromamba leaves when it is stopped before linking anything.
+        fs::create_dir_all(env.join("conda-meta")).unwrap();
+        fs::write(env.join("conda-meta/history"), "").unwrap();
+        assert_eq!(environment_verb(&env), "install");
     }
 
     #[test]

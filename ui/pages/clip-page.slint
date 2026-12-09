@@ -1,8 +1,7 @@
 // Clip mode: the source to watch, the clip range (or, on a live stream, the
 // minutes to clip) and the output name. Its buttons are in the dock.
 
-import { PageHeader } from "../components/page-header.slint";
-import { SourceSection } from "../components/source-section.slint";
+import { SourceHeader } from "../components/source-section.slint";
 import { ClipCard } from "../components/source-card.slint";
 import { ClipRange } from "../components/clip-range.slint";
 import { LiveClipBox } from "../components/live-clip.slint";
@@ -14,19 +13,22 @@ export component ClipPage inherits VerticalLayout {
     padding-right: 20px;
     padding-top: 12px;
     padding-bottom: 12px;
-    spacing: 12px;
+    spacing: 10px;
 
-    PageHeader {
+    SourceHeader {
         vertical-stretch: 0;
-        title: "Create New Clip";
-        subtitle: "Watch the source while you mark and create clips — local files, VODs and live streams.";
+        title: @tr("Create New Clip");
+        subtitle: @tr("Watch the source while you mark and create clips — local files, VODs and live streams.");
     }
-    SourceSection { vertical-stretch: 0; }
-    ClipCard { vertical-stretch: 1000; }
+    // The file's name sits beside the picture, which takes the height.
+    card := ClipCard {
+        vertical-stretch: 1000;
+        below: 64px;
+        ClipFields { vertical-stretch: 0; }
+    }
     // A live stream is clipped by typing how many minutes; a video on its range.
     if !UiState.timeline.live: ClipRange { vertical-stretch: 0; }
     if UiState.timeline.live: LiveClipBox { vertical-stretch: 0; }
-    ClipFields { vertical-stretch: 0; }
     // Takes what the picture has no use for.
     Rectangle {
         preferred-height: 0px;

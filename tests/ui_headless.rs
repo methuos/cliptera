@@ -62,14 +62,22 @@ fn show(ui: &UiState, mode: AppModeKind) {
 }
 
 fn press_ctrl(window: &AppWindow, key: &str) {
-    let control: slint::SharedString = slint::platform::Key::Control.into();
-    window.window().dispatch_event(WindowEvent::KeyPressed {
-        text: control.clone(),
-    });
+    press_with(window, &[slint::platform::Key::Control], key);
+}
+
+/// `key` while `held` are held down.
+fn press_with(window: &AppWindow, held: &[slint::platform::Key], key: &str) {
+    for &modifier in held {
+        window.window().dispatch_event(WindowEvent::KeyPressed {
+            text: modifier.into(),
+        });
+    }
     type_text(window, key);
-    window
-        .window()
-        .dispatch_event(WindowEvent::KeyReleased { text: control });
+    for &modifier in held.iter().rev() {
+        window.window().dispatch_event(WindowEvent::KeyReleased {
+            text: modifier.into(),
+        });
+    }
 }
 
 /// Controls matching `label` and `role` (a label alone also matches the
@@ -829,8 +837,26 @@ fn shortcut_interactions(window: &AppWindow) {
 
     assert!(keys(AppModeKind::Settings, "iop m").is_empty());
     assert_eq!(
-        keys(AppModeKind::Edit, "iosm "),
-        ["TrimStart", "TrimEnd", "Split", "Play"]
+        keys(AppModeKind::Edit, "iosmf "),
+        ["TrimStart", "TrimEnd", "Split", "FullScreen", "Play"]
+    );
+
+    // An Arabic keyboard writes other letters on the same keys: ه on I,
+    // خ on O, ح on P, ة on M, س on S, ب on F. The keys still do the same,
+    // with a video that plays again.
+    let mut playback = ui.get_playback();
+    playback.loaded = true;
+    ui.set_playback(playback);
+    for page in [AppModeKind::Clip, AppModeKind::Studio] {
+        assert_eq!(
+            keys(page, "هخح ة"),
+            ["start here", "end here", "play clip", "play", "mute"],
+            "{page:?}"
+        );
+    }
+    assert_eq!(
+        keys(AppModeKind::Edit, "هخسب "),
+        ["TrimStart", "TrimEnd", "Split", "FullScreen", "Play"]
     );
 }
 
@@ -1155,6 +1181,8 @@ fn edit_interactions(window: &AppWindow) {
     edit.on_place(move |id| n(format!("add {id}")));
     let n = note();
     edit.on_text_edited(move |text| n(format!("text {text}")));
+    let n = note();
+    edit.on_add_to_hook(move |a, b| n(format!("hook {a:.1} {b:.1}")));
 
     let clip = |id: i32, start: f32| EditClipView {
         id,
@@ -1310,8 +1338,22 @@ fn edit_interactions(window: &AppWindow) {
     let seen = take();
     assert_eq!(seen, ["select Text 7", "place 7 0.50 0.25"]);
 
-    // The ruler moves the playhead.
+    // The hook's row, under the clips, takes what is dragged across.
     let start = button("clip1").absolute_position();
+    let lane = at(start.x + 5.0 * pps, start.y + 56.0 + 14.0);
+    drag(lane, at(lane.x + 3.0 * pps, lane.y));
+    let seen = take();
+    assert_eq!(seen.len(), 1, "{seen:?}");
+    assert!(
+        seen[0].starts_with("hook 5.") || seen[0].starts_with("hook 4.9"),
+        "{seen:?}"
+    );
+    assert!(
+        seen[0].ends_with(" 8.0") || seen[0].ends_with(" 7.9"),
+        "{seen:?}"
+    );
+
+    // The ruler moves the playhead.
     let ruler = at(start.x + 5.0 * pps, start.y - 9.0);
     drag(ruler, at(ruler.x + pps, ruler.y));
     let seen = take();
@@ -1339,6 +1381,13 @@ fn edit_interactions(window: &AppWindow) {
     type_text(window, " sio");
     press_ctrl(window, "z");
     press_ctrl(window, "y");
+    // The same keys with an Arabic keyboard.
+    press_ctrl(window, "ئ");
+    press_ctrl(window, "غ");
+    // Ctrl+Shift+Z, where an Arabic keyboard writes ~ with Shift.
+    use slint::platform::Key::{Control, Shift};
+    press_with(window, &[Control, Shift], "Z");
+    press_with(window, &[Control, Shift], "~");
     for key in [
         slint::platform::Key::Delete,
         slint::platform::Key::LeftArrow,
@@ -1352,6 +1401,10 @@ fn edit_interactions(window: &AppWindow) {
         EditCommand::TrimStart,
         EditCommand::TrimEnd,
         EditCommand::Undo,
+        EditCommand::Redo,
+        EditCommand::Undo,
+        EditCommand::Redo,
+        EditCommand::Redo,
         EditCommand::Redo,
         EditCommand::Delete,
         EditCommand::StepBack,

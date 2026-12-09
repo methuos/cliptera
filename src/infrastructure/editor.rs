@@ -12,7 +12,9 @@ use super::encoder::{Tries, VideoEncoder};
 use super::output::{self, OutputWorkspace};
 use super::process::{self, ProcessSpec};
 use super::session;
-use crate::domain::editor::{texts_ass, Asset, EditClip, EditProject, MIN_LENGTH, MUSIC_FADE};
+use crate::domain::editor::{
+    texts_ass, Asset, EditClip, EditProject, Entrance, MIN_LENGTH, MUSIC_FADE,
+};
 use crate::domain::media::{file_name_lossy, Rational};
 use crate::services::background::BoxFuture;
 use crate::services::editor::{
@@ -164,6 +166,8 @@ struct Piece<'a> {
     clip: &'a EditClip,
     asset: &'a Asset,
     frames: u64,
+    /// The hook's flash that opens it.
+    entrance: Option<Entrance>,
 }
 
 impl Piece<'_> {
@@ -183,11 +187,13 @@ pub async fn export(
 ) -> Result<PathBuf, String> {
     let project = &request.project;
     let timeline = &project.timeline;
+    // The hook's moments, then the video.
+    let exported = project.exported();
     let canvas = project.canvas();
     let rate = project.frame_rate();
     let fps = rate.as_f64();
     let mut pieces = Vec::new();
-    for (clip, start) in timeline.clips.iter().zip(timeline.starts()) {
+    for (index, (clip, start)) in exported.clips.iter().zip(exported.starts()).enumerate() {
         let asset = project
             .asset(clip.asset)
             .ok_or("A clip's file is not in the project")?;
@@ -203,6 +209,7 @@ pub async fn export(
             clip,
             asset,
             frames: (last - first).max(1.0) as u64,
+            entrance: exported.entrances[index],
         });
     }
     if pieces.is_empty() {
@@ -233,7 +240,7 @@ pub async fn export(
         // near a filter graph.
         let scratch = session::scratch().map_err(|e| e.to_string())?;
         // The texts' two fonts, beside their documents.
-        if !timeline.texts.is_empty() {
+        if !exported.texts.is_empty() {
             super::fonts::write(scratch.path(), &request.fonts.faces())
                 .map_err(|e| format!("Cannot write the texts' fonts: {e}"))?;
         }
@@ -243,7 +250,7 @@ pub async fn export(
             let frames: u64 = part.iter().map(|p| p.frames).sum();
             let from = length(done);
             let shown = (from, from + length(frames));
-            let texts = texts_ass(&timeline.texts, shown, canvas, request.fonts);
+            let texts = texts_ass(&exported.texts, shown, canvas, request.fonts);
             let texts = match texts {
                 Some(doc) => {
                     let path = scratch.path().join(format!("{n}.ass"));
@@ -305,15 +312,21 @@ pub async fn export(
             // Absolute, because the command runs in another folder.
             let path = std::path::absolute(asset.file()).map_err(|e| e.to_string())?;
             spec = spec.args(["-stream_loop", "-1", "-i"]).arg(path);
-            let fade = if music.fade_out {
-                let fade = MUSIC_FADE.min(total);
-                format!(",afade=t=out:st={:.6}:d={fade:.6}", total - fade)
+            // It comes in with the video, after the hook.
+            let start = exported.music_start.min(total);
+            let played = total - start;
+            let mut fade = if music.fade_out {
+                let fade = MUSIC_FADE.min(played);
+                format!(",afade=t=out:st={:.6}:d={fade:.6}", played - fade)
             } else {
                 String::new()
             };
+            if start > 0.0 {
+                fade.push_str(&format!(",adelay=delays={:.0}:all=1", start * 1000.0));
+            }
             sound.push_str(&format!(
                 "[clips];[1:a:0]aresample=48000,aformat=channel_layouts=stereo,\
-             volume={:.3},atrim=duration={total:.6}{fade}[music];\
+             volume={:.3},atrim=duration={played:.6}{fade}[music];\
              [clips][music]amix=inputs=2:duration=first:normalize=0,alimiter=limit=0.95:level=0",
                 music.volume
             ));
@@ -370,6 +383,7 @@ fn graph(
             clip,
             asset,
             frames,
+            entrance,
         },
     ) in part.iter().enumerate()
     {
@@ -389,6 +403,9 @@ fn graph(
         if fade_out > 0.0 {
             let start = length - fade_out;
             graph.push_str(&format!(",fade=t=out:st={start:.6}:d={fade_out:.6}"));
+        }
+        if let Some(entrance) = entrance {
+            graph.push_str(&entrance_filter(entrance));
         }
         graph.push_str(&format!("[v{i}];"));
         if asset.has_audio {
@@ -433,6 +450,11 @@ fn graph(
         "{graph}{joined}concat=n={}:v=1:a=1{video}[a]{draw}",
         part.len()
     )
+}
+
+/// The hook's flash, from white, at the start of a clip.
+fn entrance_filter(entrance: &Entrance) -> String {
+    format!(",fade=t=in:st=0:d={:.6}:color=white", entrance.length)
 }
 
 /// `atempo` steps within the range every FFmpeg version supports.
@@ -508,6 +530,47 @@ impl MediaKeeper for LinkFolder {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn the_hook_s_moments_and_the_video_after_them_open_with_a_flash() {
+        use crate::domain::editor::tests::asset;
+        let rate = Rational::new(30, 1).unwrap();
+        let mut project = EditProject {
+            assets: vec![asset(1, 10.0, (1920, 1080))],
+            next_id: 1,
+            ..Default::default()
+        };
+        project.append(1).unwrap();
+        for (from, to) in [(6.0, 7.0), (2.0, 4.0)] {
+            let picked = project.add_to_hook(from, to);
+            let end = project.timeline.hook_length();
+            project.timeline.place_moment(picked[0], end, 0.5);
+        }
+        let exported = project.exported();
+        let pieces: Vec<Piece> = exported
+            .clips
+            .iter()
+            .zip(&exported.entrances)
+            .map(|(clip, entrance)| Piece {
+                clip,
+                asset: &project.assets[0],
+                frames: (clip.length() * 30.0).round() as u64,
+                entrance: *entrance,
+            })
+            .collect();
+        let flash = graph(&project, &pieces, rate, (1920, 1080), None);
+        // The second moment and the video; the first catches the eye at once.
+        assert_eq!(
+            flash
+                .matches(",fade=t=in:st=0:d=0.250000:color=white")
+                .count(),
+            2,
+            "{flash}"
+        );
+        let first = flash.split("[v0];").next().unwrap();
+        assert!(!first.contains("fade"), "{first}");
+        assert!(first.contains("[0:v:0]"), "{first}");
+    }
 
     #[test]
     fn tempo_is_split_into_supported_steps() {

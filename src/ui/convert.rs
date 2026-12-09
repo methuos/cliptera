@@ -5,6 +5,7 @@ use std::path::{Path, PathBuf};
 use slint::{ModelRc, SharedString, VecModel};
 
 use super::generated as ui;
+use super::i18n;
 use crate::app::state::{
     AppMode, AppState, LiveClipState, LiveClipTransform, NoticeKind, OnlineOperationState,
     RecordingState, RemoteStatus, RenderState, SystemStatus, SystemStatusKind, Unfinished,
@@ -106,7 +107,7 @@ pub fn snap_crop(
     view.y = (crop.y * h).round();
     view.width = ((crop.x + crop.width) * w).round() - view.x;
     view.height = ((crop.y + crop.height) * h).round() - view.y;
-    view.note = found.describe().into();
+    view.note = i18n::tr(found.describe());
     view
 }
 
@@ -198,8 +199,8 @@ pub fn media_presentation(status: &MediaStatus) -> MediaPresentation {
 
 fn error_text(error: &MediaLoadError) -> (SharedString, SharedString, SharedString) {
     (
-        MediaLoadError::TITLE.into(),
-        error.user_message().into(),
+        i18n::tr(MediaLoadError::TITLE),
+        i18n::tr(error.user_message()),
         error.to_string().into(),
     )
 }
@@ -322,8 +323,8 @@ pub fn status_view(status: &SystemStatus) -> ui::StatusView {
             SystemStatusKind::MissingDependency => ui::StatusKind::MissingDependency,
             SystemStatusKind::Error => ui::StatusKind::Error,
         },
-        headline: status.headline.as_str().into(),
-        detail: status.detail.as_str().into(),
+        headline: i18n::tr(status.headline.as_str()),
+        detail: i18n::tr(status.detail.as_str()),
     }
 }
 
@@ -615,7 +616,7 @@ pub fn dock_view(state: &AppState) -> ui::DockView {
         AppMode::Edit | AppMode::Settings => Dock::default(),
     };
     ui::DockView {
-        status: dock.status.into(),
+        status: i18n::tr(dock.status),
         error: dock.error,
         busy: dock.running.is_some(),
         progress: dock.running.flatten().unwrap_or(-1.0),
@@ -838,8 +839,8 @@ pub fn notice_view(state: &AppState) -> ui::NoticeView {
     ui::NoticeView {
         shown: true,
         problem: notice.kind == NoticeKind::Problem,
-        title: notice.title.as_str().into(),
-        detail: notice.detail.as_str().into(),
+        title: i18n::tr(notice.title.as_str()),
+        detail: i18n::tr(notice.detail.as_str()),
         has_path: notice.path.is_some(),
         in_edit: notice.in_edit,
     }
@@ -959,12 +960,12 @@ pub fn update_view(
     ui::UpdateView {
         card: stage != ui::UpdateStage::None && !state.update_dismissed,
         stage,
-        title: title.into(),
-        detail: detail.into(),
+        title: i18n::tr(title),
+        detail: i18n::tr(detail),
         progress,
         installs: package.is_some(),
-        later: later.into(),
-        status: status.into(),
+        later: i18n::tr(later),
+        status: i18n::tr(status),
         checking: state.app_update == UpdateStatus::Checking,
         automatic: state.settings.updates.automatic,
     }
@@ -975,16 +976,17 @@ pub fn quit_view(unfinished: Option<&Unfinished>, saving: bool) -> ui::QuitView 
     let Some(unfinished) = unfinished else {
         return ui::QuitView::default();
     };
-    let others = match unfinished.others.as_slice() {
-        [] => String::new(),
-        [only] => (*only).to_owned(),
-        [first @ .., last] => format!("{} and {last}", first.join(", ")),
-    };
+    // Each in the window's language, then said as one list.
+    let others: Vec<String> = unfinished
+        .others
+        .iter()
+        .map(|name| i18n::translate(name))
+        .collect();
     ui::QuitView {
         open: true,
         recording: unfinished.recording,
         saving,
-        others: others.into(),
+        others: i18n::list(&others).into(),
     }
 }
 
@@ -1011,7 +1013,7 @@ pub fn playback_view(playback: &Playback) -> ui::PlaybackView {
 /// What the preview tile says while it has no video frame to show.
 pub fn preview_text(state: &AppState) -> SharedString {
     if state.player_unavailable.is_some() {
-        return "Playback unavailable".into();
+        return i18n::tr("Playback unavailable");
     }
     // Convey doesn't show an online source.
     if state.mode == AppMode::Auto && state.media == MediaStatus::Empty {
@@ -1019,16 +1021,16 @@ pub fn preview_text(state: &AppState) -> SharedString {
     }
     let loading = state.playback.has_media();
     match (&state.media, &state.remote) {
-        (MediaStatus::Ready(media), _) if !media.has_video() => "Audio only".into(),
+        (MediaStatus::Ready(media), _) if !media.has_video() => i18n::tr("Audio only"),
         (MediaStatus::Ready(_) | MediaStatus::Empty, _) if state.preview_error.is_some() => {
-            "No preview".into()
+            i18n::tr("No preview")
         }
         (MediaStatus::Ready(_), _) => "".into(),
         (_, RemoteStatus::Ready(source)) if loading && source.metadata.is_live() => {
-            "Connecting to live stream…".into()
+            i18n::tr("Connecting to live stream…")
         }
-        (_, RemoteStatus::Ready(_)) if loading => "Loading online video…".into(),
-        (_, RemoteStatus::Ready(_)) => "Plays on the Clip page".into(),
+        (_, RemoteStatus::Ready(_)) if loading => i18n::tr("Loading online video…"),
+        (_, RemoteStatus::Ready(_)) => i18n::tr("Plays on the Clip page"),
         _ => "".into(),
     }
 }
@@ -1042,9 +1044,9 @@ pub fn source_view(state: &AppState) -> ui::SourceView {
                 state: ui::SourceStateKind::Loading,
                 is_local: true,
                 loading_text: if presentation.kind == ui::MediaStatusKind::Opening {
-                    "Loading video…".into()
+                    i18n::tr("Loading video…")
                 } else {
-                    "Reading media information…".into()
+                    i18n::tr("Reading media information…")
                 },
                 detail: presentation.file_name,
                 ..base
@@ -1068,7 +1070,7 @@ pub fn source_view(state: &AppState) -> ui::SourceView {
         (_, RemoteStatus::Validating { url, .. }) => ui::SourceView {
             state: ui::SourceStateKind::Loading,
             platform: platform_kind(url.platform()),
-            loading_text: "Inspecting online source…".into(),
+            loading_text: i18n::tr("Inspecting online source…"),
             detail: url.as_str().into(),
             ..base
         },
@@ -1076,8 +1078,8 @@ pub fn source_view(state: &AppState) -> ui::SourceView {
         (_, RemoteStatus::Failed { input, error }) => ui::SourceView {
             state: ui::SourceStateKind::Failed,
             title: input.as_str().into(),
-            error_title: SourceError::TITLE.into(),
-            error_message: error.user_message().into(),
+            error_title: i18n::tr(SourceError::TITLE),
+            error_message: i18n::tr(error.user_message()),
             error_detail: error.to_string().into(),
             ..base
         },
@@ -1088,14 +1090,15 @@ pub fn source_view(state: &AppState) -> ui::SourceView {
 fn local_source_view(media: &Media) -> ui::SourceView {
     let view = media_view(media);
     let meta = if media.has_video() {
-        join(&[
+        facts(&[
             &view.resolution,
             &view.video_codec,
             &view.frame_rate,
             &view.duration,
         ])
     } else {
-        join(&["Audio only", &view.audio_codec, &view.duration])
+        let audio_only = i18n::translate("Audio only");
+        facts(&[&audio_only, &view.audio_codec, &view.duration])
     };
     let audio = match (view.audio_codec.as_str(), view.audio_detail.as_str()) {
         ("", _) => String::new(),
@@ -1107,7 +1110,7 @@ fn local_source_view(media: &Media) -> ui::SourceView {
         is_local: true,
         title: view.file_name.clone(),
         meta: meta.into(),
-        extra: join(&[&audio, &view.bit_rate, &view.file_size, &view.format]).into(),
+        extra: facts(&[&audio, &view.bit_rate, &view.file_size, &view.format]).into(),
         detail: view.path.clone(),
         ..ui::SourceView::default()
     }
@@ -1128,7 +1131,7 @@ fn remote_source_view(source: &RemoteMediaSource) -> ui::SourceView {
         .map(|fps| format!("{} fps", trim_float(fps)))
         .unwrap_or_default();
     let length = if info.is_live() {
-        "LIVE".to_owned()
+        i18n::translate("LIVE")
     } else {
         info.duration.map(|d| d.to_hms_millis()).unwrap_or_default()
     };
@@ -1136,14 +1139,14 @@ fn remote_source_view(source: &RemoteMediaSource) -> ui::SourceView {
         .channel
         .as_deref()
         .or(info.uploader.as_deref())
-        .map(|name| format!("Channel: {name}"))
+        .map(|name| i18n::translate(&format!("Channel: {name}")))
         .unwrap_or_default();
     ui::SourceView {
         state: ui::SourceStateKind::Ready,
         is_local: false,
         platform: platform_kind(source.platform),
         title: MediaSource::Remote(source.clone()).title().into(),
-        meta: join(&[&site, &resolution, &fps, &length]).into(),
+        meta: facts(&[&site, &resolution, &fps, &length]).into(),
         extra: who.into(),
         detail: info
             .webpage_url
@@ -1195,7 +1198,7 @@ pub fn timeline_view(
                 "".into(),
                 "--:--:--".into(),
             ]),
-            note: "Load a source to select a clip".into(),
+            note: i18n::tr("Load a source to select a clip"),
         };
     };
 
@@ -1240,7 +1243,7 @@ pub fn timeline_view(
             end: if selectable {
                 shown_end.to_hms_millis().into()
             } else {
-                "LIVE".into()
+                i18n::tr("LIVE")
             },
             start_fraction: fraction(shown_start),
             end_fraction: if selectable { fraction(shown_end) } else { 1.0 },
@@ -1252,8 +1255,8 @@ pub fn timeline_view(
                     shown_end.to_hms_millis()
                 )
                 .into(),
-                None if selectable => "Drag a handle, or press Start here and End here".into(),
-                None => "Waiting for the live playback clock…".into(),
+                None if selectable => i18n::tr("Drag a handle, or press Start here and End here"),
+                None => i18n::tr("Waiting for the live playback clock…"),
             },
             available: if selectable {
                 crate::app::controller::clock(Timecode::from_micros(span)).into()
@@ -1271,7 +1274,7 @@ pub fn timeline_view(
             has_selection: false,
             live: false,
             available: Default::default(),
-            duration: "Unknown".into(),
+            duration: i18n::tr("Unknown"),
             start: EMPTY_TIME.into(),
             end: "--:--:--.---".into(),
             start_fraction: 0.0,
@@ -1283,7 +1286,7 @@ pub fn timeline_view(
                 "".into(),
                 "--:--:--".into(),
             ]),
-            note: "The source didn't report a seekable duration".into(),
+            note: i18n::tr("The source didn't report a seekable duration"),
         };
     };
 
@@ -1307,9 +1310,9 @@ pub fn timeline_view(
         end_fraction: fraction(range.end()),
         labels: labels([tick(0), tick(1), tick(2), tick(3), tick(4)]),
         note: if selection.is_some() {
-            "Drag either handle for frame-fast trimming".into()
+            i18n::tr("Drag either handle for frame-fast trimming")
         } else {
-            "Click or drag anywhere — the nearest handle follows".into()
+            i18n::tr("Click or drag anywhere — the nearest handle follows")
         },
     }
 }
@@ -1339,13 +1342,33 @@ fn hms(t: Timecode) -> String {
     )
 }
 
-fn join(parts: &[&str]) -> String {
+/// Facts about a video in a row, each kept whole: a line too narrow for
+/// them all breaks between two, never inside "39.7 MB" or "1920 × 1080".
+fn facts(parts: &[&str]) -> String {
     parts
         .iter()
         .filter(|p| !p.is_empty())
         .copied()
+        .map(whole)
         .collect::<Vec<_>>()
         .join(" • ")
+}
+
+/// `text` with the spaces beside its numbers made unbreakable.
+fn whole(text: &str) -> String {
+    let chars: Vec<char> = text.chars().collect();
+    let number = |c: Option<&char>| c.is_some_and(|c| c.is_ascii_digit() || *c == '×');
+    chars
+        .iter()
+        .enumerate()
+        .map(|(i, &c)| {
+            let before = i.checked_sub(1).and_then(|i| chars.get(i));
+            match c == ' ' && (number(before) || chars.get(i + 1) == Some(&'×')) {
+                true => '\u{a0}',
+                false => c,
+            }
+        })
+        .collect()
 }
 
 fn capitalize(text: &str) -> String {
@@ -1596,6 +1619,24 @@ mod tests {
             assert_eq!(view.meta, "YouTube • 1920×1080 • 01:32:14.000");
             assert_eq!(view.extra, "Channel: Creator");
             assert!(!view.live);
+        }
+
+        #[test]
+        fn facts_break_between_them_only() {
+            assert_eq!(
+                facts(&[
+                    "1920 × 1080",
+                    "",
+                    "AAC · 48 kHz · mono",
+                    "39.7 MB",
+                    "QuickTime / MOV"
+                ]),
+                "1920\u{a0}×\u{a0}1080 • AAC · 48\u{a0}kHz · mono • 39.7\u{a0}MB • QuickTime / MOV"
+            );
+            assert_eq!(
+                facts(&["Audio only", "00:42:18.240"]),
+                "Audio only • 00:42:18.240"
+            );
         }
 
         #[test]

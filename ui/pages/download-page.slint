@@ -16,8 +16,8 @@ export component DownloadPage inherits VerticalLayout {
     alignment: start;
 
     PageHeader {
-        title: "Download";
-        subtitle: "Save a whole online video, or only its sound. It goes on while you work on other pages.";
+        title: @tr("Download");
+        subtitle: @tr("Save a whole online video, or only its sound. It goes on while you work on other pages.");
     }
     SourceSection { show-local-file: false; }
     SourceCard { }
@@ -39,7 +39,7 @@ export component DownloadPage inherits VerticalLayout {
             overflow: elide;
         }
         ToneButton {
-            text: "Go to Record";
+            text: @tr("Go to Record");
             icon: Icons.record;
             tone: Theme.mode-record;
             button-style: ButtonStyle.soft;
@@ -48,7 +48,7 @@ export component DownloadPage inherits VerticalLayout {
         }
     }
     if UiState.source.state == SourceStateKind.ready && UiState.source.is-local: Text {
-        text: "The open video is already on this computer. Paste a link to download another one.";
+        text: @tr("The open video is already on this computer. Paste a link to download another one.");
         color: Theme.text-muted;
         font-size: Theme.font-sm;
         overflow: elide;

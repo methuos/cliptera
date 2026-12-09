@@ -364,6 +364,8 @@ export global UiState {
 
     // Settings
     in property <ThemeMode> theme-mode: ThemeMode.dark;
+    // 0 English, 1 Arabic.
+    in property <int> language: 0;
     in property <RenderModeChoice> render-mode: RenderModeChoice.stream-copy;
     in property <VideoQualityChoice> video-quality: VideoQualityChoice.best;
     in property <int> video-quality-index: 0;
@@ -398,6 +400,14 @@ export global UiState {
     in property <int> subtitle-latin-font: 0;
     in property <int> subtitle-arabic-font: 0;
     callback set-subtitle-background(int);
+    // The subtitles' letters: the background's own colour, or one chosen.
+    in property <bool> subtitle-text-auto: true;
+    in property <color> subtitle-text-color: #ffffff;
+    in property <string> subtitle-text-hex;
+    callback set-subtitle-text-auto();
+    callback set-subtitle-text-color(color);
+    // Whether it was a colour.
+    callback set-subtitle-text-hex(string) -> bool;
     callback set-subtitle-fonts(int, int);
 
     // Environment
@@ -413,7 +423,7 @@ export global UiState {
     in property <string> url-text: "";
     in property <UrlStatusKind> url-status: UrlStatusKind.empty;
     in property <PlatformKind> url-platform: PlatformKind.unknown;
-    in property <string> url-status-text: "Platform: Waiting for URL...";
+    in property <string> url-status-text: @tr("Platform: Waiting for URL...");
     in property <bool> can-validate: false;
     in property <bool> validating: false;
 
@@ -432,7 +442,7 @@ export global UiState {
     in property <RenderView> render;
     in property <image> video-frame;
     in property <bool> has-frame: false;
-    in property <string> preview-text: "Preview not available yet";
+    in property <string> preview-text: @tr("Preview not available yet");
     // Why an online preview doesn't play.
     in property <string> preview-error: "";
     callback retry-preview();
@@ -493,7 +503,7 @@ export global UiState {
 
     // Output file name (optional).
     in property <string> output-name: "";
-    in property <string> output-name-placeholder: "my_clip.mp4";
+    in property <string> output-name-placeholder: @tr("my_clip.mp4");
     in property <string> output-name-error: "";
 
     // Drag and drop. `drop-supported` is only true when the windowing
@@ -502,6 +512,7 @@ export global UiState {
     in property <bool> drop-active: false;
 
     callback set-theme(ThemeMode);
+    callback set-language(int);
     callback set-render-mode(RenderModeChoice);
     callback set-video-quality(VideoQualityChoice);
     callback set-audio-only(bool);

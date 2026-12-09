@@ -6,6 +6,71 @@ All notable changes to Cliptera are listed here. The format follows
 
 ## [Unreleased]
 
+## [0.2.0] - 2026-12-09
+
+Cliptera in Arabic, a hook for Edit's videos, six Arabic fonts, and text that
+is easier to read everywhere.
+
+### Added
+
+- **Arabic:** the whole window in Arabic, chosen in Settings → General →
+  Language, at once and without restarting, progress and messages included.
+  The keyboard shortcuts are the same keys with an Arabic keyboard: S splits
+  whether it writes S or س.
+- **Edit: Hook.** Drag in the Hook row under the video across its best
+  moments: each appears under its part, then dragged to the start of the row it
+  plays first, as the video's intro, in the order the moments are dropped there,
+  with a white flash between them. The video follows untouched, its texts and
+  music with it. No menu: it is all done on the row.
+- **Edit:** the media and settings panels beside the preview close and open
+  again, to give the preview more room, and the preview goes full screen
+  (F, or double-click it; Esc leaves).
+- **Arabic fonts:** Aref Ruqaa, Amiri, Reem Kufi, Lemonada, Baloo Bhaijaan 2
+  and Rakkas, for Edit's texts and Convey's subtitles.
+- **Convey:** subtitles in any colour, chosen in Settings → Convey like Edit's
+  texts' in Settings → Edit; in Karaoke the word being said still stands out.
+
+### Changed
+
+- **Easier to read.** No text in the window is smaller than 12 pixels any
+  more: the timeline's times and names, the hook's moments, badges, hints and
+  labels were 9 to 11. Everything else is a step larger too, in the sizes of
+  the window's own buttons and fields. The faint hints of the Light and Dark
+  themes are clearer against what is behind them, white text on coloured
+  buttons and badges stands out, and sentences that used to be cut off with
+  "…" (Record's state, Settings' sections) are shown whole.
+- **Clip:** what is known of the video opened beside the player (its size,
+  length, sound and file size) takes a second line where it used to be cut
+  off, and the choice of how it is cut puts its label above it where the
+  column is narrow. A live stream's quality and 9:16 choices are one under
+  the other: side by side they went past the card.
+- The players of Clip, Record and 9:16 are much larger and grow with the
+  window: the page's title and link box share one row, the Clip Range is two
+  short rows, the player's controls sit under the picture, and the output file
+  name (Clip) and the recording's options (Record) beside it.
+
+### Fixed
+
+- **Convey:** setting up subtitles again after cancelling the download no
+  longer fails every time with "Tool setup exited with exit status: 1": what
+  was downloaded is finished, or set up again if it can't be. Cancelling while
+  the graphics card is checked stops at once, and a new setup waits for a
+  cancelled one to put its things away.
+- **Edit:** a click on the timeline right after an edit moves the preview
+  there. It used to be lost while the changed timeline was still loading.
+- **Convey on Windows:** subtitles are written when the Windows user's folder
+  is named in Arabic, or in other letters that Windows' older programs can't
+  read; the speech recognition used to find neither its model nor the sound.
+- The third-party licenses that come with Cliptera include the license of its
+  icons (Lucide), as that license asks.
+- **9:16:** in a small box a webcam's name no longer runs under its number.
+
+### Security
+
+- serde_json, which reads what video sites and GitHub send to Cliptera, is
+  updated past three security problems (RUSTSEC-2026-0649, RUSTSEC-2026-0650
+  and RUSTSEC-2026-0659).
+
 ## [0.1.0] - 2026-12-05
 
 The first release of Cliptera, for Windows 10 and 11 (64-bit) and Linux.
@@ -60,5 +125,6 @@ The first release of Cliptera, for Windows 10 and 11 (64-bit) and Linux.
   a `.deb` for Ubuntu, Debian and Linux Mint, and a `.tar.gz` for other Linux
   systems.
 
-[Unreleased]: https://github.com/methuos/cliptera/compare/v0.1.0...HEAD
+[Unreleased]: https://github.com/methuos/cliptera/compare/v0.2.0...HEAD
+[0.2.0]: https://github.com/methuos/cliptera/compare/v0.1.0...v0.2.0
 [0.1.0]: https://github.com/methuos/cliptera/releases/tag/v0.1.0

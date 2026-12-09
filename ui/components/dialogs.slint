@@ -58,6 +58,10 @@ export component QuitDialog inherits Backdrop {
         }
     }
     card-width: 500px;
+    // Three buttons don't fit in one row of a narrow window, in every font:
+    // saving goes under the others.
+    property <bool> narrow: root.width < 560px;
+    property <bool> saves: UiState.quit.recording && !UiState.quit.saving;
 
     HorizontalLayout {
         spacing: 12px;
@@ -70,11 +74,11 @@ export component QuitDialog inherits Backdrop {
             }
         }
         Text {
-            text: UiState.quit.saving ? "Saving the recording…"
-                : UiState.quit.recording ? "Cliptera is still recording"
-                : "Cliptera is still working";
+            text: UiState.quit.saving ? @tr("Saving the recording…")
+                : UiState.quit.recording ? @tr("Cliptera is still recording")
+                : @tr("Cliptera is still working");
             color: Theme.text;
-            font-size: 18px;
+            font-size: Theme.font-xl;
             font-weight: 800;
             vertical-alignment: center;
             horizontal-stretch: 1;
@@ -83,11 +87,11 @@ export component QuitDialog inherits Backdrop {
     }
     Text {
         text: UiState.quit.saving
-            ? "Cliptera closes by itself as soon as the file is complete."
+            ? @tr("Cliptera closes by itself as soon as the file is complete.")
             : UiState.quit.recording && UiState.quit.others != ""
-            ? "Stop and save the recording first? Closing also cancels " + UiState.quit.others + "."
-            : UiState.quit.recording ? "Stop and save the recording before closing?"
-            : "Closing now cancels " + UiState.quit.others + ".";
+            ? @tr("Stop and save the recording first? Closing also cancels ") + UiState.quit.others + "."
+            : UiState.quit.recording ? @tr("Stop and save the recording before closing?")
+            : @tr("Closing now cancels ") + UiState.quit.others + ".";
         color: Theme.text-muted;
         font-size: Theme.font;
         wrap: word-wrap;
@@ -103,24 +107,36 @@ export component QuitDialog inherits Backdrop {
             tone: Theme.mode-record;
         }
     }
-    HorizontalLayout {
+    VerticalLayout {
         spacing: 8px;
-        alignment: end;
-        ToneButton {
-            text: UiState.quit.saving ? "Close without waiting" : "Close anyway";
-            button-style: ButtonStyle.outline;
-            clicked => { UiState.quit-now(); }
+        HorizontalLayout {
+            spacing: 8px;
+            alignment: end;
+            ToneButton {
+                text: UiState.quit.saving ? @tr("Close without waiting") : @tr("Close anyway");
+                button-style: ButtonStyle.outline;
+                clicked => { UiState.quit-now(); }
+            }
+            ToneButton {
+                text: @tr("Keep working");
+                button-style: UiState.quit.recording ? ButtonStyle.outline : ButtonStyle.filled;
+                clicked => { UiState.quit-cancel(); }
+            }
+            if root.saves && !root.narrow: ToneButton {
+                text: @tr("Save and close");
+                icon: Icons.stop;
+                tone: Theme.mode-record;
+                clicked => { UiState.quit-save(); }
+            }
         }
-        ToneButton {
-            text: "Keep working";
-            button-style: UiState.quit.recording ? ButtonStyle.outline : ButtonStyle.filled;
-            clicked => { UiState.quit-cancel(); }
-        }
-        if UiState.quit.recording && !UiState.quit.saving: ToneButton {
-            text: "Save and close";
-            icon: Icons.stop;
-            tone: Theme.mode-record;
-            clicked => { UiState.quit-save(); }
+        if root.saves && root.narrow: HorizontalLayout {
+            alignment: end;
+            ToneButton {
+                text: @tr("Save and close");
+                icon: Icons.stop;
+                tone: Theme.mode-record;
+                clicked => { UiState.quit-save(); }
+            }
         }
     }
 }
@@ -192,16 +208,16 @@ export component ShortcutsDialog inherits Backdrop {
 
     HorizontalLayout {
         Text {
-            text: "Keyboard shortcuts";
+            text: @tr("Keyboard shortcuts");
             color: Theme.text;
-            font-size: 18px;
+            font-size: Theme.font-xl;
             font-weight: 800;
             vertical-alignment: center;
             horizontal-stretch: 1;
             overflow: elide;
         }
         Text {
-            text: "Cliptera " + UiState.version;
+            text: @tr("Cliptera ") + UiState.version;
             color: Theme.text-faint;
             font-size: Theme.font-sm;
             vertical-alignment: center;
@@ -209,7 +225,7 @@ export component ShortcutsDialog inherits Backdrop {
         Rectangle { width: 12px; }
         IconButton {
             icon: Icons.close;
-            label: "Close";
+            label: @tr("Close");
             size: 28px;
             clicked => { root.closed(); }
         }
@@ -228,35 +244,35 @@ export component ShortcutsDialog inherits Backdrop {
                 horizontal-stretch: 1;
                 preferred-width: 100px;
                 Shortcuts {
-                    title: "Everywhere";
+                    title: @tr("Everywhere");
                     items: [
-                        { keys: ["Ctrl", "1 – 6"], what: "Switch page" },
-                        { keys: ["Ctrl", ","], what: "Settings" },
-                        { keys: ["Esc"], what: "Leave Settings" },
-                        { keys: ["Ctrl", "O"], what: "Open or add a video" },
-                        { keys: ["Ctrl", "B"], what: "Sidebar" },
-                        { keys: ["F11"], what: "Full screen" },
-                        { keys: ["F1"], what: "This list" },
+                        { keys: [@tr("Ctrl"), "1 – 6"], what: @tr("Switch page") },
+                        { keys: [@tr("Ctrl"), ","], what: @tr("Settings") },
+                        { keys: [@tr("Esc")], what: @tr("Leave Settings") },
+                        { keys: [@tr("Ctrl"), "O"], what: @tr("Open or add a video") },
+                        { keys: [@tr("Ctrl"), "B"], what: @tr("Sidebar") },
+                        { keys: ["F11"], what: @tr("Full screen") },
+                        { keys: ["F1"], what: @tr("This list") },
                     ];
                 }
                 Shortcuts {
-                    title: "Player";
-                    note: "On every page that plays a video, except Edit.";
+                    title: @tr("Player");
+                    note: @tr("On every page that plays a video, except Edit.");
                     items: [
-                        { keys: ["Space"], what: "Play or pause" },
-                        { keys: ["←", "→"], what: "Back or forward 5 s" },
-                        { keys: ["Shift", "←", "→"], what: "Back or forward 1 s" },
-                        { keys: ["M"], what: "Mute" },
+                        { keys: [@tr("Space")], what: @tr("Play or pause") },
+                        { keys: ["←", "→"], what: @tr("Back or forward 5 s") },
+                        { keys: [@tr("Shift"), "←", "→"], what: @tr("Back or forward 1 s") },
+                        { keys: ["M"], what: @tr("Mute") },
                     ];
                 }
                 // As the Clip Range's buttons are named.
                 Shortcuts {
-                    title: "Clip Range";
-                    note: "On Clip and 9:16, for a video or a file. A live stream has no Clip Range.";
+                    title: @tr("Clip Range");
+                    note: @tr("On Clip and 9:16, for a video or a file. A live stream has no Clip Range.");
                     items: [
-                        { keys: ["I"], what: "Start here" },
-                        { keys: ["O"], what: "End here" },
-                        { keys: ["P"], what: "Play clip" },
+                        { keys: ["I"], what: @tr("Start here") },
+                        { keys: ["O"], what: @tr("End here") },
+                        { keys: ["P"], what: @tr("Play clip") },
                     ];
                 }
             }
@@ -265,18 +281,19 @@ export component ShortcutsDialog inherits Backdrop {
                 horizontal-stretch: 1;
                 preferred-width: 100px;
                 Shortcuts {
-                    title: "Edit";
+                    title: @tr("Edit");
                     items: [
-                        { keys: ["Space"], what: "Play or pause" },
-                        { keys: ["S"], what: "Split at the playhead" },
-                        { keys: ["I"], what: "Trim start to the playhead" },
-                        { keys: ["O"], what: "Trim end to the playhead" },
-                        { keys: ["Del"], what: "Delete the selection" },
-                        { keys: ["Ctrl", "D"], what: "Duplicate" },
-                        { keys: ["Ctrl", "Z"], what: "Undo" },
-                        { keys: ["Ctrl", "Shift", "Z"], what: "Redo" },
-                        { keys: ["←", "→"], what: "One frame back or forward" },
-                        { keys: ["Ctrl", "E"], what: "Export" },
+                        { keys: [@tr("Space")], what: @tr("Play or pause") },
+                        { keys: ["S"], what: @tr("Split at the playhead") },
+                        { keys: ["F"], what: @tr("Preview full screen; Esc leaves it") },
+                        { keys: ["I"], what: @tr("Trim start to the playhead") },
+                        { keys: ["O"], what: @tr("Trim end to the playhead") },
+                        { keys: [@tr("Del")], what: @tr("Delete the selection") },
+                        { keys: [@tr("Ctrl"), "D"], what: @tr("Duplicate") },
+                        { keys: [@tr("Ctrl"), "Z"], what: @tr("Undo") },
+                        { keys: [@tr("Ctrl"), @tr("Shift"), "Z"], what: @tr("Redo") },
+                        { keys: ["←", "→"], what: @tr("One frame back or forward") },
+                        { keys: [@tr("Ctrl"), "E"], what: @tr("Export") },
                     ];
                 }
             }

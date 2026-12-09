@@ -31,10 +31,10 @@ use slint::{
 
 use super::generated::{AppModeKind, AppWindow, EditUi, SubtitleLineView, Theme, UiState};
 use super::loading::Loading;
-use super::{convert, dialogs};
+use super::{convert, dialogs, i18n};
 use crate::app::state::{RemoteStatus, STUDIO_RANGE_SECONDS};
 use crate::app::{Action, AppController, Update};
-use crate::domain::Timecode;
+use crate::domain::{Language, Timecode};
 use crate::error::{AppError, AppResult};
 use crate::services::background::ServiceEvents;
 use crate::services::playback::VideoFrame;
@@ -170,18 +170,7 @@ fn connect(window: &AppWindow, controller: AppController) -> Rc<Bridge> {
     state.set_auto_lines(ModelRc::from(bridge.subtitle_lines.clone()));
 
     bridge.sync_loading();
-    bridge.sync_settings(window);
-    bridge.sync_update(window);
-    bridge.sync_capabilities(window);
-    bridge.sync_mode(window);
-    bridge.sync_sources(window);
-    bridge.sync_output_name(window);
-    bridge.sync_status(window);
-    bridge.sync_playback(window);
-    bridge.sync_studio(window);
-    bridge.sync_render(window);
-    bridge.sync_auto(window);
-    bridge.sync_shell(window);
+    bridge.sync_all(window);
     bridge.connect_callbacks(window);
     bridge.connect_studio(window);
     bridge.connect_sections(window);
@@ -256,6 +245,17 @@ impl Bridge {
         let bridge = self.clone();
         state.on_set_theme(move |mode| {
             bridge.dispatch(Action::SetTheme(convert::theme_from_ui(mode)))
+        });
+        let bridge = self.clone();
+        state.on_set_language(move |index| {
+            let language = Language::ALL[(index.max(0) as usize).min(Language::ALL.len() - 1)];
+            bridge.dispatch(Action::SetLanguage(language));
+            // What Rust wrote, written again in it.
+            if let Some(window) = bridge.window.upgrade() {
+                bridge.sync_all(&window);
+                bridge.edit.forget_shown();
+                bridge.sync_edit(&window, true);
+            }
         });
 
         let bridge = self.clone();
@@ -723,7 +723,7 @@ impl Bridge {
             let _ = weak.upgrade_in_event_loop(move |window| {
                 let ui = window.global::<UiState>();
                 let Some(frame) = frame else {
-                    ui.set_crop_error("Could not take a picture of the stream".into());
+                    ui.set_crop_error(i18n::tr("Could not take a picture of the stream"));
                     return;
                 };
                 // The source may have closed, or the user moved on, meanwhile.
@@ -749,7 +749,7 @@ impl Bridge {
                 "Could not take a picture of the stream".to_owned()
             }
         };
-        window.global::<UiState>().set_crop_error(error.into());
+        window.global::<UiState>().set_crop_error(i18n::tr(error));
     }
 
     fn set_drop_active(&self, active: bool) {
@@ -907,6 +907,23 @@ impl Bridge {
             ));
     }
 
+    /// Everything the window shows, as when it opens.
+    fn sync_all(&self, window: &AppWindow) {
+        self.sync_settings(window);
+        self.sync_update(window);
+        self.sync_capabilities(window);
+        self.sync_mode(window);
+        self.sync_sources(window);
+        self.sync_output_name(window);
+        self.sync_status(window);
+        self.sync_playback(window);
+        self.sync_studio(window);
+        self.sync_render(window);
+        self.sync_auto(window);
+        self.sync_shell(window);
+        self.sync_timeline(window);
+    }
+
     fn sync_settings(&self, window: &AppWindow) {
         let controller = self.controller.borrow();
         let settings = &controller.state().settings;
@@ -914,6 +931,15 @@ impl Bridge {
 
         let state = window.global::<UiState>();
         state.set_theme_mode(theme);
+        if i18n::language() != settings.language {
+            i18n::choose(settings.language);
+        }
+        state.set_language(
+            Language::ALL
+                .iter()
+                .position(|l| *l == settings.language)
+                .unwrap_or(0) as i32,
+        );
         state.set_render_mode(convert::render_mode_to_ui(settings.output.default_mode));
         state.set_video_quality(convert::video_quality_to_ui(settings.download.quality));
         state.set_video_quality_index(convert::video_quality_index(settings.download.quality));
@@ -952,7 +978,7 @@ impl Bridge {
         ui.set_url_text(state.url.text.as_str().into());
         ui.set_url_status(url.kind);
         ui.set_url_platform(url.platform);
-        ui.set_url_status_text(url.text.into());
+        ui.set_url_status_text(i18n::tr(url.text));
         ui.set_can_validate(url.can_validate && !state.live_copying);
         ui.set_validating(url.validating);
 
@@ -991,7 +1017,7 @@ impl Bridge {
         );
         ui.set_recording_stopping(state.recording_stopping);
         ui.set_recording_busy(state.recording.is_running());
-        ui.set_recording_status(convert::recording_status(state).into());
+        ui.set_recording_status(i18n::tr(convert::recording_status(state)));
         ui.set_download_notice(
             state
                 .download_notice
@@ -1009,7 +1035,7 @@ impl Bridge {
         ui.set_playback(convert::playback_view(&state.playback));
         ui.set_preview_text(convert::preview_text(state));
 
-        ui.set_preview_error(state.preview_error.clone().unwrap_or_default().into());
+        ui.set_preview_error(i18n::tr(state.preview_error.clone().unwrap_or_default()));
 
         ui.set_live_clip_saving(state.saving_live());
         ui.set_live_cancelling(state.live_cancelling);
@@ -1034,7 +1060,7 @@ impl Bridge {
         );
         ui.set_can_save_studio_clip(state.can_save_studio());
         let seconds = state.studio_seconds();
-        ui.set_studio_range_text(crate::app::controller::recent_label(seconds).into());
+        ui.set_studio_range_text(i18n::tr(crate::app::controller::recent_label(seconds)));
         ui.set_studio_range_first(state.studio_range == 0);
         ui.set_studio_range_last(state.studio_range + 1 >= STUDIO_RANGE_SECONDS.len());
         ui.set_studio_range_note(
@@ -1054,20 +1080,20 @@ impl Bridge {
         }
         ui.set_auto_options(convert::auto_options(&state.settings.auto_edit));
         let length = convert::part_length(state.settings.auto_edit.part_seconds);
-        ui.set_auto_part_text(auto.part_text.clone().unwrap_or(length).into());
+        ui.set_auto_part_text(i18n::tr(auto.part_text.clone().unwrap_or(length)));
         ui.set_auto_part_invalid(auto.part_text.is_some());
         ui.set_auto_busy(auto.task.is_some());
         ui.set_auto_can_start(state.loaded_media().is_some() && auto.task.is_none());
         ui.set_auto_can_cancel(auto.task.is_some());
         ui.set_auto_speech_ready(auto.speech_ready);
         ui.set_auto_setup_size(auto.speech_setup.size.as_str().into());
-        ui.set_auto_hint(convert::auto_hint(state).into());
+        ui.set_auto_hint(i18n::tr(convert::auto_hint(state)));
         let (check, lines) = convert::subtitle_check(state);
         ui.set_auto_check(check);
         edit::update(&self.subtitle_lines, lines);
         let kept = auto.transcript.as_ref();
         let note = kept.and_then(|kept| kept.paste_note.clone());
-        ui.set_auto_paste_note(note.unwrap_or_default().into());
+        ui.set_auto_paste_note(i18n::tr(note.unwrap_or_default()));
         ui.set_auto_can_write(
             auto.task.is_none()
                 && auto.speech_ready
@@ -1080,7 +1106,7 @@ impl Bridge {
         let state = controller.state();
         let source = state.active_source();
         let ui = window.global::<UiState>();
-        ui.set_selection_notice(state.selection_notice.clone().unwrap_or_default().into());
+        ui.set_selection_notice(i18n::tr(state.selection_notice.clone().unwrap_or_default()));
         ui.set_timeline(convert::timeline_view(
             source.as_ref(),
             state.selection,

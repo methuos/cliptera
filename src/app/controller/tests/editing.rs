@@ -2,7 +2,7 @@
 
 use super::*;
 use crate::app::editor::{EditAction as E, EditParam, Selected};
-use crate::domain::editor::{Aspect, Filter, TextStyle};
+use crate::domain::editor::{Aspect, Filter, Id, TextStyle};
 use crate::services::operation::Operation;
 
 impl Harness {
@@ -634,4 +634,146 @@ fn files_chosen_together_join_the_timeline_in_the_order_chosen() {
     h.imported();
     assert_eq!(clips(&h), ["new.mp4", "third.mp4"]);
     assert!(h.controller.state.edit.held.is_empty());
+}
+
+#[test]
+fn moments_picked_under_the_video_become_its_hook() {
+    let dir = tempfile::tempdir().unwrap();
+    let mut h = editing(&dir);
+    let spans = |h: &Harness| -> Vec<(f64, f64)> {
+        let timeline = &h.controller.state.edit.project.timeline;
+        timeline
+            .hook
+            .iter()
+            .filter_map(|m| timeline.moment_span(m))
+            .collect()
+    };
+    let ids = |h: &Harness| -> Vec<Id> {
+        let hook = &h.controller.state.edit.project.timeline.hook;
+        hook.iter().map(|m| m.id).collect()
+    };
+    h.edit(E::AddText);
+    let text = h.controller.state.edit.project.timeline.texts[0].id;
+    h.edit(E::TimeText(text, 7.0, 9.0));
+    let video = h.controller.state.edit.project.timeline.clips.clone();
+
+    // Dragged right to left under the video.
+    h.edit(E::AddToHook(8.5, 6.0));
+    assert_eq!(spans(&h), [(6.0, 8.5)]);
+    let edit = &h.controller.state.edit;
+    assert_eq!(edit.selected, Selected::Moment(ids(&h)[0]));
+    assert!(
+        edit.status.starts_with("Picked for the hook"),
+        "{}",
+        edit.status
+    );
+    // The video and its text are as they were.
+    assert_eq!(edit.project.timeline.clips, video);
+    let shown = edit.project.text(text).unwrap();
+    assert_eq!((shown.start, shown.end), (7.0, 9.0));
+    // Picked, it plays only once it is dragged to the start.
+    h.edit(E::PlayHook);
+    assert_eq!(
+        h.controller.state.edit.status,
+        "Drag a moment to the start of the Hook row to play it first"
+    );
+    h.edit(E::PlaceMoment(ids(&h)[0], 0.4, 1.0));
+    assert_eq!(
+        h.controller.state.edit.status,
+        "Hook: 1 moment, 2.5 s, played before the video"
+    );
+
+    h.edit(E::AddToHook(1.0, 2.0));
+    h.edit(E::AddToHook(3.0, 4.0));
+    // Nothing twice, and nothing too short.
+    h.edit(E::AddToHook(6.5, 7.5));
+    assert_eq!(
+        h.controller.state.edit.status,
+        "That part is already in the hook"
+    );
+    h.edit(E::AddToHook(5.0, 5.05));
+    assert!(h.controller.state.edit.failed);
+    assert_eq!(spans(&h).len(), 3);
+    let all = ids(&h);
+    // Dropped after the first; one dragged away goes back under its part.
+    h.edit(E::PlaceMoment(all[1], 2.6, 1.0));
+    h.edit(E::PlaceMoment(all[2], 3.0, 1.0));
+    h.edit(E::PlaceMoment(all[1], 12.0, 1.0));
+    assert_eq!(
+        h.controller.state.edit.status,
+        "Back under its part: drag it to the start of the Hook row to play it first"
+    );
+    h.edit(E::Undo);
+    let intro: Vec<Id> = h
+        .controller
+        .state
+        .edit
+        .project
+        .timeline
+        .intro()
+        .map(|m| m.id)
+        .collect();
+    assert_eq!(intro, all);
+
+    // Reordered with the clip's own buttons, then one removed with Delete.
+    h.edit(E::Select(Selected::Moment(all[2])));
+    h.edit(E::Nudge(false));
+    assert_eq!(ids(&h), [all[0], all[2], all[1]]);
+    h.edit(E::Delete);
+    assert_eq!(spans(&h), [(6.0, 8.5), (1.0, 2.0)]);
+    assert_eq!(h.controller.state.edit.selected, Selected::Nothing);
+    h.edit(E::Undo);
+    assert_eq!(spans(&h).len(), 3);
+    h.edit(E::Redo);
+    assert_eq!(spans(&h).len(), 2);
+
+    // Played: each moment, then the video from its start, as exported.
+    h.player();
+    h.edit(E::PlayHook);
+    let sent = h.player();
+    assert!(
+        sent.contains(&"seek 6000".to_owned()) && sent.contains(&"play".to_owned()),
+        "{sent:?}"
+    );
+    assert_eq!(h.controller.state.edit.hook_playing, Some(0));
+    // The first report after the jump, then on to the end of the moment.
+    h.position(6_000);
+    h.position(7_000);
+    assert_eq!(h.controller.state.edit.hook_playing, Some(0));
+    h.position(8_500);
+    let edit = &h.controller.state.edit;
+    assert_eq!(
+        (edit.hook_playing, edit.flash_at, edit.position),
+        (Some(1), Some(1.0), 1.0)
+    );
+    assert!(h.player().contains(&"seek 1000".to_owned()));
+    h.position(1_000);
+    h.position(2_000);
+    let edit = &h.controller.state.edit;
+    assert_eq!(
+        (
+            edit.hook_playing,
+            edit.flash_at,
+            edit.position,
+            edit.playing
+        ),
+        (None, Some(0.0), 0.0, true)
+    );
+    assert!(h.player().contains(&"seek 0".to_owned()));
+    h.position(0);
+    h.position(4_000);
+    assert!(h.controller.state.edit.playing);
+    h.edit(E::TogglePlay);
+
+    // Full screen draws the preview larger.
+    h.edit(E::ToggleFullScreen);
+    assert!(h.controller.state.edit.full_screen);
+    let sent = h.player();
+    assert!(
+        sent.iter()
+            .any(|c| c.starts_with("filter") && c.contains("1280:720")),
+        "{sent:?}"
+    );
+    h.edit(E::ToggleFullScreen);
+    assert!(!h.controller.state.edit.full_screen);
 }

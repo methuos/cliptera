@@ -58,7 +58,7 @@ export component NoticeCard inherits Rectangle {
             spacing: 1px;
             horizontal-stretch: 1;
             Text {
-                text: UiState.notice.title + (UiState.notice.in-edit ? " — ready in Edit" : "");
+                text: UiState.notice.title + (UiState.notice.in-edit ? @tr(" — ready in Edit") : "");
                 color: Theme.text;
                 font-size: Theme.font;
                 font-weight: 700;
@@ -76,7 +76,7 @@ export component NoticeCard inherits Rectangle {
         if UiState.notice.in-edit && UiState.mode != AppModeKind.edit: VerticalLayout {
             alignment: center;
             ToneButton {
-                text: "Open Edit";
+                text: @tr("Open Edit");
                 tone: Theme.mode-edit;
                 button-height: 30px;
                 clicked => { UiState.set-mode(AppModeKind.edit); }
@@ -86,7 +86,7 @@ export component NoticeCard inherits Rectangle {
             alignment: center;
             IconButton {
                 icon: Icons.folder;
-                label: "Show in folder";
+                label: @tr("Show in folder");
                 size: 30px;
                 clicked => { UiState.show-notice-in-folder(); }
             }
@@ -95,7 +95,7 @@ export component NoticeCard inherits Rectangle {
             alignment: center;
             IconButton {
                 icon: Icons.close;
-                label: "Dismiss";
+                label: @tr("Dismiss");
                 size: 30px;
                 clicked => { UiState.dismiss-notice(); }
             }

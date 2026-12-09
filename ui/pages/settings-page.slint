@@ -11,6 +11,7 @@ import { Panel } from "../components/panel.slint";
 import { Icon, Icons } from "../components/icons.slint";
 import { Tip } from "../components/tip.slint";
 import { ButtonStyle, CheckRow, IconButton, InputField, ToneButton } from "../components/controls.slint";
+import { Segmented } from "../components/segmented.slint";
 
 struct ThemeChoice {
     theme: ThemeMode,
@@ -292,7 +293,7 @@ component ThemeGallery inherits Rectangle {
 
     height: root.rows * root.card-height + (root.rows - 1) * root.gap;
     accessible-role: list;
-    accessible-label: "Theme";
+    accessible-label: @tr("Theme");
 
     for choice[index] in root.choices: ThemeCard {
         x: mod(index, root.columns) * (root.card-width + root.gap);
@@ -388,7 +389,7 @@ component NavRow inherits Rectangle {
         : touch.has-hover ? Theme.surface-raised : transparent;
     accessible-role: tab;
     // Not "Edit" or "Convey" alone: those are the pages' own tabs.
-    accessible-label: root.label + " settings";
+    accessible-label: root.label + @tr(" settings");
     accessible-description: root.detail;
     accessible-item-selected: root.selected;
     accessible-action-default => { UiState.settings-section = root.section; }
@@ -456,14 +457,14 @@ component SectionNav inherits VerticalLayout {
     spacing: 4px;
     alignment: start;
     accessible-role: tab-list;
-    accessible-label: "Settings sections";
+    accessible-label: @tr("Settings sections");
 
-    NavRow { section: SettingsSection.general; label: "General"; detail: "Output, graphics card, keys"; icon: Icons.sliders; tone: Theme.mode-settings; compact: root.compact; }
-    NavRow { section: SettingsSection.appearance; label: "Appearance"; detail: "Theme"; icon: Icons.palette; tone: Theme.accent; compact: root.compact; }
-    NavRow { section: SettingsSection.studio; label: "9:16"; detail: "Webcam corners"; icon: Icons.watch; tone: Theme.mode-watch; compact: root.compact; }
-    NavRow { section: SettingsSection.edit; label: "Edit"; detail: "Fonts, text colour"; icon: Icons.edit; tone: Theme.mode-edit; compact: root.compact; }
-    NavRow { section: SettingsSection.convey; label: "Convey"; detail: "Subtitle look and fonts"; icon: Icons.auto; tone: Theme.mode-auto; compact: root.compact; }
-    NavRow { section: SettingsSection.about; label: "About"; detail: "Updates, feedback"; icon: Icons.check; tone: Theme.success; compact: root.compact; }
+    NavRow { section: SettingsSection.general; label: @tr("General"); detail: @tr("Output, graphics card, keys"); icon: Icons.sliders; tone: Theme.mode-settings; compact: root.compact; }
+    NavRow { section: SettingsSection.appearance; label: @tr("Appearance"); detail: @tr("Theme"); icon: Icons.palette; tone: Theme.accent; compact: root.compact; }
+    NavRow { section: SettingsSection.studio; label: "9:16"; detail: @tr("Webcam corners"); icon: Icons.watch; tone: Theme.mode-watch; compact: root.compact; }
+    NavRow { section: SettingsSection.edit; label: @tr("Edit"); detail: @tr("Fonts, text colour"); icon: Icons.edit; tone: Theme.mode-edit; compact: root.compact; }
+    NavRow { section: SettingsSection.convey; label: @tr("Convey"); detail: @tr("Subtitle look and fonts"); icon: Icons.auto; tone: Theme.mode-auto; compact: root.compact; }
+    NavRow { section: SettingsSection.about; label: @tr("About"); detail: @tr("Updates, feedback"); icon: Icons.check; tone: Theme.success; compact: root.compact; }
 }
 
 // A choice drawn as a card: a picture of it, its name and what it does.
@@ -606,10 +607,12 @@ component SubtitleSample inherits Rectangle {
     // 0 an outline, 1 a dark box, 2 a light one.
     in property <int> backdrop;
     in property <FontView> font;
-    in property <string> text: "WATCH THIS";
+    in property <string> text: @tr("WATCH THIS");
     // How tall its letters stand.
     in property <length> letters: 11px;
     in property <length> bottom: 12px;
+    // The letters' colour: white, or dark on the light box, unless chosen.
+    in property <color> tone: root.backdrop == 2 ? #141414 : #ffffff;
 
     clip: true;
     Scene { width: 100%; height: 100%; }
@@ -623,7 +626,7 @@ component SubtitleSample inherits Rectangle {
             text: root.text;
             font-family: root.font.family;
             font-size: root.letters * root.font.em;
-            color: root.backdrop == 2 ? #141414 : #ffffff;
+            color: root.tone;
             stroke: root.backdrop == 0 ? #000000 : transparent;
             stroke-width: root.backdrop == 0 ? max(1px, root.letters * 0.14) : 0px;
             stroke-style: outside;
@@ -650,8 +653,9 @@ component SubtitlePreviews inherits Rectangle {
         height: root.cell-height;
         border-radius: Theme.radius;
         backdrop: UiState.subtitle-background;
+        tone: UiState.subtitle-text-color;
         font: UiState.latin-fonts[UiState.subtitle-latin-font];
-        text: "THIS IS HOW IT LOOKS";
+        text: @tr("THIS IS HOW IT LOOKS");
         letters: 15px;
         bottom: 16px;
     }
@@ -662,6 +666,7 @@ component SubtitlePreviews inherits Rectangle {
         height: root.cell-height;
         border-radius: Theme.radius;
         backdrop: UiState.subtitle-background;
+        tone: UiState.subtitle-text-color;
         font: UiState.arabic-fonts[UiState.subtitle-arabic-font];
         text: "هكذا تظهر الترجمة";
         letters: 15px;
@@ -685,7 +690,7 @@ component FontGrid inherits Rectangle {
 
     height: root.rows * root.cell-height + max(0, root.rows - 1) * root.gap;
     accessible-role: list;
-    accessible-label: root.language + " font";
+    accessible-label: root.language + @tr(" font");
 
     for font[i] in root.fonts: Rectangle {
         x: mod(i, root.columns) * (root.cell-width + root.gap);
@@ -759,14 +764,30 @@ component PageLink inherits HorizontalLayout {
 }
 
 component GeneralSection inherits Section {
-    title: "General";
+    title: @tr("General");
     icon: Icons.sliders;
-    text: "Choices that apply on every page.";
+    text: @tr("Choices that apply on every page.");
+
+    // Each language's name in itself, whichever is shown.
+    Setting {
+        title: @tr("Language");
+        text: @tr("The language of the whole window. Subtitles and texts keep their own.");
+        divider: false;
+        HorizontalLayout {
+            alignment: start;
+            Segmented {
+                options: ["English", "العربية"];
+                selected: UiState.language;
+                segment-width: 96px;
+                accessible-label: @tr("Language");
+                activated(i) => { UiState.set-language(i); }
+            }
+        }
+    }
 
     Setting {
-        title: "Output location";
-        text: "Where clips, downloads and recordings are saved. Without one, next to the source, or in Downloads for online videos.";
-        divider: false;
+        title: @tr("Output location");
+        text: @tr("Where clips, downloads and recordings are saved. Without one, next to the source, or in Downloads for online videos.");
         HorizontalLayout {
             spacing: 6px;
             InputField {
@@ -774,19 +795,19 @@ component GeneralSection inherits Section {
                 field-height: 30px;
                 read-only: true;
                 text: UiState.output-directory;
-                placeholder: "Source / Downloads";
+                placeholder: @tr("Source / Downloads");
                 accessible-role: text-input;
-                accessible-label: "Output location";
+                accessible-label: @tr("Output location");
             }
             IconButton {
                 icon: Icons.folder;
-                label: "Choose output folder";
+                label: @tr("Choose output folder");
                 size: 30px;
                 clicked => { UiState.choose-output-directory(); }
             }
             if UiState.output-directory != "": IconButton {
                 icon: Icons.reset;
-                label: "Reset output folder";
+                label: @tr("Reset output folder");
                 size: 30px;
                 clicked => { UiState.reset-output-directory(); }
             }
@@ -794,27 +815,27 @@ component GeneralSection inherits Section {
     }
 
     Setting {
-        title: "Graphics card";
-        text: "Videos play and export much faster, with far less work for the processor, on the graphics card. Switch one off if a video shows glitches.";
+        title: @tr("Graphics card");
+        text: @tr("Videos play and export much faster, with far less work for the processor, on the graphics card. Switch one off if a video shows glitches.");
         CheckRow {
-            label: "Decode video on the graphics card";
+            label: @tr("Decode video on the graphics card");
             checked: UiState.hardware-decoding;
             toggled(on) => { UiState.set-hardware-decoding(on); }
         }
         CheckRow {
-            label: "Encode video on the graphics card";
+            label: @tr("Encode video on the graphics card");
             checked: UiState.hardware-encoding;
             toggled(on) => { UiState.set-hardware-encoding(on); }
         }
     }
 
     Setting {
-        title: "Keyboard shortcuts";
-        text: "Every shortcut in one list. F1 shows it from any page.";
+        title: @tr("Keyboard shortcuts");
+        text: @tr("Every shortcut in one list. F1 shows it from any page.");
         HorizontalLayout {
             alignment: start;
             ToneButton {
-                text: "Keyboard shortcuts";
+                text: @tr("Keyboard shortcuts");
                 icon: Icons.keyboard;
                 button-style: ButtonStyle.outline;
                 button-height: 30px;
@@ -825,18 +846,18 @@ component GeneralSection inherits Section {
 }
 
 component AppearanceSection inherits Section {
-    title: "Theme";
+    title: @tr("Theme");
     icon: Icons.palette;
-    text: "Changes the whole window and is remembered. Gradient themes paint the window with their colours.";
+    text: @tr("Changes the whole window and is remembered. Gradient themes paint the window with their colours.");
 
     ThemeGallery {
         choices: [
-            { theme: ThemeMode.light, name: "Light", detail: "Bright and neutral" },
-            { theme: ThemeMode.dark, name: "Dark", detail: "Classic charcoal" },
-            { theme: ThemeMode.crimson, name: "Crimson", detail: "Deep red into black" },
-            { theme: ThemeMode.neon, name: "Neon", detail: "Ocean blue into pink" },
-            { theme: ThemeMode.obsidian, name: "Obsidian", detail: "Black into graphite" },
-            { theme: ThemeMode.emerald, name: "Emerald", detail: "Jade into deep green" },
+            { theme: ThemeMode.light, name: @tr("Light"), detail: @tr("Bright and neutral") },
+            { theme: ThemeMode.dark, name: @tr("Dark"), detail: @tr("Classic charcoal") },
+            { theme: ThemeMode.crimson, name: @tr("Crimson"), detail: @tr("Deep red into black") },
+            { theme: ThemeMode.neon, name: @tr("Neon"), detail: @tr("Ocean blue into pink") },
+            { theme: ThemeMode.obsidian, name: @tr("Obsidian"), detail: @tr("Black into graphite") },
+            { theme: ThemeMode.emerald, name: @tr("Emerald"), detail: @tr("Jade into deep green") },
         ];
     }
 }
@@ -844,11 +865,11 @@ component AppearanceSection inherits Section {
 component StudioSection inherits Section {
     title: "9:16";
     icon: Icons.watch;
-    text: "How the webcams look on every 9:16 clip.";
+    text: @tr("How the webcams look on every 9:16 clip.");
 
     Setting {
-        title: "Webcam corners";
-        text: "Sharp corners keep the whole picture; rounded ones soften each webcam's box over the gameplay.";
+        title: @tr("Webcam corners");
+        text: @tr("Sharp corners keep the whole picture; rounded ones soften each webcam's box over the gameplay.");
         divider: false;
         // As wide as there is room for, up to a size that shows the corners
         // well.
@@ -858,8 +879,8 @@ component StudioSection inherits Section {
             for rounded in [false, true]: OptionCard {
                 min-width: 110px;
                 preferred-width: 270px;
-                label: rounded ? "Rounded" : "Sharp";
-                detail: rounded ? "Soft corners" : "Square corners";
+                label: rounded ? @tr("Rounded") : @tr("Sharp");
+                detail: rounded ? @tr("Soft corners") : @tr("Square corners");
                 selected: UiState.studio-rounded == rounded;
                 picture-height: self.picture-width * 640 / 1080;
                 picked => { UiState.set-studio-rounded(rounded); }
@@ -873,8 +894,8 @@ component StudioSection inherits Section {
     }
 
     PageLink {
-        text: "Add webcams, and move and resize them and the gameplay, on the 9:16 page.";
-        button: "Open 9:16";
+        text: @tr("Add webcams, and move and resize them and the gameplay, on the 9:16 page.");
+        button: @tr("Open 9:16");
         page: AppModeKind.studio;
     }
 }
@@ -896,7 +917,7 @@ component TextPreview inherits Rectangle {
         alignment: center;
         spacing: 10px;
         Text {
-            text: "MAKE IT VIRAL";
+            text: @tr("MAKE IT VIRAL");
             font-family: root.latin.family;
             font-size: 26px * root.latin.em;
             color: root.tone;
@@ -919,9 +940,9 @@ component TextPreview inherits Rectangle {
 }
 
 component EditSection inherits Section {
-    title: "Edit";
+    title: @tr("Edit");
     icon: Icons.edit;
-    text: "How the texts you add in Edit look. Text with Arabic letters takes the Arabic font, other text the English one.";
+    text: @tr("How the texts you add in Edit look. Text with Arabic letters takes the Arabic font, other text the English one.");
 
     TextPreview {
         height: 150px;
@@ -931,32 +952,32 @@ component EditSection inherits Section {
     }
 
     Setting {
-        title: "English font";
-        text: "For English text, and any text without Arabic letters.";
+        title: @tr("English font");
+        text: @tr("For English text, and any text without Arabic letters.");
         FontGrid {
             fonts: UiState.latin-fonts;
             selected: UiState.edit-latin-font;
             sample: "Go viral";
-            language: "English";
+            language: @tr("English");
             picked(i) => { UiState.set-edit-fonts(i, UiState.edit-arabic-font); }
         }
     }
 
     Setting {
-        title: "Arabic font";
-        text: "For text with Arabic letters, English words in it included.";
+        title: @tr("Arabic font");
+        text: @tr("For text with Arabic letters, English words in it included.");
         FontGrid {
             fonts: UiState.arabic-fonts;
             selected: UiState.edit-arabic-font;
             sample: "يلا نبدأ";
-            language: "Arabic";
+            language: @tr("Arabic");
             picked(i) => { UiState.set-edit-fonts(UiState.edit-latin-font, i); }
         }
     }
 
     colour := Setting {
-        title: "Text colour";
-        text: "The colour new texts take. Each text's own colour can still be changed in Edit.";
+        title: @tr("Text colour");
+        text: @tr("The colour new texts take. Each text's own colour can still be changed in Edit.");
         property <string> hex: UiState.edit-text-hex;
         property <bool> hex-invalid: false;
         changed hex => {
@@ -979,7 +1000,7 @@ component EditSection inherits Section {
                 border-width: tone == UiState.edit-text-color ? 3px : 1px;
                 border-color: tone == UiState.edit-text-color ? Theme.accent : Theme.border-strong;
                 accessible-role: radio-button;
-                accessible-label: "Colour " + (i + 1);
+                accessible-label: @tr("Colour ") + (i + 1);
                 accessible-checked: tone == UiState.edit-text-color;
                 accessible-action-default => { UiState.set-edit-text-color(tone); }
                 TouchArea {
@@ -1007,10 +1028,10 @@ component EditSection inherits Section {
                 width: 104px;
                 field-height: 30px;
                 mono: true;
-                placeholder: "#RRGGBB";
+                placeholder: @tr("#RRGGBB");
                 invalid: colour.hex-invalid;
                 accessible-role: text-input;
-                accessible-label: "Custom text colour";
+                accessible-label: @tr("Custom text colour");
                 init => { self.text = UiState.edit-text-hex; }
                 edited(text) => {
                     if (UiState.set-edit-text-hex(text)) {
@@ -1023,27 +1044,27 @@ component EditSection inherits Section {
     }
 
     PageLink {
-        text: "Add texts on the Edit page, then change each one's colour and style there.";
-        button: "Open Edit";
+        text: @tr("Add texts on the Edit page, then change each one's colour and style there.");
+        button: @tr("Open Edit");
         page: AppModeKind.edit;
     }
 }
 
 component ConveySection inherits Section {
-    title: "Convey";
+    title: @tr("Convey");
     icon: Icons.auto;
-    text: "How Convey's subtitles look on every video it makes: what is behind them and their fonts.";
+    text: @tr("How Convey's subtitles look on every video it makes: what is behind them, their colour and their fonts.");
 
     Setting {
-        title: "Background";
-        text: "None draws white letters with a black outline. Dark puts light letters on a dark box, Light dark letters on a light box, readable over any video.";
+        title: @tr("Background");
+        text: @tr("None draws white letters with a black outline. Dark puts light letters on a dark box, Light dark letters on a light box, readable over any video.");
         divider: false;
         HorizontalLayout {
             spacing: 12px;
             for choice[i] in [
-                { label: "None", detail: "Outlined letters" },
-                { label: "Dark", detail: "Light text on dark" },
-                { label: "Light", detail: "Dark text on light" },
+                { label: @tr("None"), detail: @tr("Outlined letters") },
+                { label: @tr("Dark"), detail: @tr("Light text on dark") },
+                { label: @tr("Light"), detail: @tr("Dark text on light") },
             ]: OptionCard {
                 label: choice.label;
                 detail: choice.detail;
@@ -1055,6 +1076,7 @@ component ConveySection inherits Section {
                     height: parent.picture-height;
                     border-radius: 6px;
                     backdrop: i;
+                    tone: UiState.subtitle-text-auto ? (i == 2 ? #141414 : #ffffff) : UiState.subtitle-text-color;
                     font: UiState.latin-fonts[UiState.subtitle-latin-font];
                     letters: 10px;
                     bottom: 10px;
@@ -1063,52 +1085,139 @@ component ConveySection inherits Section {
         }
     }
 
+    tone := Setting {
+        title: @tr("Text colour");
+        text: @tr("Automatic is white, or dark on the light box. In Karaoke the word being said stands out in a colour of its own.");
+        property <string> hex: UiState.subtitle-text-hex;
+        property <bool> hex-invalid: false;
+        changed hex => {
+            if (!tone-field.has-focus) {
+                tone-field.text = self.hex;
+            }
+        }
+        // Automatic, then as many colours to a row as fit.
+        tones := Rectangle {
+            property <length> step: 34px;
+            property <int> columns: max(1, floor((self.width + 8px) / self.step));
+            property <int> count: EditUi.text-colors.length + 1;
+            height: ceil(self.count / self.columns) * self.step - 8px;
+            Rectangle {
+                width: 26px;
+                height: 26px;
+                x: 0;
+                y: 0;
+                border-radius: 13px;
+                background: @linear-gradient(135deg, #ffffff 0%, #ffffff 50%, #141414 50%, #141414 100%);
+                border-width: UiState.subtitle-text-auto ? 3px : 1px;
+                border-color: UiState.subtitle-text-auto ? Theme.accent : Theme.border-strong;
+                accessible-role: radio-button;
+                accessible-label: @tr("Automatic colour");
+                accessible-checked: UiState.subtitle-text-auto;
+                accessible-action-default => { UiState.set-subtitle-text-auto(); }
+                TouchArea {
+                    mouse-cursor: pointer;
+                    clicked => { UiState.set-subtitle-text-auto(); }
+                }
+            }
+            for swatch[i] in EditUi.text-colors: Rectangle {
+                property <bool> chosen: !UiState.subtitle-text-auto && swatch == UiState.subtitle-text-color;
+                x: mod(i + 1, tones.columns) * tones.step;
+                y: floor((i + 1) / tones.columns) * tones.step;
+                width: 26px;
+                height: 26px;
+                border-radius: 13px;
+                background: swatch;
+                border-width: self.chosen ? 3px : 1px;
+                border-color: self.chosen ? Theme.accent : Theme.border-strong;
+                accessible-role: radio-button;
+                accessible-label: @tr("Subtitle colour ") + (i + 1);
+                accessible-checked: self.chosen;
+                accessible-action-default => { UiState.set-subtitle-text-color(swatch); }
+                TouchArea {
+                    mouse-cursor: pointer;
+                    clicked => { UiState.set-subtitle-text-color(swatch); }
+                }
+            }
+        }
+        HorizontalLayout {
+            spacing: 8px;
+            alignment: start;
+            VerticalLayout {
+                alignment: center;
+                Rectangle {
+                    width: 26px;
+                    height: 26px;
+                    border-radius: 13px;
+                    background: UiState.subtitle-text-color;
+                    border-width: 1px;
+                    border-color: Theme.border-strong;
+                }
+            }
+            tone-field := InputField {
+                width: 104px;
+                field-height: 30px;
+                mono: true;
+                placeholder: @tr("#RRGGBB");
+                invalid: tone.hex-invalid;
+                accessible-role: text-input;
+                accessible-label: @tr("Custom subtitle colour");
+                init => { self.text = UiState.subtitle-text-hex; }
+                edited(text) => {
+                    if (UiState.set-subtitle-text-hex(text)) {
+                        tone.hex-invalid = false;
+                    }
+                }
+                accepted(text) => { tone.hex-invalid = !UiState.set-subtitle-text-hex(text); }
+            }
+        }
+    }
+
     Setting {
-        title: "Preview";
-        text: "A line in English and one in Arabic, as they will be drawn.";
+        title: @tr("Preview");
+        text: @tr("A line in English and one in Arabic, as they will be drawn.");
         SubtitlePreviews { }
     }
 
     Setting {
-        title: "English font";
-        text: "For lines in English, and any without Arabic letters.";
+        title: @tr("English font");
+        text: @tr("For lines in English, and any without Arabic letters.");
         FontGrid {
             fonts: UiState.latin-fonts;
             selected: UiState.subtitle-latin-font;
             sample: "Go viral";
-            language: "English";
+            language: @tr("English");
             picked(i) => { UiState.set-subtitle-fonts(i, UiState.subtitle-arabic-font); }
         }
     }
 
     Setting {
-        title: "Arabic font";
-        text: "For lines with Arabic letters, English words in them included.";
+        title: @tr("Arabic font");
+        text: @tr("For lines with Arabic letters, English words in them included.");
         FontGrid {
             fonts: UiState.arabic-fonts;
             selected: UiState.subtitle-arabic-font;
             sample: "يلا نبدأ";
-            language: "Arabic";
+            language: @tr("Arabic");
             picked(i) => { UiState.set-subtitle-fonts(UiState.subtitle-latin-font, i); }
         }
     }
 
     PageLink {
-        text: "Choose Song or Podcast subtitles, and their style, for each video on the Convey page.";
-        button: "Open Convey";
+        text: @tr("Choose Song or Podcast subtitles, and their style, for each video on the Convey page.");
+        button: @tr("Open Convey");
         page: AppModeKind.auto;
     }
 }
 
 component AboutSection inherits Section {
-    title: "About";
+    title: @tr("About");
     icon: Icons.check;
-    text: "Cliptera " + UiState.version + ". Free software under the GNU GPL 3.0 or later.";
+    text: @tr("Cliptera ") + UiState.version + @tr(". Free software under the GNU GPL 3.0 or later.");
 
     HorizontalLayout {
         alignment: start;
         ToneButton {
-            text: "Send feedback";
+            text: @tr("Send feedback");
             icon: Icons.mail;
             button-style: ButtonStyle.outline;
             button-height: 30px;
@@ -1116,39 +1225,39 @@ component AboutSection inherits Section {
         }
     }
     Text {
-        text: "Opens the feedback form on GitHub. No GitHub account? Email " + UiState.feedback-address + ".";
+        text: @tr("Opens the feedback form on GitHub. No GitHub account? Email ") + UiState.feedback-address + ".";
         color: Theme.text-faint;
         font-size: Theme.font-sm;
         wrap: word-wrap;
     }
 
     Setting {
-        title: "Updates";
+        title: @tr("Updates");
         text: UiState.app-update.status != "" ? UiState.app-update.status
-            : "Cliptera looks for a newer version when it starts, at most once a day.";
+            : @tr("Cliptera looks for a newer version when it starts, at most once a day.");
         HorizontalLayout {
             alignment: start;
             spacing: 8px;
             if UiState.app-update.stage == UpdateStage.available: ToneButton {
-                text: UiState.app-update.installs ? "Update" : "Get it";
+                text: UiState.app-update.installs ? @tr("Update") : @tr("Get it");
                 icon: Icons.download;
                 button-height: 30px;
                 clicked => { UiState.install-update(); }
             }
             if UiState.app-update.stage == UpdateStage.ready: ToneButton {
-                text: "Restart to update";
+                text: @tr("Restart to update");
                 icon: Icons.reset;
                 button-height: 30px;
                 clicked => { UiState.restart-to-update(); }
             }
             if UiState.app-update.stage == UpdateStage.installed: ToneButton {
-                text: "Restart";
+                text: @tr("Restart");
                 icon: Icons.reset;
                 button-height: 30px;
                 clicked => { UiState.restart-to-update(); }
             }
             ToneButton {
-                text: UiState.app-update.checking ? "Checking…" : "Check for updates";
+                text: UiState.app-update.checking ? @tr("Checking…") : @tr("Check for updates");
                 icon: Icons.reset;
                 button-style: ButtonStyle.outline;
                 button-height: 30px;
@@ -1161,8 +1270,8 @@ component AboutSection inherits Section {
             }
         }
         CheckRow {
-            label: "Check for updates automatically";
-            sublabel: "When Cliptera starts, at most once a day";
+            label: @tr("Check for updates automatically");
+            sublabel: @tr("When Cliptera starts, at most once a day");
             checked: UiState.app-update.automatic;
             toggled(on) => { UiState.set-automatic-updates(on); }
         }
@@ -1178,8 +1287,8 @@ export component SettingsPage inherits VerticalLayout {
     alignment: start;
 
     PageHeader {
-        title: "Settings";
-        subtitle: "The whole window's settings, and each page's own. Changes are saved at once.";
+        title: @tr("Settings");
+        subtitle: @tr("The whole window's settings, and each page's own. Changes are saved at once.");
         closable: false;
     }
 
@@ -1188,7 +1297,7 @@ export component SettingsPage inherits VerticalLayout {
         alignment: stretch;
 
         SectionNav {
-            width: Metrics.wide ? 210px : 44px;
+            width: Metrics.wide ? 228px : 44px;
             compact: !Metrics.wide;
         }
 

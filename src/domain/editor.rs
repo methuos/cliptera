@@ -15,6 +15,11 @@ pub const MAX_VOLUME: f64 = 2.0;
 pub const MAX_FADE: f64 = 3.0;
 const TEXT_LENGTH: f64 = 3.0;
 const MAX_TEXT_CHARS: usize = 120;
+/// How long the white flash that opens each of the hook's moments, and the
+/// video after them, lasts.
+pub const HOOK_ENTRANCE: f64 = 0.25;
+/// Viewers decide in the first seconds: a hook longer than this loses them.
+pub const HOOK_ADVISED: f64 = 10.0;
 
 pub type Id = u32;
 
@@ -286,6 +291,73 @@ pub struct Music {
 /// Length of the music's fade at the end.
 pub const MUSIC_FADE: f64 = 2.0;
 
+/// One of the hook's moments: a part of a clip of the video. Picked, it
+/// waits under its part; moved to the start, it is in the intro, played
+/// before the video. It follows its pictures as the video is edited.
+#[derive(Debug, Clone, PartialEq)]
+pub struct HookMoment {
+    pub id: Id,
+    /// The clip it is a part of.
+    pub clip: Id,
+    /// The part of the clip's file, in the file's own time.
+    pub start: f64,
+    pub end: f64,
+    /// In the intro, in the hook's order; otherwise only picked.
+    pub placed: bool,
+}
+
+/// The white flash that opens a clip of the export.
+#[derive(Debug, Clone, Copy, PartialEq)]
+pub struct Entrance {
+    pub length: f64,
+}
+
+impl Entrance {
+    /// How much white covers the picture `at` seconds into the clip.
+    pub fn cover(&self, at: f64) -> f64 {
+        if self.length <= 0.0 {
+            return 0.0;
+        }
+        (1.0 - at / self.length).clamp(0.0, 1.0)
+    }
+}
+
+/// What an export plays: the hook's moments, then the video.
+#[derive(Debug, Clone, PartialEq)]
+pub struct Exported {
+    pub clips: Vec<EditClip>,
+    /// What opens each clip.
+    pub entrances: Vec<Option<Entrance>>,
+    /// How many of the clips are the hook's.
+    pub moments: usize,
+    /// The texts, on the same pictures as on the timeline: after the hook.
+    pub texts: Vec<TextItem>,
+    /// Where the music starts: with the video, after the hook.
+    pub music_start: f64,
+}
+
+impl Exported {
+    pub fn length(&self) -> f64 {
+        self.clips.iter().map(EditClip::length).sum()
+    }
+
+    /// Start of each clip.
+    pub fn starts(&self) -> Vec<f64> {
+        starts(&self.clips)
+    }
+}
+
+fn starts(clips: &[EditClip]) -> Vec<f64> {
+    clips
+        .iter()
+        .scan(0.0, |t, clip| {
+            let start = *t;
+            *t += clip.length();
+            Some(start)
+        })
+        .collect()
+}
+
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
 pub enum Aspect {
     /// The first clip's own shape.
@@ -349,6 +421,8 @@ pub struct Timeline {
     pub aspect: Aspect,
     pub fit: Fit,
     pub quality: Quality,
+    /// Parts of the video played before it, in the order they play.
+    pub hook: Vec<HookMoment>,
 }
 
 /// Edit's media and timeline. Like everything opened, it lasts only while
@@ -410,7 +484,32 @@ impl EditProject {
         second.fade_in = 0.0;
         first.end = cut;
         first.fade_out = 0.0;
+        let first = first.id;
         self.timeline.clips.insert(index + 1, second);
+        // The hook's moments after the cut are now the second clip's; one
+        // across it becomes two, which play on without a flash.
+        let mut hook = Vec::with_capacity(self.timeline.hook.len());
+        for mut moment in std::mem::take(&mut self.timeline.hook) {
+            if moment.clip == first && moment.end > cut {
+                if moment.start >= cut {
+                    moment.clip = id;
+                } else {
+                    let rest = HookMoment {
+                        id: self.new_id(),
+                        clip: id,
+                        start: cut,
+                        end: moment.end,
+                        placed: moment.placed,
+                    };
+                    moment.end = cut;
+                    hook.push(moment);
+                    hook.push(rest);
+                    continue;
+                }
+            }
+            hook.push(moment);
+        }
+        self.timeline.hook = hook;
         Some(id)
     }
 
@@ -479,14 +578,123 @@ impl EditProject {
         id
     }
 
+    /// Picks the part of the video between `from` and `to` (timeline
+    /// seconds) for the hook: a moment for each clip it crosses, less what
+    /// the hook already has, each waiting under its part to be moved to the
+    /// start. Their ids, none if there is nothing new.
+    pub fn add_to_hook(&mut self, from: f64, to: f64) -> Vec<Id> {
+        let timeline = &self.timeline;
+        let (from, to) = (from.max(0.0), to.min(timeline.length()));
+        let mut parts = Vec::new();
+        for (clip, start) in timeline.clips.iter().zip(timeline.starts()) {
+            let (a, b) = (from.max(start), to.min(start + clip.length()));
+            if b - a < MIN_LENGTH {
+                continue;
+            }
+            // In the file's own time.
+            let mut free = vec![(
+                clip.start + (a - start) * clip.speed,
+                clip.start + (b - start) * clip.speed,
+            )];
+            for taken in timeline.hook.iter().filter(|m| m.clip == clip.id) {
+                free = free
+                    .into_iter()
+                    .flat_map(|(s, e)| [(s, e.min(taken.start)), (s.max(taken.end), e)])
+                    .filter(|(s, e)| e > s)
+                    .collect();
+            }
+            parts.extend(
+                free.into_iter()
+                    .filter(|(s, e)| (e - s) / clip.speed >= MIN_LENGTH)
+                    .map(|(s, e)| (clip.id, s, e)),
+            );
+        }
+        let mut ids = Vec::new();
+        for (clip, start, end) in parts {
+            let id = self.new_id();
+            ids.push(id);
+            self.timeline.hook.push(HookMoment {
+                id,
+                clip,
+                start,
+                end,
+                placed: false,
+            });
+        }
+        ids
+    }
+
+    /// Keeps the hook on its pictures after any change to the video: a
+    /// moment trimmed with its clip is cut to what is left, one whose
+    /// pictures are gone goes with them.
+    pub fn settle_hook(&mut self) {
+        let clips = &self.timeline.clips;
+        self.timeline.hook.retain_mut(|moment| {
+            let Some(clip) = clips.iter().find(|c| c.id == moment.clip) else {
+                return false;
+            };
+            moment.start = moment.start.max(clip.start);
+            moment.end = moment.end.min(clip.end);
+            (moment.end - moment.start) / clip.speed >= MIN_LENGTH - 1e-9
+        });
+    }
+
+    /// The hook's moments with their clips' looks and sound, then the video.
+    /// Texts and music stay with the video's pictures, after the hook.
+    pub fn exported(&self) -> Exported {
+        let timeline = &self.timeline;
+        let mut clips = Vec::new();
+        let mut entrances = Vec::new();
+        let mut last: Option<f64> = None;
+        for moment in timeline.intro() {
+            let (Some(clip), Some((from, to))) =
+                (self.clip(moment.clip), timeline.moment_span(moment))
+            else {
+                continue;
+            };
+            let clip = EditClip {
+                start: moment.start,
+                end: moment.end,
+                fade_in: 0.0,
+                fade_out: 0.0,
+                ..clip.clone()
+            };
+            // The first catches the eye at once; one that goes on where the
+            // last ended needs no flash.
+            let flash = last.is_some_and(|end| (end - from).abs() > 1e-6);
+            entrances.push(flash.then(|| entrance(&clip)));
+            last = Some(to);
+            clips.push(clip);
+        }
+        let moments = clips.len();
+        let hook: f64 = clips.iter().map(EditClip::length).sum();
+        for (n, clip) in timeline.clips.iter().enumerate() {
+            entrances.push((n == 0 && moments > 0).then(|| entrance(clip)));
+            clips.push(clip.clone());
+        }
+        let mut texts = timeline.texts.clone();
+        for text in &mut texts {
+            text.start += hook;
+            text.end += hook;
+        }
+        Exported {
+            clips,
+            entrances,
+            moments,
+            texts,
+            music_start: hook,
+        }
+    }
+
     /// The exported frame size. Original never enlarges the first clip.
     pub fn canvas(&self) -> (u32, u32) {
         self.sized(self.timeline.quality.short_side(), false)
     }
 
-    /// A small canvas of the same shape.
-    pub fn preview_canvas(&self) -> (u32, u32) {
-        self.sized(360, true)
+    /// A smaller canvas of the same shape, for the preview: a larger one
+    /// when it fills the screen.
+    pub fn preview_canvas(&self, large: bool) -> (u32, u32) {
+        self.sized(if large { 720 } else { 360 }, true)
     }
 
     fn sized(&self, short: u32, enlarge: bool) -> (u32, u32) {
@@ -539,6 +747,7 @@ impl EditProject {
     pub fn drop_orphans(&mut self) {
         let known: Vec<Id> = self.assets.iter().map(|a| a.id).collect();
         self.timeline.clips.retain(|c| known.contains(&c.asset));
+        self.settle_hook();
         if self
             .timeline
             .music
@@ -547,6 +756,13 @@ impl EditProject {
         {
             self.timeline.music = None;
         }
+    }
+}
+
+/// A flash that is over within half of `clip`.
+fn entrance(clip: &EditClip) -> Entrance {
+    Entrance {
+        length: HOOK_ENTRANCE.min(clip.length() / 2.0),
     }
 }
 
@@ -562,16 +778,88 @@ impl Timeline {
         self.clips.iter().map(EditClip::length).sum()
     }
 
+    /// The part of the timeline one of the hook's moments was taken from.
+    pub fn moment_span(&self, moment: &HookMoment) -> Option<(f64, f64)> {
+        let index = self.clips.iter().position(|c| c.id == moment.clip)?;
+        let clip = &self.clips[index];
+        let start: f64 = self.clips[..index].iter().map(EditClip::length).sum();
+        Some((
+            start + (moment.start - clip.start) / clip.speed,
+            start + (moment.end - clip.start) / clip.speed,
+        ))
+    }
+
+    /// The moments moved to the start, in the order they play.
+    pub fn intro(&self) -> impl Iterator<Item = &HookMoment> {
+        self.hook.iter().filter(|m| m.placed)
+    }
+
+    /// How long a moment plays.
+    pub fn moment_length(&self, moment: &HookMoment) -> f64 {
+        self.moment_span(moment).map_or(0.0, |(from, to)| to - from)
+    }
+
+    /// How long the hook plays: its moments at the start.
+    pub fn hook_length(&self) -> f64 {
+        self.intro().map(|m| self.moment_length(m)).sum()
+    }
+
+    /// Moves one of the intro's moments one place in its order.
+    pub fn nudge_moment(&mut self, id: Id, later: bool) -> bool {
+        let placed: Vec<usize> = (0..self.hook.len())
+            .filter(|&i| self.hook[i].placed)
+            .collect();
+        let Some(at) = placed.iter().position(|&i| self.hook[i].id == id) else {
+            return false;
+        };
+        let other = if later { at + 1 } else { at.wrapping_sub(1) };
+        let Some(&other) = placed.get(other) else {
+            return false;
+        };
+        self.hook.swap(placed[at], other);
+        true
+    }
+
+    /// Where a moment dragged along the hook's row was dropped, its left
+    /// edge at `at` seconds: at the start, among the intro's moments or no
+    /// more than `reach` seconds after them, it plays in the place it was
+    /// dropped; further along it is only picked again, back under its part.
+    pub fn place_moment(&mut self, id: Id, at: f64, reach: f64) -> bool {
+        let Some(index) = self.hook.iter().position(|m| m.id == id) else {
+            return false;
+        };
+        let before = self.hook.clone();
+        let mut moment = self.hook.remove(index);
+        let length = self.moment_length(&moment);
+        let others: Vec<(usize, f64)> = (0..self.hook.len())
+            .filter(|&i| self.hook[i].placed)
+            .map(|i| (i, self.moment_length(&self.hook[i])))
+            .collect();
+        let intro: f64 = others.iter().map(|(_, l)| l).sum();
+        if at.max(0.0) <= intro + reach {
+            // Before the first whose middle is after the dropped one's.
+            let middle = at.max(0.0) + length / 2.0;
+            let mut start = 0.0;
+            let mut put = self.hook.len();
+            for (i, l) in others {
+                if start + l / 2.0 >= middle {
+                    put = i;
+                    break;
+                }
+                start += l;
+            }
+            moment.placed = true;
+            self.hook.insert(put, moment);
+        } else {
+            moment.placed = false;
+            self.hook.insert(index.min(self.hook.len()), moment);
+        }
+        self.hook != before
+    }
+
     /// Start of each clip.
     pub fn starts(&self) -> Vec<f64> {
-        self.clips
-            .iter()
-            .scan(0.0, |t, clip| {
-                let start = *t;
-                *t += clip.length();
-                Some(start)
-            })
-            .collect()
+        starts(&self.clips)
     }
 
     /// The clip playing at `t` and how far into it that is. The end of the
@@ -867,7 +1155,8 @@ pub(crate) mod tests {
         p.timeline.quality = Quality::P720;
         p.timeline.aspect = Aspect::Portrait;
         assert_eq!(p.canvas(), (720, 900));
-        assert_eq!(p.preview_canvas(), (360, 450));
+        assert_eq!(p.preview_canvas(false), (360, 450));
+        assert_eq!(p.preview_canvas(true), (720, 900));
         p.timeline.aspect = Aspect::Original;
         p.timeline.clips[0].rotation = 1;
         assert_eq!(p.canvas(), (720, 1280));
@@ -958,6 +1247,136 @@ pub(crate) mod tests {
         // Never past the last clip.
         p.add_text(15.0, 0xFFFFFF);
         assert_eq!(p.timeline.texts[3].end, 16.0);
+    }
+
+    #[test]
+    fn hook_moments_are_parts_of_the_video_that_stays_as_it_is() {
+        let (mut p, a, b) = project();
+        p.timeline.clips[0].speed = 2.0;
+        p.timeline.clips[0].filter = Filter::Warm;
+        // 5 s of the first clip at double speed, then 6 s of the second.
+        assert_eq!(p.timeline.length(), 11.0);
+        let video = p.timeline.clips.clone();
+        let ids = p.add_to_hook(4.0, 6.0);
+        assert_eq!(ids.len(), 2, "one moment for each clip crossed");
+        assert_eq!(p.timeline.clips, video, "the video is untouched");
+        let first = &p.timeline.hook[0];
+        assert_eq!((first.clip, first.start, first.end), (a, 8.0, 10.0));
+        assert_eq!(p.timeline.moment_span(first), Some((4.0, 5.0)));
+        let second = &p.timeline.hook[1];
+        assert_eq!((second.clip, second.start, second.end), (b, 0.0, 1.0));
+        assert_eq!(
+            p.timeline.hook_length(),
+            0.0,
+            "picked, not yet at the start"
+        );
+        assert_eq!(p.exported().moments, 0);
+        // Dropped at the start they play first, in the order dropped.
+        assert!(
+            !p.timeline.place_moment(ids[0], 3.0, 1.0),
+            "not at the start"
+        );
+        assert!(p.timeline.place_moment(ids[0], 0.8, 1.0));
+        assert!(p.timeline.place_moment(ids[1], 1.6, 1.0));
+        assert!((p.timeline.hook_length() - 2.0).abs() < 1e-9);
+        assert!(!p.timeline.place_moment(ids[1], 1.1, 1.0), "already there");
+
+        // What the hook already has is not taken twice, nor what is beyond
+        // the end.
+        assert!(p.add_to_hook(4.5, 5.5).is_empty());
+        assert!(p.add_to_hook(50.0, 60.0).is_empty());
+        let more = p.add_to_hook(3.0, 7.0);
+        assert_eq!(more.len(), 2, "only what is around the moments");
+        let spans: Vec<_> = p.timeline.hook[2..]
+            .iter()
+            .map(|m| p.timeline.moment_span(m).unwrap())
+            .collect();
+        assert_eq!(spans, [(3.0, 4.0), (6.0, 7.0)]);
+        let intro = |p: &EditProject| -> Vec<Id> { p.timeline.intro().map(|m| m.id).collect() };
+        assert!(p.timeline.place_moment(more[1], 0.0, 1.0));
+        assert_eq!(intro(&p), [more[1], ids[0], ids[1]]);
+        assert!(p.timeline.nudge_moment(more[1], true));
+        assert!(!p.timeline.nudge_moment(ids[0], false));
+        assert!(!p.timeline.nudge_moment(more[0], false), "not in the intro");
+        assert_eq!(intro(&p), [ids[0], more[1], ids[1]]);
+        // Dragged away from the start, it is only picked again.
+        assert!(p.timeline.place_moment(ids[1], 9.0, 1.0));
+        assert_eq!(intro(&p), [ids[0], more[1]]);
+        assert!((p.timeline.hook_length() - 2.0).abs() < 1e-9);
+        assert_eq!(p.timeline.hook.len(), 4);
+    }
+
+    #[test]
+    fn moments_follow_their_pictures_as_the_video_is_edited() {
+        let (mut p, a, b) = project();
+        let ids = p.add_to_hook(2.0, 12.0);
+        // Moving clips moves where the moments are, not what they are.
+        assert!(p.timeline.move_clip(b, 0.0));
+        p.settle_hook();
+        let span = |p: &EditProject, id: Id| {
+            let moment = p.timeline.hook.iter().find(|m| m.id == id)?;
+            p.timeline.moment_span(moment)
+        };
+        assert_eq!(span(&p, ids[0]), Some((8.0, 16.0)));
+        assert_eq!(span(&p, ids[1]), Some((0.0, 2.0)));
+        // A split moves the part after the cut to the new clip.
+        p.timeline.move_clip(a, 0.0);
+        let second = p.split(8.0).unwrap();
+        assert_eq!(p.timeline.hook.len(), 3);
+        let after = &p.timeline.hook[1];
+        assert_eq!((after.clip, after.start, after.end), (second, 8.0, 10.0));
+        assert_eq!(p.timeline.moment_span(after), Some((8.0, 10.0)));
+        // Trimmed with its clip, it keeps what is left; gone with it, it goes.
+        p.trim(second, 1.5, 0.0);
+        p.settle_hook();
+        let after = &p.timeline.hook[1];
+        assert_eq!((after.start, after.end), (9.5, 10.0));
+        p.timeline.clips.retain(|c| c.id != b);
+        p.settle_hook();
+        assert_eq!(p.timeline.hook.len(), 2);
+        assert!(p.timeline.hook.iter().all(|m| m.clip != b));
+        // So does every moment of media taken out of the project.
+        p.remove_assets(|asset| asset == 1);
+        assert!(p.timeline.hook.is_empty());
+    }
+
+    #[test]
+    fn the_export_plays_the_hook_then_the_video_with_its_texts_and_music() {
+        let (mut p, a, _) = project();
+        p.timeline.clips[0].fade_in = 1.0;
+        p.add_text(4.0, 0xFFFFFF);
+        assert_eq!(p.exported().moments, 0);
+        assert!(p.exported().entrances.iter().all(Option::is_none));
+        p.add_to_hook(0.5, 0.8);
+        let mut picked = p.add_to_hook(6.0, 6.3);
+        picked.extend(p.add_to_hook(1.0, 3.0));
+        picked.extend(p.add_to_hook(3.0, 4.0));
+        for id in picked {
+            let end = p.timeline.hook_length();
+            p.timeline.place_moment(id, end, 0.0);
+        }
+        let out = p.exported();
+        assert_eq!(out.moments, 3);
+        assert_eq!(out.clips.len(), 5);
+        let moment = &out.clips[1];
+        assert_eq!((moment.id, moment.start, moment.end), (a, 1.0, 3.0));
+        assert_eq!(moment.fade_in, 0.0, "a moment starts at once");
+        assert_eq!(out.clips[3].fade_in, 1.0, "the video is as it was");
+        assert!((out.length() - (3.3 + 16.0)).abs() < 1e-9);
+        // A flash opens each moment but the first and one that goes on
+        // where the last ended, then the video.
+        let flashes: Vec<Option<f64>> = out.entrances.iter().map(|e| e.map(|e| e.length)).collect();
+        assert_eq!(
+            flashes,
+            [None, Some(HOOK_ENTRANCE), None, Some(HOOK_ENTRANCE), None]
+        );
+        let flash = out.entrances[1].unwrap();
+        assert_eq!(flash.cover(0.0), 1.0);
+        assert!((flash.cover(0.125) - 0.5).abs() < 1e-9);
+        assert_eq!(flash.cover(1.0), 0.0);
+        // The texts and the music stay with the video.
+        assert!((out.texts[0].start - 7.3).abs() < 1e-9);
+        assert!((out.music_start - 3.3).abs() < 1e-9);
     }
 
     #[test]

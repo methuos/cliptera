@@ -91,14 +91,14 @@ export component ModeTabs inherits Rectangle {
             alignment: center;
             IconButton {
                 icon: Icons.panel;
-                label: Metrics.sidebar-open ? "Hide sidebar (Ctrl+B)" : "Show sidebar (Ctrl+B)";
+                label: Metrics.sidebar-open ? @tr("Hide sidebar (Ctrl+B)") : @tr("Show sidebar (Ctrl+B)");
                 size: 28px;
                 clicked => { Metrics.sidebar-open = !Metrics.sidebar-open; }
             }
         }
 
         ModeTab {
-            label: "Clip";
+            label: @tr("Clip");
             working: UiState.work.clip;
             icon: Icons.clip;
             tone: Theme.mode-clip;
@@ -108,7 +108,7 @@ export component ModeTabs inherits Rectangle {
             }
         }
         ModeTab {
-            label: "Download";
+            label: @tr("Download");
             working: UiState.work.download;
             icon: Icons.download;
             tone: Theme.mode-download;
@@ -118,7 +118,7 @@ export component ModeTabs inherits Rectangle {
             }
         }
         ModeTab {
-            label: "Record";
+            label: @tr("Record");
             working: UiState.work.record;
             icon: Icons.record;
             tone: Theme.mode-record;
@@ -138,7 +138,7 @@ export component ModeTabs inherits Rectangle {
             }
         }
         ModeTab {
-            label: "Convey";
+            label: @tr("Convey");
             working: UiState.work.auto;
             icon: Icons.auto;
             tone: Theme.mode-auto;
@@ -148,7 +148,7 @@ export component ModeTabs inherits Rectangle {
             }
         }
         ModeTab {
-            label: "Edit";
+            label: @tr("Edit");
             working: UiState.work.edit;
             icon: Icons.edit;
             tone: Theme.mode-edit;

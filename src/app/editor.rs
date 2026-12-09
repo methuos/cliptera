@@ -18,6 +18,8 @@ pub enum Selected {
     Clip(Id),
     Text(Id),
     Music,
+    /// One of the hook's moments.
+    Moment(Id),
 }
 
 /// A value changed with a slider.
@@ -81,6 +83,15 @@ pub enum EditAction {
     MoveText(Id, f64, f64),
     TimeText(Id, f64, f64),
     SetMusicFade(bool),
+    /// Puts the part of the video between two timeline times in the hook.
+    AddToHook(f64, f64),
+    /// One of the hook's moments dropped along its row: its left edge's
+    /// time, and how far past the intro still counts as at the start.
+    PlaceMoment(Id, f64, f64),
+    /// Plays the hook, then the video, as the export will.
+    PlayHook,
+    /// The preview fills the screen, or no longer does.
+    ToggleFullScreen,
     SetAspect(Aspect),
     SetFit(Fit),
     SetQuality(Quality),
@@ -109,6 +120,8 @@ pub struct EditorState {
     pub muted: bool,
     /// 1 shows the whole timeline.
     pub zoom: f32,
+    /// The preview fills the screen, and is drawn larger.
+    pub full_screen: bool,
     pub thumbs: BTreeMap<Id, Vec<Option<Arc<VideoFrame>>>>,
     pub importing: Vec<(Id, Place)>,
     /// Read for the timeline, waiting for files chosen before it that are
@@ -131,6 +144,11 @@ pub struct EditorState {
     pub revision: u64,
     /// Bumped when the text field must show the project's text again.
     pub text_revision: u64,
+    /// The hook's moment playing, while the hook plays.
+    pub hook_playing: Option<usize>,
+    /// Where the preview's flash begins, timeline seconds: at a jump from
+    /// one of the hook's moments to the next, or to the video.
+    pub flash_at: Option<f64>,
 }
 
 fn saved_status(output: &Path) -> String {

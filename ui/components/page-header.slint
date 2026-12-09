@@ -19,7 +19,7 @@ export component PageHeader inherits HorizontalLayout {
         Text {
             text: root.title;
             color: Theme.text;
-            font-size: 19px;
+            font-size: Theme.font-xl;
             font-weight: 800;
             overflow: elide;
         }
@@ -34,7 +34,7 @@ export component PageHeader inherits HorizontalLayout {
         alignment: center;
         IconButton {
             icon: Icons.close;
-            label: "Close source";
+            label: @tr("Close source");
             size: 28px;
             // Not a source that this page doesn't show.
             enabled: UiState.source.state != SourceStateKind.none

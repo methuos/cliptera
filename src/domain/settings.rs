@@ -324,6 +324,9 @@ impl Default for EditSettings {
 pub struct SubtitleSettings {
     pub background: CaptionBackground,
     pub fonts: Fonts,
+    /// The letters' colour, `0xRRGGBB`; the background's own if `None`:
+    /// white, or dark on a light box.
+    pub text_color: Option<u32>,
 }
 
 impl SubtitleSettings {
@@ -331,8 +334,22 @@ impl SubtitleSettings {
         CaptionLook {
             background: self.background,
             fonts: self.fonts,
+            color: self.text_color,
         }
     }
+}
+
+/// The language of the whole window.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, Default, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum Language {
+    #[default]
+    English,
+    Arabic,
+}
+
+impl Language {
+    pub const ALL: [Self; 2] = [Self::English, Self::Arabic];
 }
 
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
@@ -340,6 +357,7 @@ impl SubtitleSettings {
 pub struct Settings {
     pub schema_version: u32,
     pub theme: ThemeMode,
+    pub language: Language,
     /// The webcams and gameplay last laid out on 9:16. Not saved.
     #[serde(skip)]
     pub studio_layout: StudioLayout,
@@ -426,6 +444,7 @@ impl Default for Settings {
         Self {
             schema_version: Self::SCHEMA_VERSION,
             theme: ThemeMode::default(),
+            language: Language::default(),
             studio_layout: StudioLayout::default(),
             studio: StudioSettings::default(),
             edit: EditSettings::default(),
@@ -450,6 +469,7 @@ mod tests {
     fn round_trips_through_json() {
         let settings = Settings {
             theme: ThemeMode::Dark,
+            language: Language::Arabic,
             edit: EditSettings {
                 fonts: Fonts {
                     latin: crate::domain::fonts::LatinFont::Anton,
@@ -472,6 +492,7 @@ mod tests {
         };
         let json = serde_json::to_string_pretty(&settings).unwrap();
         assert!(json.contains("\"theme\": \"dark\""));
+        assert!(json.contains("\"language\": \"arabic\""));
         assert!(json.contains("\"hardware_decoding\": false"));
         assert!(json.contains("\"hardware_encoding\": false"));
         let back: Settings = serde_json::from_str(&json).unwrap();

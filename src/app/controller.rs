@@ -306,6 +306,7 @@ impl AppController {
             }
             Action::CancelLiveClip => self.cancel_live_clip(),
             Action::SetTheme(theme) => self.update_settings(|s| s.theme = theme),
+            Action::SetLanguage(language) => self.update_settings(|s| s.language = language),
             Action::SetDefaultRenderMode(mode) => {
                 self.update_settings(|s| s.output.default_mode = mode)
             }
@@ -4162,6 +4163,16 @@ mod tests {
             c.dispatch(Action::SetTheme(ThemeMode::Light)),
             Update::Nothing
         );
+        // English until Arabic is chosen.
+        assert_eq!(
+            c.state().settings.language,
+            crate::domain::Language::English
+        );
+        assert_eq!(
+            c.dispatch(Action::SetLanguage(crate::domain::Language::Arabic)),
+            Update::Settings
+        );
+        assert_eq!(c.state().settings.language, crate::domain::Language::Arabic);
         assert_eq!(
             c.dispatch(Action::SetDefaultRenderMode(RenderMode::Accurate)),
             Update::Settings
@@ -4248,6 +4259,7 @@ mod tests {
         let subtitles = SubtitleSettings {
             background: CaptionBackground::Dark,
             fonts: Fonts::default(),
+            text_color: Some(0x5AA9FF),
         };
         assert_eq!(
             c.dispatch(Action::SetStudioSettings(studio)),

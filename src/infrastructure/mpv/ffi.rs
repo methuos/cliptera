@@ -44,6 +44,7 @@ pub const EVENT_GET_PROPERTY_REPLY: c_int = 3;
 pub const EVENT_SET_PROPERTY_REPLY: c_int = 4;
 pub const EVENT_COMMAND_REPLY: c_int = 5;
 pub const EVENT_END_FILE: c_int = 7;
+pub const EVENT_FILE_LOADED: c_int = 8;
 pub const EVENT_PROPERTY_CHANGE: c_int = 22;
 
 pub const END_FILE_REASON_ERROR: c_int = 4;

@@ -29,6 +29,12 @@ embed!(
     "Changa-ExtraBold.ttf",
     "Lalezar-Regular.ttf",
     "ElMessiri-Bold.ttf",
+    "ArefRuqaa-Bold.ttf",
+    "Amiri-Bold.ttf",
+    "ReemKufi-Bold.ttf",
+    "Lemonada-Bold.ttf",
+    "BalooBhaijaan2-ExtraBold.ttf",
+    "Rakkas-Regular.ttf",
 );
 
 /// Writes the files of `faces` into `dir`, FFmpeg's `fontsdir`. FFmpeg
@@ -65,6 +71,6 @@ mod tests {
         }
         let dir = tempfile::tempdir().unwrap();
         write_all(dir.path()).unwrap();
-        assert_eq!(std::fs::read_dir(dir.path()).unwrap().count(), 12);
+        assert_eq!(std::fs::read_dir(dir.path()).unwrap().count(), 18);
     }
 }

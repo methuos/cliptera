@@ -1,13 +1,13 @@
 // What Edit shows and the callbacks it raises. Rust (src/ui/bridge/edit.rs)
 // writes these from EditorState; times are timeline seconds.
 
-export enum EditKind { none, clip, text, music }
+export enum EditKind { none, clip, text, music, moment }
 export enum EditNumber { speed, volume, brightness, contrast, saturation, fade-in, fade-out, text-size, music-volume }
 export enum EditChoice { filter, text-color, text-style, music-fade, aspect, fit, quality }
 export enum EditCommand {
     play, mute, split, delete, duplicate, nudge-left, nudge-right, trim-start, trim-end,
     step-back, step-forward, rotate, flip, reset-clip, add-text, undo, redo, clear-timeline,
-    clear-unused, export, cancel-export,
+    clear-unused, export, cancel-export, play-hook, full-screen,
 }
 
 export struct EditAssetView {
@@ -35,6 +35,32 @@ export struct EditClipView {
     fade-out: float,
     selected: bool,
     missing: bool,
+}
+
+// One of the hook's moments, under the part of the video it plays.
+export struct EditMomentView {
+    id: int,
+    // Its place in the hook's order, from 1; 0 while only picked.
+    number: int,
+    // Where its block is on the hook's row: packed from the start in the
+    // intro, under its part while only picked.
+    start: float,
+    // The part of the video it is, for the mark on the clips.
+    from: float,
+    length: float,
+    // In the intro, played before the video.
+    placed: bool,
+    selected: bool,
+}
+
+// The hook: parts of the video played before it.
+export struct EditHookView {
+    count: int,
+    length: float,
+    // "3 moments · 6.5 s"
+    summary: string,
+    // Longer than a hook should be.
+    long: bool,
 }
 
 export struct EditTextView {
@@ -98,6 +124,8 @@ export global EditUi {
     in property <[EditTextView]> texts;
     in property <[EditOverlayView]> overlays;
     in property <EditMusicView> music;
+    in property <EditHookView> hook;
+    in property <[EditMomentView]> moments;
     in property <int> text-rows;
     in property <int> importing;
 
@@ -123,8 +151,17 @@ export global EditUi {
     in property <float> volume: 1;
     in property <bool> muted;
     in property <float> zoom: 1;
-    // Opacity of the black a fade puts over the preview.
+    // The side panels, which can be closed to give the preview more room.
+    in-out property <bool> media-open: true;
+    in-out property <bool> inspector-open: true;
+    // The preview fills the screen.
+    in property <bool> full-screen;
+    // Opacity of the black a fade puts over the preview, and of the white
+    // of the hook's flash.
     in property <float> shade;
+    in property <float> flash;
+    // Which of the hook's moments the playhead is in, e.g. "HOOK  2 / 3".
+    in property <string> hook-badge;
 
     in property <image> frame;
     in property <bool> has-frame;
@@ -158,6 +195,11 @@ export global EditUi {
     callback trim-clip(int, float, float);
     callback move-text(int, float, float);
     callback time-text-item(int, float, float);
+    // Timeline seconds, in either order.
+    callback add-to-hook(float, float);
+    // A moment dragged along the hook's row, dropped with its left edge at
+    // a time; up to `reach` seconds past the intro is still at the start.
+    callback place-moment(int, float, float);
     callback text-edited(string);
     callback name-edited(string);
     pure callback clock(float) -> string;

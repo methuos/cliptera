@@ -23,6 +23,12 @@ import "../assets/fonts/Tajawal-ExtraBold.ttf";
 import "../assets/fonts/Changa-ExtraBold.ttf";
 import "../assets/fonts/Lalezar-Regular.ttf";
 import "../assets/fonts/ElMessiri-Bold.ttf";
+import "../assets/fonts/ArefRuqaa-Bold.ttf";
+import "../assets/fonts/Amiri-Bold.ttf";
+import "../assets/fonts/ReemKufi-Bold.ttf";
+import "../assets/fonts/Lemonada-Bold.ttf";
+import "../assets/fonts/BalooBhaijaan2-ExtraBold.ttf";
+import "../assets/fonts/Rakkas-Regular.ttf";
 import { Theme, ThemeMode, Metrics } from "theme.slint";
 import {
     UiState, RenderModeChoice, VideoQualityChoice, MediaStatusKind, MediaView,
@@ -32,7 +38,7 @@ import {
 } from "state.slint";
 import {
     EditUi, EditKind, EditNumber, EditChoice, EditCommand, EditAssetView, EditClipView, EditTextView,
-    EditOverlayView, EditClipProps, EditTextProps, EditMusicView
+    EditOverlayView, EditClipProps, EditTextProps, EditMusicView, EditMomentView, EditHookView
 } from "edit-state.slint";
 import { Sidebar } from "components/sidebar.slint";
 import { ModeTabs } from "components/mode-tabs.slint";
@@ -42,6 +48,7 @@ import { DownloadPage } from "pages/download-page.slint";
 import { RecordPage } from "pages/record-page.slint";
 import { AutoPage } from "pages/auto-page.slint";
 import { EditPage } from "pages/edit-page.slint";
+import { EditPreview } from "components/edit-preview.slint";
 import { ActionDock, ProgressLine } from "components/dock.slint";
 import { Blink } from "components/badges.slint";
 import { NoticeCard } from "components/notice.slint";
@@ -58,11 +65,11 @@ export {
     MediaView, AppModeKind, PlatformKind, UrlStatusKind, SourceStateKind, StatusKind, SourceView, TimelineView,
     StatusView, PlaybackView, RenderView, AutoOptionsView, CropSnapView, DockView, NoticeView, QuitView,
     RecentView, WorkView, SubtitleCheck, SubtitleLineView, LoadingView, EditUi, EditKind, EditNumber, EditChoice, EditCommand, EditAssetView, EditClipView, EditTextView,
-    EditOverlayView, EditClipProps, EditTextProps, EditMusicView
+    EditOverlayView, EditClipProps, EditTextProps, EditMusicView, EditMomentView, EditHookView
 }
 
 export component AppWindow inherits Window {
-    title: "Cliptera";
+    title: @tr("Cliptera");
     icon: @image-url("../assets/icon.svg");
     preferred-width: 1280px;
     preferred-height: 760px;
@@ -83,6 +90,12 @@ export component AppWindow inherits Window {
 
     property <bool> fixed-source: UiState.source.state == SourceStateKind.ready && !UiState.source.live;
     changed fixed-source => { self.update-height(); }
+    // The rows of the 9:16 page under its picture, when they are there.
+    property <bool> studio-transport: UiState.playback.loaded;
+    changed studio-transport => { self.update-height(); }
+    property <bool> studio-notes: (UiState.source.state == SourceStateKind.ready && !UiState.source.is-local)
+        || UiState.crop-error != "";
+    changed studio-notes => { self.update-height(); }
 
     function update-narrow() {
         // Only crossing the threshold changes the sidebar, so a manual toggle
@@ -97,13 +110,48 @@ export component AppWindow inherits Window {
         Metrics.wide = self.width - self.sidebar-width >= 700px;
         // The 9:16 preview beside it is as tall as the picture and what is
         // under it.
-        self.studio-preview-width = clamp((self.width - self.sidebar-width - 132px) / 1.32, 240px, 800px);
+        self.studio-preview-width = clamp((self.width - self.sidebar-width - 132px) / 1.32, 240px, 1600px);
+        self.update-height();
     }
     function update-height() {
-        // Less the webcams' row above the picture.
-        self.studio-preview-height = clamp(self.height - (self.fixed-source ? 578px : 458px), 140px, 480px);
+        // Less the page's other rows: the webcams' above the picture, and
+        // those under it that are there.
+        self.studio-preview-height = clamp(self.height - (Metrics.wide ? 298px : 364px) - (self.fixed-source ? 80px : 0px)
+            - (self.studio-transport ? 32px : 0px) - (self.studio-notes ? 38px : 0px), 140px, 1000px);
         Metrics.tall = self.height >= 960px;
         Metrics.roomy = self.height >= 640px;
+    }
+    // The letter of the key pressed, small. The shortcuts are the same keys
+    // with an Arabic keyboard, which writes ه on the I key, for one.
+    pure function letter(text: string) -> string {
+        if (text == "ض") { return "q"; }
+        if (text == "ص") { return "w"; }
+        if (text == "ث") { return "e"; }
+        if (text == "ق") { return "r"; }
+        if (text == "ف") { return "t"; }
+        if (text == "غ") { return "y"; }
+        if (text == "ع") { return "u"; }
+        if (text == "ه") { return "i"; }
+        if (text == "خ") { return "o"; }
+        if (text == "ح") { return "p"; }
+        if (text == "ش") { return "a"; }
+        if (text == "س") { return "s"; }
+        if (text == "ي") { return "d"; }
+        if (text == "ب") { return "f"; }
+        if (text == "ل") { return "g"; }
+        if (text == "ا") { return "h"; }
+        if (text == "ت") { return "j"; }
+        if (text == "ن") { return "k"; }
+        if (text == "م") { return "l"; }
+        if (text == "ئ") { return "z"; }
+        if (text == "ء") { return "x"; }
+        if (text == "ؤ") { return "c"; }
+        if (text == "ر") { return "v"; }
+        // Two letters on Windows, one joined on Linux.
+        if (text == "لا" || text == "ﻻ") { return "b"; }
+        if (text == "ى") { return "n"; }
+        if (text == "ة") { return "m"; }
+        return text.to-lowercase();
     }
     // Shortcuts of the pages that play the open source.
     function player-key(event: KeyEvent) -> bool {
@@ -114,15 +162,15 @@ export component AppWindow inherits Window {
         // The Clip Range's keys, where there is one: a live stream has none.
         if ((UiState.mode == AppModeKind.clip || UiState.mode == AppModeKind.studio)
             && !UiState.timeline.live) {
-            if (event.text == "i" || event.text == "I") {
+            if (root.letter(event.text) == "i") {
                 UiState.mark-selection-start();
                 return true;
             }
-            if (event.text == "o" || event.text == "O") {
+            if (root.letter(event.text) == "o") {
                 UiState.mark-selection-end();
                 return true;
             }
-            if (event.text == "p" || event.text == "P") {
+            if (root.letter(event.text) == "p") {
                 UiState.play-selection();
                 return true;
             }
@@ -135,7 +183,7 @@ export component AppWindow inherits Window {
             UiState.toggle-play();
             return true;
         }
-        if (event.text == "m" || event.text == "M") {
+        if (root.letter(event.text) == "m") {
             UiState.toggle-mute();
             return true;
         }
@@ -152,22 +200,23 @@ export component AppWindow inherits Window {
     // Edit's own shortcuts; whether the key was one.
     function edit-key(event: KeyEvent) -> bool {
         if (event.modifiers.control && !event.modifiers.alt) {
-            if (event.text == "z" || event.text == "Z") {
+            // With Shift an Arabic keyboard writes ~ on the Z key.
+            if (root.letter(event.text) == "z" || (event.modifiers.shift && event.text == "~")) {
                 EditUi.do(event.modifiers.shift ? EditCommand.redo : EditCommand.undo);
                 return true;
             }
             if (event.modifiers.shift) {
                 return false;
             }
-            if (event.text == "y" || event.text == "Y") {
+            if (root.letter(event.text) == "y") {
                 EditUi.do(EditCommand.redo);
                 return true;
             }
-            if (event.text == "d" || event.text == "D") {
+            if (root.letter(event.text) == "d") {
                 EditUi.do(EditCommand.duplicate);
                 return true;
             }
-            if (event.text == "e" || event.text == "E") {
+            if (root.letter(event.text) == "e") {
                 EditUi.do(EditCommand.export);
                 return true;
             }
@@ -180,15 +229,19 @@ export component AppWindow inherits Window {
             EditUi.do(EditCommand.play);
             return true;
         }
-        if (event.text == "s" || event.text == "S") {
+        if (root.letter(event.text) == "s") {
             EditUi.do(EditCommand.split);
             return true;
         }
-        if (event.text == "i" || event.text == "I") {
+        if (root.letter(event.text) == "f") {
+            EditUi.do(EditCommand.full-screen);
+            return true;
+        }
+        if (root.letter(event.text) == "i") {
             EditUi.do(EditCommand.trim-start);
             return true;
         }
-        if (event.text == "o" || event.text == "O") {
+        if (root.letter(event.text) == "o") {
             EditUi.do(EditCommand.trim-end);
             return true;
         }
@@ -212,6 +265,10 @@ export component AppWindow inherits Window {
     changed mode => {
         // A field that had the keyboard is gone with its page.
         shortcuts.focus();
+        // Edit's preview fills the screen only while Edit is open.
+        if (self.mode != AppModeKind.edit && EditUi.full-screen) {
+            EditUi.do(EditCommand.full-screen);
+        }
         // Every page opens at its top, not where the last one was scrolled.
         scroll.content-y = 0px;
         if (self.mode != AppModeKind.settings) {
@@ -250,16 +307,19 @@ export component AppWindow inherits Window {
             } else if (event.text == Key.F1) {
                 UiState.shortcuts-open = true;
                 accept
+            } else if (event.text == Key.Escape && UiState.mode == AppModeKind.edit && EditUi.full-screen) {
+                EditUi.do(EditCommand.full-screen);
+                accept
             } else if (event.text == Key.Escape && UiState.mode == AppModeKind.settings) {
                 UiState.set-mode(root.page-before-settings);
                 accept
             } else if (UiState.mode == AppModeKind.edit && root.edit-key(event)) {
                 accept
             } else if (event.modifiers.control && !event.modifiers.alt && !event.modifiers.shift) {
-                if (event.text == "b" || event.text == "B") {
+                if (root.letter(event.text) == "b") {
                     Metrics.sidebar-open = !Metrics.sidebar-open;
                     accept
-                } else if (event.text == "o" || event.text == "O") {
+                } else if (root.letter(event.text) == "o") {
                     if (UiState.mode == AppModeKind.edit) {
                         EditUi.add-files();
                     } else {
@@ -354,6 +414,31 @@ export component AppWindow inherits Window {
         triggered => { Blink.on = !Blink.on; }
     }
 
+    // Edit's preview, filling the window, and the window the screen.
+    property <bool> edit-full: UiState.mode == AppModeKind.edit && EditUi.full-screen;
+    property <bool> was-full-screen: false;
+    changed edit-full => {
+        if (self.edit-full) {
+            self.was-full-screen = self.full-screen;
+            self.full-screen = true;
+        } else {
+            self.full-screen = self.was-full-screen;
+        }
+    }
+    if root.edit-full: Rectangle {
+        background: #000000;
+        // Nothing under it takes a click.
+        TouchArea { }
+        VerticalLayout {
+            padding-bottom: 10px;
+            spacing: 8px;
+            EditPreview {
+                full: true;
+                focus-keys => { shortcuts.focus(); }
+            }
+        }
+    }
+
     if UiState.mode == AppModeKind.edit && EditUi.exporting: ProgressLine {
         x: root.sidebar-width;
         y: 45px;
@@ -363,19 +448,22 @@ export component AppWindow inherits Window {
     }
 
     // Covers neither the button that closes a source nor, in Edit, the name
-    // field and Export. Edit and Settings have no such button.
+    // field and Export, nor the link box where it shares the title's row.
+    // Edit and Settings have no such button.
+    property <bool> notice-below: UiState.mode == AppModeKind.edit || (Metrics.wide
+        && (UiState.mode == AppModeKind.clip || UiState.mode == AppModeKind.record
+            || UiState.mode == AppModeKind.studio));
+    property <length> notice-right: root.notice-below || UiState.mode == AppModeKind.settings ? 14px : 58px;
     if UiState.notice.shown: NoticeCard {
-        x: max(8px, parent.width - self.width
-            - (UiState.mode == AppModeKind.edit || UiState.mode == AppModeKind.settings ? 14px : 58px));
-        y: 46px + (UiState.mode == AppModeKind.edit ? 56px : 8px);
+        x: max(8px, parent.width - self.width - root.notice-right);
+        y: 46px + (root.notice-below ? 56px : 8px);
         width: min(470px, parent.width - 72px);
     }
 
     // Where a notice would be, or under it.
     if UiState.app-update.card: UpdateCard {
-        x: max(8px, parent.width - self.width
-            - (UiState.mode == AppModeKind.edit || UiState.mode == AppModeKind.settings ? 14px : 58px));
-        y: 46px + (UiState.mode == AppModeKind.edit ? 56px : 8px) + (UiState.notice.shown ? 62px : 0px);
+        x: max(8px, parent.width - self.width - root.notice-right);
+        y: 46px + (root.notice-below ? 56px : 8px) + (UiState.notice.shown ? 62px : 0px);
         width: min(520px, parent.width - 72px);
     }
 
@@ -444,7 +532,7 @@ export component AppWindow inherits Window {
             border-radius: 20px;
             background: Theme.accent;
             drop-text := Text {
-                text: UiState.mode == AppModeKind.edit ? "Drop to add to Edit" : "Drop to open this video";
+                text: UiState.mode == AppModeKind.edit ? @tr("Drop to add to Edit") : @tr("Drop to open this video");
                 color: Theme.text-on-accent;
                 font-size: Theme.font;
                 font-weight: 700;

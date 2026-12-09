@@ -2,7 +2,7 @@
 // whole video when nothing is selected.
 
 import { Theme } from "../theme.slint";
-import { Icons } from "icons.slint";
+import { Icon, Icons } from "icons.slint";
 import { Panel } from "panel.slint";
 import { ButtonStyle, CheckRow, FieldLabel, InputField, ToneButton } from "controls.slint";
 import { Chips, EditSlider } from "edit-controls.slint";
@@ -46,26 +46,26 @@ component ClipPanel inherits VerticalLayout {
     spacing: 9px;
     alignment: start;
     Heading { text: EditUi.clip.name; }
-    EditSlider { label: "Speed"; number: speed; low: 0.25; high: 4; neutral: 1; scale: 1; unit: "×"; value: EditUi.clip.speed; }
-    EditSlider { label: "Volume"; number: volume; high: 2; neutral: 1; value: EditUi.clip.volume; }
+    EditSlider { label: @tr("Speed"); number: speed; low: 0.25; high: 4; neutral: 1; scale: 1; unit: "×"; value: EditUi.clip.speed; }
+    EditSlider { label: @tr("Volume"); number: volume; high: 2; neutral: 1; value: EditUi.clip.volume; }
     Chips {
-        label: "Filter";
+        label: @tr("Filter");
         choice: filter;
-        options: ["None", "Vivid", "Warm", "Cool", "B&W", "Vintage"];
+        options: [@tr("None"), @tr("Vivid"), @tr("Warm"), @tr("Cool"), @tr("B&W"), @tr("Vintage")];
         selected: EditUi.clip.filter;
     }
-    EditSlider { label: "Brightness"; number: brightness; low: -1; value: EditUi.clip.brightness; }
-    EditSlider { label: "Contrast"; number: contrast; low: -1; value: EditUi.clip.contrast; }
-    EditSlider { label: "Saturation"; number: saturation; low: -1; value: EditUi.clip.saturation; }
-    EditSlider { label: "Fade in"; number: fade-in; high: 3; scale: 1; unit: " s"; value: EditUi.clip.fade-in; }
-    EditSlider { label: "Fade out"; number: fade-out; high: 3; scale: 1; unit: " s"; value: EditUi.clip.fade-out; }
+    EditSlider { label: @tr("Brightness"); number: brightness; low: -1; value: EditUi.clip.brightness; }
+    EditSlider { label: @tr("Contrast"); number: contrast; low: -1; value: EditUi.clip.contrast; }
+    EditSlider { label: @tr("Saturation"); number: saturation; low: -1; value: EditUi.clip.saturation; }
+    EditSlider { label: @tr("Fade in"); number: fade-in; high: 3; scale: 1; unit: " s"; value: EditUi.clip.fade-in; }
+    EditSlider { label: @tr("Fade out"); number: fade-out; high: 3; scale: 1; unit: " s"; value: EditUi.clip.fade-out; }
     Pair {
-        first: "Rotate"; first-icon: Icons.rotate; first-command: rotate;
-        second: "Flip"; second-icon: Icons.flip; second-command: flip;
+        first: @tr("Rotate"); first-icon: Icons.rotate; first-command: rotate;
+        second: @tr("Flip"); second-icon: Icons.flip; second-command: flip;
     }
     Pair {
-        first: "Reset"; first-icon: Icons.reset; first-command: reset-clip;
-        second: "Delete"; second-icon: Icons.trash; second-command: delete;
+        first: @tr("Reset"); first-icon: Icons.reset; first-command: reset-clip;
+        second: @tr("Delete"); second-icon: Icons.trash; second-command: delete;
     }
 }
 
@@ -75,23 +75,23 @@ component TextPanel inherits VerticalLayout {
 
     spacing: 9px;
     alignment: start;
-    Heading { text: "Text"; }
+    Heading { text: @tr("Text"); }
     field := InputField {
         // Not bound: the field owns what is being typed.
         init => { self.text = EditUi.text.text; }
-        placeholder: "Type here";
+        placeholder: @tr("Type here");
         accessible-role: text-input;
-        accessible-label: "Text";
+        accessible-label: @tr("Text");
         edited(text) => { EditUi.text-edited(text); }
     }
-    EditSlider { label: "Size"; number: text-size; low: 0.03; high: 0.25; neutral: 0.09; value: EditUi.text.size; }
+    EditSlider { label: @tr("Size"); number: text-size; low: 0.03; high: 0.25; neutral: 0.09; value: EditUi.text.size; }
     Chips {
-        label: "Style";
+        label: @tr("Style");
         choice: text-style;
-        options: ["Outline", "Box", "Plain"];
+        options: [@tr("Outline"), @tr("Box"), @tr("Plain")];
         selected: EditUi.text.style;
     }
-    FieldLabel { text: "Colour"; }
+    FieldLabel { text: @tr("Colour"); }
     // Five to a row; a colour typed in Settings comes first.
     Rectangle {
         property <int> first: EditUi.text.custom ? 1 : 0;
@@ -107,7 +107,7 @@ component TextPanel inherits VerticalLayout {
             border-width: 3px;
             border-color: Theme.mode-edit;
             accessible-role: radio-button;
-            accessible-label: "Colour from Settings";
+            accessible-label: @tr("Colour from Settings");
             accessible-checked: true;
         }
         for tone[i] in EditUi.text-colors: Rectangle {
@@ -120,7 +120,7 @@ component TextPanel inherits VerticalLayout {
             border-width: !EditUi.text.custom && EditUi.text.color == tone ? 3px : 1px;
             border-color: !EditUi.text.custom && EditUi.text.color == tone ? Theme.mode-edit : Theme.border-strong;
             accessible-role: radio-button;
-            accessible-label: "Colour " + (i + 1);
+            accessible-label: @tr("Colour ") + (i + 1);
             accessible-checked: !EditUi.text.custom && EditUi.text.color == tone;
             TouchArea {
                 mouse-cursor: pointer;
@@ -136,7 +136,7 @@ component TextPanel inherits VerticalLayout {
             spacing: 1px;
             horizontal-stretch: 1;
             min-width: 0px;
-            FieldLabel { text: "Fonts"; }
+            FieldLabel { text: @tr("Fonts"); }
             Text {
                 text: UiState.latin-fonts[UiState.edit-latin-font].name + ", "
                     + UiState.arabic-fonts[UiState.edit-arabic-font].name;
@@ -148,8 +148,8 @@ component TextPanel inherits VerticalLayout {
         VerticalLayout {
             alignment: center;
             ToneButton {
-                text: "Change";
-                accessible-label: "Change the fonts";
+                text: @tr("Change");
+                accessible-label: @tr("Change the fonts");
                 has-icon: false;
                 button-style: ButtonStyle.outline;
                 button-height: 26px;
@@ -161,14 +161,14 @@ component TextPanel inherits VerticalLayout {
         }
     }
     Text {
-        text: "Drag the text on the video to place it, and on the timeline to time it.";
+        text: @tr("Drag the text on the video to place it, and on the timeline to time it.");
         color: Theme.text-faint;
         font-size: Theme.font-xs;
         wrap: word-wrap;
     }
     Pair {
-        first: "Copy"; first-icon: Icons.copy; first-command: duplicate;
-        second: "Delete"; second-icon: Icons.trash; second-command: delete;
+        first: @tr("Copy"); first-icon: Icons.copy; first-command: duplicate;
+        second: @tr("Delete"); second-icon: Icons.trash; second-command: delete;
     }
 }
 
@@ -176,20 +176,20 @@ component MusicPanel inherits VerticalLayout {
     spacing: 9px;
     alignment: start;
     Heading { text: EditUi.music.name; }
-    EditSlider { label: "Volume"; number: music-volume; high: 2; neutral: 1; value: EditUi.music.volume; }
+    EditSlider { label: @tr("Volume"); number: music-volume; high: 2; neutral: 1; value: EditUi.music.volume; }
     CheckRow {
-        label: "Fade out at the end";
+        label: @tr("Fade out at the end");
         checked: EditUi.music.fade-out;
         toggled(on) => { EditUi.set-choice(EditChoice.music-fade, on ? 1 : 0); }
     }
     Text {
-        text: "The music repeats until the video ends.";
+        text: @tr("The music repeats until the video ends.");
         color: Theme.text-faint;
         font-size: Theme.font-xs;
         wrap: word-wrap;
     }
     ToneButton {
-        text: "Remove music";
+        text: @tr("Remove music");
         icon: Icons.trash;
         button-style: ButtonStyle.outline;
         button-height: 28px;
@@ -200,21 +200,21 @@ component MusicPanel inherits VerticalLayout {
 component VideoPanel inherits VerticalLayout {
     spacing: 9px;
     alignment: start;
-    Heading { text: "Video"; }
+    Heading { text: @tr("Video"); }
     Chips {
-        label: "Shape";
+        label: @tr("Shape");
         choice: aspect;
-        options: ["Original", "16:9", "9:16", "1:1", "4:5"];
+        options: [@tr("Original"), "16:9", "9:16", "1:1", "4:5"];
         selected: EditUi.aspect;
     }
     Chips {
-        label: "Clips of another shape";
+        label: @tr("Clips of another shape");
         choice: fit;
-        options: ["Bars", "Fill", "Blur"];
+        options: [@tr("Bars"), @tr("Fill"), @tr("Blur")];
         selected: EditUi.fit;
     }
     Chips {
-        label: "Quality";
+        label: @tr("Quality");
         choice: quality;
         options: ["720p", "1080p", "4K"];
         selected: EditUi.quality;
@@ -226,7 +226,7 @@ component VideoPanel inherits VerticalLayout {
         wrap: word-wrap;
     }
     ToneButton {
-        text: "Clear timeline";
+        text: @tr("Clear timeline");
         icon: Icons.trash;
         button-style: ButtonStyle.outline;
         button-height: 28px;
@@ -251,7 +251,8 @@ export component EditInspector inherits Panel {
             if EditUi.kind == EditKind.clip: ClipPanel { }
             if EditUi.kind == EditKind.text: TextPanel { }
             if EditUi.kind == EditKind.music: MusicPanel { }
-            if EditUi.kind == EditKind.none: VideoPanel { }
+            // A hook's moment has no panel: it is moved on its row.
+            if EditUi.kind == EditKind.none || EditUi.kind == EditKind.moment: VideoPanel { }
         }
     }
 }

@@ -25,7 +25,6 @@ component Choice inherits VerticalLayout {
     HorizontalLayout {
         alignment: start;
         Segmented {
-            width: root.options.length * (root.segment-width + 2px) + 2px;
             accessible-label: root.label;
             options: root.options;
             selected: root.selected;
@@ -71,16 +70,16 @@ component Group inherits Panel {
 }
 
 component Cuts inherits Group {
-    title: "Cuts";
+    title: @tr("Cuts");
     icon: Icons.clip;
     text: UiState.auto-options.cut == 2
-        ? "Keeps the whole video, nothing removed, and adds its subtitles."
+        ? @tr("Keeps the whole video, nothing removed, and adds its subtitles.")
         : UiState.auto-options.cut == 1
-        ? "Splits the video into parts of the same length, each its own file."
-        : "Removes the parts where nothing is heard, so only the action is left.";
+        ? @tr("Splits the video into parts of the same length, each its own file.")
+        : @tr("Removes the parts where nothing is heard, so only the action is left.");
     Choice {
-        label: "Cut";
-        options: ["Quiet pauses", "By time", "Subtitles only"];
+        label: @tr("Cut");
+        options: [@tr("Quiet pauses"), @tr("By time"), @tr("Subtitles only")];
         segment-width: 92px;
         selected: UiState.auto-options.cut;
         activated(i) => { UiState.auto-set-cut(i); }
@@ -88,7 +87,7 @@ component Cuts inherits Group {
     if UiState.auto-options.cut == 1: VerticalLayout {
         spacing: 4px;
         alignment: start;
-        FieldLabel { text: "Length of each cut"; }
+        FieldLabel { text: @tr("Length of each cut"); }
         HorizontalLayout {
             alignment: start;
             SyncedField {
@@ -102,21 +101,21 @@ component Cuts inherits Group {
                 invalid: UiState.auto-part-invalid;
                 enabled: !UiState.auto-busy;
                 accessible-role: text-input;
-                accessible-label: "Length of each cut";
+                accessible-label: @tr("Length of each cut");
                 edited(text) => { UiState.auto-part-edited(text); }
             }
         }
     }
     Choice {
-        label: "Layout";
-        options: ["Original", "9:16 Blur", "9:16 Fill"];
+        label: @tr("Layout");
+        options: [@tr("Original"), @tr("9:16 Blur"), @tr("9:16 Fill")];
         segment-width: 72px;
         selected: UiState.auto-options.layout;
         activated(i) => { UiState.auto-set-layout(i); }
     }
     CheckRow {
-        label: "Level audio";
-        sublabel: "Quiet and loud voices end up equally loud";
+        label: @tr("Level audio");
+        sublabel: @tr("Quiet and loud voices end up equally loud");
         checked: UiState.auto-options.normalize-audio;
         enabled: !UiState.auto-busy;
         toggled(on) => { UiState.auto-set-normalize(on); }
@@ -129,31 +128,31 @@ component Subtitles inherits Group {
     // 0 without, 1 song, 2 podcast.
     property <int> kind: !UiState.auto-options.subtitles ? 0 : UiState.auto-options.song ? 1 : 2;
 
-    title: "Subtitles";
+    title: @tr("Subtitles");
     icon: Icons.text;
     text: root.kind == 1
-        ? "Song: paste the lyrics below. Each line is timed to the voice and shown just as you wrote it."
+        ? @tr("Song: paste the lyrics below. Each line is timed to the voice and shown just as you wrote it.")
         : root.kind == 2
-        ? "Podcast: what is said, in Arabic or English, written on this computer. Nothing is uploaded."
-        : "Song shows a song's lyrics in time with the voice; Podcast writes what is said.";
+        ? @tr("Podcast: what is said, in Arabic or English, written on this computer. Nothing is uploaded.")
+        : @tr("Song shows a song's lyrics in time with the voice; Podcast writes what is said.");
     Choice {
-        label: "Subtitles";
-        options: root.needed ? ["Song", "Podcast"] : ["Without", "Song", "Podcast"];
+        label: @tr("Subtitles");
+        options: root.needed ? [@tr("Song"), @tr("Podcast")] : [@tr("Without"), @tr("Song"), @tr("Podcast")];
         segment-width: 80px;
         selected: root.needed ? root.kind - 1 : root.kind;
         activated(i) => { UiState.auto-set-subtitles(root.needed ? i + 1 : i); }
     }
     Choice {
-        label: "Style";
-        options: ["Clean", "Bold", "Karaoke"];
+        label: @tr("Style");
+        options: [@tr("Clean"), @tr("Bold"), @tr("Karaoke")];
         segment-width: 72px;
         enabled: UiState.auto-options.subtitles;
         selected: UiState.auto-options.captions;
         activated(i) => { UiState.auto-set-captions(i); }
     }
     Choice {
-        label: root.kind == 1 ? "Language sung" : "Language spoken";
-        options: ["Auto", "Arabic", "English"];
+        label: root.kind == 1 ? @tr("Language sung") : @tr("Language spoken");
+        options: [@tr("Auto"), @tr("Arabic"), @tr("English")];
         segment-width: 72px;
         enabled: UiState.auto-options.subtitles;
         selected: UiState.auto-options.language;
@@ -167,7 +166,7 @@ component Subtitles inherits Group {
             spacing: 1px;
             horizontal-stretch: 1;
             min-width: 0px;
-            FieldLabel { text: "Look"; }
+            FieldLabel { text: @tr("Look"); }
             Text {
                 text: UiState.subtitle-look;
                 color: Theme.text;
@@ -178,8 +177,8 @@ component Subtitles inherits Group {
         VerticalLayout {
             alignment: center;
             ToneButton {
-                text: "Change";
-                accessible-label: "Change how subtitles look";
+                text: @tr("Change");
+                accessible-label: @tr("Change how subtitles look");
                 icon: Icons.settings;
                 button-style: ButtonStyle.outline;
                 button-height: 28px;
@@ -231,10 +230,10 @@ component Lines inherits Rectangle {
                     value: line.text;
                     // What is being typed is kept until the field is left.
                     held: true;
-                    placeholder: "Nothing is shown here";
+                    placeholder: @tr("Nothing is shown here");
                     enabled: !UiState.auto-busy;
                     accessible-role: text-input;
-                    accessible-label: "Subtitle at " + line.time;
+                    accessible-label: @tr("Subtitle at ") + line.time;
                     edited(text) => { UiState.auto-correct(index, text); }
                 }
             }
@@ -245,21 +244,21 @@ component Lines inherits Rectangle {
 // A song's lyrics, which its subtitles show in place of what was heard:
 // every word, each at the time it is sung.
 component Lyrics inherits Group {
-    title: "Lyrics";
+    title: @tr("Lyrics");
     icon: Icons.music;
-    text: "Paste or type the song's lyrics. The video shows exactly these words, each line at the time it is sung. Without lyrics, the words heard are written.";
+    text: @tr("Paste or type the song's lyrics. The video shows exactly these words, each line at the time it is sung. Without lyrics, the words heard are written.");
     TextEdit {
         height: 130px;
         text <=> UiState.auto-real-text;
         wrap: word-wrap;
         font-size: Theme.font-sm;
-        placeholder-text: "Paste the lyrics here";
-        accessible-label: "Lyrics";
+        placeholder-text: @tr("Paste the lyrics here");
+        accessible-label: @tr("Lyrics");
         enabled: !UiState.auto-busy;
         edited(text) => { UiState.auto-real-text-edited(text); }
     }
     if UiState.auto-check != SubtitleCheck.written && UiState.auto-real-text != "": Text {
-        text: "They are timed when the video is cut. To see each line with its time first, press Write subtitles.";
+        text: @tr("They are timed when the video is cut. To see each line with its time first, press Write subtitles.");
         color: Theme.text-muted;
         font-size: Theme.font-sm;
         wrap: word-wrap;
@@ -275,15 +274,15 @@ component Lyrics inherits Group {
 // The subtitles' words, written before the video is cut so they can be read
 // and corrected.
 component Check inherits Group {
-    title: "Check the words";
+    title: @tr("Check the words");
     icon: Icons.edit;
     text: UiState.auto-check == SubtitleCheck.written
         ? (UiState.auto-options.song && UiState.auto-real-text != ""
-            ? "These are your lyrics, each line at the time it is sung: the video shows them just like this."
-            : "Correct any word that was misheard. Each line keeps its time, and the next cut uses your words.")
+            ? @tr("These are your lyrics, each line at the time it is sung: the video shows them just like this.")
+            : @tr("Correct any word that was misheard. Each line keeps its time, and the next cut uses your words."))
         : UiState.auto-check == SubtitleCheck.silent
-        ? "No words were heard in this video."
-        : "Press Write subtitles to read every line and correct any word before the video is cut.";
+        ? @tr("No words were heard in this video.")
+        : @tr("Press Write subtitles to read every line and correct any word before the video is cut.");
     if UiState.auto-check == SubtitleCheck.written: Lines { }
 }
 
@@ -296,14 +295,14 @@ export component AutoPage inherits VerticalLayout {
     alignment: start;
 
     PageHeader {
-        title: "Convey";
-        subtitle: "Cut the quiet parts out of a video, or cut it by time, and add a song's or a podcast's subtitles.";
+        title: @tr("Convey");
+        subtitle: @tr("Cut the quiet parts out of a video, or cut it by time, and add a song's or a podcast's subtitles.");
     }
 
     HorizontalLayout {
         alignment: start;
         ToneButton {
-            text: UiState.source.is-local ? "Open another video" : "Open video";
+            text: UiState.source.is-local ? @tr("Open another video") : @tr("Open video");
             icon: Icons.folder;
             button-style: UiState.source.is-local ? ButtonStyle.outline : ButtonStyle.filled;
             tone: Theme.mode-auto;

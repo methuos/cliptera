@@ -50,9 +50,9 @@ component LegendItem inherits HorizontalLayout {
     Text {
         text: root.label;
         color: root.tone;
-        font-size: 10px;
+        font-size: Theme.font-xs;
         font-weight: 800;
-        letter-spacing: 0.6px;
+        letter-spacing: 0.5px;
         vertical-alignment: center;
     }
 
@@ -111,104 +111,81 @@ export component ClipRange inherits Rectangle {
     border-color: Theme.border;
     height: layout.preferred-height;
 
+    // Two short rows: what it is with its buttons and length, then the
+    // track between the start and the end.
     layout := VerticalLayout {
         padding-left: 14px;
         padding-right: 14px;
-        padding-top: 10px;
-        padding-bottom: 10px;
-        spacing: 8px;
+        padding-top: 8px;
+        padding-bottom: 8px;
+        spacing: 4px;
 
         HorizontalLayout {
             spacing: 10px;
+            height: 28px;
 
-            VerticalLayout {
-                spacing: 1px;
+            Text {
+                text: @tr("Clip Range");
+                color: Theme.text;
+                font-size: Theme.font;
+                font-weight: 700;
+                vertical-alignment: center;
+            }
+            Text {
+                text: UiState.timeline.note != "" ? UiState.timeline.note
+                    : @tr("Click or drag anywhere — the nearest handle follows.");
+                color: Theme.text-faint;
+                font-size: Theme.font-xs;
+                vertical-alignment: center;
                 horizontal-stretch: 1;
-
-                Text {
-                    text: "Clip Range";
-                    color: Theme.text;
-                    font-size: Theme.font-lg;
-                    font-weight: 700;
-                }
-
-                Text {
-                    text: "Click or drag anywhere — the nearest handle follows.";
-                    color: Theme.text-muted;
-                    font-size: Theme.font-xs;
-                    overflow: elide;
-                }
+                min-width: 0px;
+                overflow: elide;
             }
-
-            VerticalLayout {
-                alignment: center;
-                HorizontalLayout {
-                    spacing: 6px;
-                    RangeTool {
-                        icon: Icons.mark-start;
-                        text: "Start here";
-                        key: "I";
-                        enabled: UiState.timeline.selectable && UiState.playback.loaded;
-                        clicked => { UiState.mark-selection-start(); }
-                    }
-                    RangeTool {
-                        icon: Icons.mark-end;
-                        text: "End here";
-                        key: "O";
-                        enabled: UiState.timeline.selectable && UiState.playback.loaded;
-                        clicked => { UiState.mark-selection-end(); }
-                    }
-                    RangeTool {
-                        icon: Icons.play;
-                        text: "Play clip";
-                        key: "P";
-                        enabled: UiState.timeline.has-selection && UiState.playback.loaded;
-                        clicked => { UiState.play-selection(); }
-                    }
-                }
+            RangeTool {
+                icon: Icons.mark-start;
+                text: @tr("Start here");
+                key: "I";
+                enabled: UiState.timeline.selectable && UiState.playback.loaded;
+                clicked => { UiState.mark-selection-start(); }
             }
-
-            VerticalLayout {
-                spacing: 1px;
-                alignment: center;
-
-                Text {
-                    text: "Duration";
-                    color: Theme.text-muted;
-                    font-size: Theme.font-xs;
-                    horizontal-alignment: right;
-                }
-
-                Text {
-                    text: UiState.timeline.duration;
-                    color: root.active ? Theme.text : Theme.text-faint;
-                    font-size: Theme.font-lg;
-                    font-weight: 700;
-                    font-family: Theme.mono-family;
-                    horizontal-alignment: right;
-                }
+            RangeTool {
+                icon: Icons.mark-end;
+                text: @tr("End here");
+                key: "O";
+                enabled: UiState.timeline.selectable && UiState.playback.loaded;
+                clicked => { UiState.mark-selection-end(); }
+            }
+            RangeTool {
+                icon: Icons.play;
+                text: @tr("Play clip");
+                key: "P";
+                enabled: UiState.timeline.has-selection && UiState.playback.loaded;
+                clicked => { UiState.play-selection(); }
+            }
+            Text {
+                text: UiState.timeline.duration;
+                color: root.active ? Theme.text : Theme.text-faint;
+                font-size: Theme.font-lg;
+                font-weight: 700;
+                font-family: Theme.mono-family;
+                vertical-alignment: center;
+                accessible-label: @tr("Duration");
             }
         }
 
-        VerticalLayout {
-            spacing: 6px;
+        HorizontalLayout {
+            spacing: 8px;
 
-            labels := Rectangle {
-                height: 13px;
-
-                for label[i] in UiState.timeline.labels: Text {
-                    property <length> anchor: root.pad + (labels.width - 2 * root.pad) * i / 4;
-
-                    x: i == 0 ? 0px : i == 4 ? labels.width - self.width : anchor - self.width / 2;
-                    text: label;
-                    color: Theme.text-faint;
-                    font-size: 10px;
-                    font-family: Theme.mono-family;
-                }
+            LegendItem {
+                horizontal-stretch: 0;
+                label: @tr("START");
+                time: UiState.timeline.start;
+                tone: Theme.range-start;
             }
 
             track-area := Rectangle {
-                height: 36px;
+                height: 30px;
+                horizontal-stretch: 1;
                 property <length> span: self.width - 2 * root.pad;
                 property <length> start-x: root.pad + span * UiState.timeline.start-fraction;
                 property <length> end-x: root.pad + span * UiState.timeline.end-fraction;
@@ -216,7 +193,7 @@ export component ClipRange inherits Rectangle {
                 for i in 41: Rectangle {
                     x: root.pad + track-area.span * i / 40 - 0.5px;
                     width: 1px;
-                    height: mod(i, 10) == 0 ? 26px : mod(i, 5) == 0 ? 18px : 10px;
+                    height: mod(i, 10) == 0 ? 22px : mod(i, 5) == 0 ? 15px : 9px;
                     y: (track-area.height - self.height) / 2;
                     background: Theme.border-strong.transparentize(mod(i, 10) == 0 ? 0 : 0.35);
                 }
@@ -254,7 +231,7 @@ export component ClipRange inherits Rectangle {
                     active: root.active && root.dragging == 1;
                     opacity: root.active ? 1.0 : 0.4;
                     accessible-role: slider;
-                    accessible-label: "Clip start";
+                    accessible-label: @tr("Clip start");
                     accessible-value: UiState.timeline.start;
                 }
 
@@ -265,7 +242,7 @@ export component ClipRange inherits Rectangle {
                     active: root.active && root.dragging == 2;
                     opacity: root.active ? 1.0 : 0.4;
                     accessible-role: slider;
-                    accessible-label: "Clip end";
+                    accessible-label: @tr("Clip end");
                     accessible-value: UiState.timeline.end;
                 }
 
@@ -308,35 +285,12 @@ export component ClipRange inherits Rectangle {
                 }
             }
 
-            HorizontalLayout {
-                spacing: 12px;
-
-                LegendItem {
-                    horizontal-stretch: 0;
-                    alignment: start;
-                    label: "START";
-                    time: UiState.timeline.start;
-                    tone: Theme.range-start;
-                }
-
-                Text {
-                    text: UiState.timeline.note;
-                    color: Theme.text-faint;
-                    font-size: Theme.font-xs;
-                    horizontal-alignment: center;
-                    vertical-alignment: center;
-                    horizontal-stretch: 1;
-                    overflow: elide;
-                }
-
-                LegendItem {
-                    horizontal-stretch: 0;
-                    alignment: end;
-                    label: "END";
-                    time: UiState.timeline.end;
-                    tone: Theme.range-end;
-                    reverse: true;
-                }
+            LegendItem {
+                horizontal-stretch: 0;
+                label: @tr("END");
+                time: UiState.timeline.end;
+                tone: Theme.range-end;
+                reverse: true;
             }
         }
     }

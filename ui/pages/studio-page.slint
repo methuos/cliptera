@@ -10,8 +10,7 @@ import { Theme } from "../theme.slint";
 import {
     UiState, SourceStateKind, StudioRectView, StudioHitView, StudioDragView, AppModeKind, SettingsSection
 } from "../state.slint";
-import { PageHeader } from "../components/page-header.slint";
-import { SourceSection } from "../components/source-section.slint";
+import { SourceHeader } from "../components/source-section.slint";
 import { Transport } from "../components/source-card.slint";
 import { ClipRange } from "../components/clip-range.slint";
 import { QualityChoice } from "../components/options.slint";
@@ -77,7 +76,7 @@ component RangeBox inherits Rectangle {
 
         RangeArrow {
             left: true;
-            label: "Shorter range";
+            label: @tr("Shorter range");
             enabled: !UiState.studio-range-first && !UiState.live-clip-saving;
             clicked => { UiState.step-studio-range(false); }
         }
@@ -94,7 +93,7 @@ component RangeBox inherits Rectangle {
 
         RangeArrow {
             left: false;
-            label: "Longer range";
+            label: @tr("Longer range");
             enabled: !UiState.studio-range-last && !UiState.live-clip-saving;
             clicked => { UiState.step-studio-range(true); }
         }
@@ -145,14 +144,14 @@ component StepTitle inherits HorizontalLayout {
 // A webcam's number in its colour.
 component CamBadge inherits Rectangle {
     in property <int> number;
-    width: 16px;
-    height: 16px;
-    border-radius: 8px;
+    width: 18px;
+    height: 18px;
+    border-radius: 9px;
     background: CamTone.tones[mod(root.number - 1, 4)];
     Text {
         text: root.number;
         color: #0b0f14;
-        font-size: 10px;
+        font-size: Theme.font-xs;
         font-weight: 800;
     }
 }
@@ -176,7 +175,7 @@ component CamChip inherits Rectangle {
     background: root.selected ? root.tone.transparentize(0.82)
         : touch.has-hover ? Theme.surface-raised : transparent;
     accessible-role: tab;
-    accessible-label: "Webcam " + (root.index + 1);
+    accessible-label: @tr("Webcam ") + (root.index + 1);
     accessible-item-selected: root.selected;
     accessible-action-default => { root.picked(); }
 
@@ -195,7 +194,7 @@ component CamChip inherits Rectangle {
             CamBadge { number: root.index + 1; }
         }
         if !root.compact: Text {
-            text: "Webcam " + (root.index + 1);
+            text: @tr("Webcam ") + (root.index + 1);
             color: root.selected ? Theme.text : Theme.text-muted;
             font-size: Theme.font-sm;
             font-weight: root.selected ? 700 : 500;
@@ -209,7 +208,7 @@ component CamChip inherits Rectangle {
                 border-radius: 10px;
                 background: remove.has-hover ? Theme.surface-raised : transparent;
                 accessible-role: button;
-                accessible-label: "Remove webcam " + (root.index + 1);
+                accessible-label: @tr("Remove webcam ") + (root.index + 1);
                 accessible-action-default => { root.removed(); }
 
                 remove := TouchArea {
@@ -274,9 +273,9 @@ component CamPicker inherits Rectangle {
     }
 
     if !UiState.has-frame: Text {
-        text: UiState.preview-error != "" ? "No preview: " + UiState.preview-error
+        text: UiState.preview-error != "" ? @tr("No preview: ") + UiState.preview-error
             : UiState.source.state == SourceStateKind.ready ? UiState.preview-text
-            : "Validate a live stream or open a video";
+            : @tr("Validate a live stream or open a video");
         width: parent.width - 24px;
         wrap: word-wrap;
         color: Theme.text-muted;
@@ -413,7 +412,7 @@ component FrameCanvas inherits Rectangle {
     border-color: Theme.border;
     clip: true;
     accessible-role: image;
-    accessible-label: "The 9:16 frame";
+    accessible-label: @tr("The 9:16 frame");
 
     // The gameplay fills its box, cut at the sides or top as needed.
     Rectangle {
@@ -432,10 +431,12 @@ component FrameCanvas inherits Rectangle {
             source: UiState.video-frame;
             image-fit: fill;
         }
+        // Only where it fits whole.
         if !UiState.has-frame: Text {
-            text: "GAMEPLAY";
-            color: #8a93a6;
-            font-size: 9px;
+            visible: self.preferred-width <= parent.width - 8px;
+            text: @tr("GAMEPLAY");
+            color: #a3abbd;
+            font-size: Theme.font-xs;
             font-weight: 800;
         }
     }
@@ -464,10 +465,14 @@ component FrameCanvas inherits Rectangle {
             source: UiState.video-frame;
             image-fit: fill;
         }
+        // Only where it fits whole, clear of the number in its corner.
         if !UiState.has-frame: Text {
-            text: "WEBCAM " + (i + 1);
-            color: #8a93a6;
-            font-size: 9px;
+            visible: self.preferred-width <= parent.width - 8px
+                && (self.preferred-width <= parent.width - 52px
+                    || parent.height - self.preferred-height >= 52px);
+            text: @tr("WEBCAM ") + (i + 1);
+            color: #a3abbd;
+            font-size: Theme.font-xs;
             font-weight: 800;
         }
     }
@@ -525,15 +530,15 @@ component FrameCanvas inherits Rectangle {
     if root.dragging != -2 && root.drew: Rectangle {
         x: (root.width - self.width) / 2;
         y: 8px;
-        width: size-text.preferred-width + 14px;
-        height: 20px;
-        border-radius: 10px;
+        width: size-text.preferred-width + 16px;
+        height: 24px;
+        border-radius: 12px;
         background: #000000b0;
         size-text := Text {
-            text: (root.dragging == -1 ? "Gameplay" : "Webcam " + (root.dragging + 1)) + " · "
+            text: (root.dragging == -1 ? @tr("Gameplay") : @tr("Webcam ") + (root.dragging + 1)) + " · "
                 + round(root.draft.place.width * 1080) + " × " + round(root.draft.place.height * 1920);
             color: #ffffff;
-            font-size: 10px;
+            font-size: Theme.font-xs;
             font-weight: 700;
         }
     }
@@ -613,12 +618,11 @@ export component StudioPage inherits VerticalLayout {
     spacing: 10px;
     alignment: start;
 
-    PageHeader {
+    SourceHeader {
+        horizontal-stretch: 1;
         title: "9:16";
-        subtitle: "Pick the webcams in a live stream or a video, arrange them with the gameplay, and save a vertical clip.";
+        subtitle: @tr("Pick the webcams in a live stream or a video, arrange them with the gameplay, and save a vertical clip.");
     }
-
-    SourceSection { horizontal-stretch: 1; }
 
     HorizontalLayout {
         spacing: 16px;
@@ -632,8 +636,8 @@ export component StudioPage inherits VerticalLayout {
 
             StepTitle {
                 number: 1;
-                text: "Pick the webcams";
-                hint: root.compact ? "" : "Drag on the video to draw the selected webcam";
+                text: @tr("Pick the webcams");
+                hint: root.compact ? "" : @tr("Drag on the video to draw the selected webcam");
             }
 
             HorizontalLayout {
@@ -654,8 +658,8 @@ export component StudioPage inherits VerticalLayout {
                 if UiState.studio-can-add-cam: VerticalLayout {
                     alignment: center;
                     ToneButton {
-                        text: root.compact ? "Add" : "Add webcam";
-                        accessible-label: "Add webcam";
+                        text: root.compact ? @tr("Add") : @tr("Add webcam");
+                        accessible-label: @tr("Add webcam");
                         icon: Icons.plus;
                         button-style: ButtonStyle.soft;
                         button-height: 28px;
@@ -666,8 +670,8 @@ export component StudioPage inherits VerticalLayout {
                 VerticalLayout {
                     alignment: center;
                     ToneButton {
-                        text: "Adjust";
-                        accessible-label: "Adjust webcam " + (UiState.studio-cam + 1);
+                        text: @tr("Adjust");
+                        accessible-label: @tr("Adjust webcam ") + (UiState.studio-cam + 1);
                         icon: Icons.zoom-in;
                         button-style: ButtonStyle.outline;
                         button-height: 28px;
@@ -709,7 +713,7 @@ export component StudioPage inherits VerticalLayout {
 
                 StepTitle {
                     number: 3;
-                    text: root.compact ? "Range" : "Choose the recent range";
+                    text: root.compact ? @tr("Range") : @tr("Choose the recent range");
                     horizontal-stretch: 0;
                 }
                 VerticalLayout {
@@ -735,7 +739,7 @@ export component StudioPage inherits VerticalLayout {
 
             StepTitle {
                 number: 2;
-                text: root.frame-width < 210px ? "Arrange" : "Arrange the clip";
+                text: root.frame-width < 210px ? @tr("Arrange") : @tr("Arrange the clip");
             }
 
             format-preview := FrameCanvas {
@@ -749,16 +753,16 @@ export component StudioPage inherits VerticalLayout {
             HorizontalLayout {
                 spacing: 6px;
                 Segmented {
-                    options: ["Split", "Overlay"];
+                    options: [@tr("Split"), @tr("Overlay")];
                     selected: UiState.studio-arrangement;
                     segment-width: (root.frame-width - 28px - 6px - 6px) / 2;
-                    accessible-label: "Layout";
+                    accessible-label: @tr("Layout");
                     activated(i) => { UiState.arrange-studio(i); }
                 }
                 // Webcam corners are in Settings → 9:16.
                 IconButton {
                     icon: Icons.settings;
-                    label: "9:16 settings";
+                    label: @tr("9:16 settings");
                     size: 28px;
                     clicked => {
                         UiState.settings-section = SettingsSection.studio;

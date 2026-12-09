@@ -196,15 +196,15 @@ export component Sidebar inherits Rectangle {
                     size: 28px;
                 }
                 Text {
-                    text: "Cliptera";
+                    text: @tr("Cliptera");
                     color: Theme.text;
-                    font-size: 19px;
+                    font-size: Theme.font-xl;
                     font-weight: 800;
                     vertical-alignment: center;
                 }
             }
             Text {
-                text: "Precision clip cutting\nfor streams & VODs";
+                text: @tr("Precision clip cutting\nfor streams & VODs");
                 color: Theme.text-muted;
                 font-size: Theme.font-xs;
             }
@@ -224,10 +224,10 @@ export component Sidebar inherits Rectangle {
                 VerticalLayout {
                     spacing: 2px;
                     SectionLabel {
-                        text: "NAVIGATION";
+                        text: @tr("NAVIGATION");
                     }
                     NavItem {
-                        label: "Clip";
+                        label: @tr("Clip");
                         working: UiState.work.clip;
                         icon: Icons.clip;
                         tone: Theme.mode-clip;
@@ -237,7 +237,7 @@ export component Sidebar inherits Rectangle {
                         }
                     }
                     NavItem {
-                        label: "Download";
+                        label: @tr("Download");
                         working: UiState.work.download;
                         icon: Icons.download;
                         tone: Theme.mode-download;
@@ -247,7 +247,7 @@ export component Sidebar inherits Rectangle {
                         }
                     }
                     NavItem {
-                        label: "Record";
+                        label: @tr("Record");
                         working: UiState.work.record;
                         icon: Icons.record;
                         tone: Theme.mode-record;
@@ -267,7 +267,7 @@ export component Sidebar inherits Rectangle {
                         }
                     }
                     NavItem {
-                        label: "Convey";
+                        label: @tr("Convey");
                         working: UiState.work.auto;
                         icon: Icons.auto;
                         tone: Theme.mode-auto;
@@ -277,7 +277,7 @@ export component Sidebar inherits Rectangle {
                         }
                     }
                     NavItem {
-                        label: "Edit";
+                        label: @tr("Edit");
                         working: UiState.work.edit;
                         badge: EditUi.unseen;
                         icon: Icons.edit;
@@ -294,7 +294,7 @@ export component Sidebar inherits Rectangle {
 
         // Within reach however short the window is.
         NavItem {
-            label: "Settings";
+            label: @tr("Settings");
             icon: Icons.settings;
             tone: Theme.mode-settings;
             selected: UiState.mode == AppModeKind.settings;

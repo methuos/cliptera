@@ -8,6 +8,7 @@ use std::time::{Duration, Instant};
 use slint::{ComponentHandle, Timer, TimerMode};
 
 use super::generated::SetupWindow;
+use crate::domain::Language;
 use crate::error::{AppError, AppResult};
 
 /// How it ended.
@@ -19,12 +20,15 @@ pub enum Setup<T> {
     Cancelled,
 }
 
-/// Does `work` on a thread of its own behind a small window, and again if it
-/// fails and the user wants to.
+/// Does `work` on a thread of its own behind a small window, in the
+/// `language` chosen in Settings, and again if it fails and the user wants to.
 pub fn run<T: Send + 'static>(
+    language: Language,
     work: impl Fn() -> Result<T, String> + Send + Sync + 'static,
 ) -> AppResult<Setup<T>> {
-    Dialog::new(work)?.run()
+    let dialog = Dialog::new(work)?;
+    super::i18n::choose(language);
+    dialog.run()
 }
 
 pub struct Dialog<T> {
@@ -93,7 +97,7 @@ impl<T: Send + 'static> Dialog<T> {
                         *outcome.borrow_mut() = Setup::Done(value);
                         close();
                     }
-                    Ok(Err(error)) => window.set_error(error.into()),
+                    Ok(Err(error)) => window.set_error(crate::ui::i18n::tr(error)),
                     Err(_) => {}
                 }
             }

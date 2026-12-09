@@ -14,7 +14,7 @@ export component SetupWindow inherits Window {
     callback again();
     callback without();
 
-    title: "Cliptera";
+    title: @tr("Cliptera");
     icon: @image-url("../assets/icon.svg");
     width: 480px;
     height: 250px;
@@ -32,7 +32,7 @@ export component SetupWindow inherits Window {
             alignment: start;
             LogoMark { size: 34px; }
             Text {
-                text: root.error == "" ? "Setting up Cliptera" : "Setup didn't finish";
+                text: root.error == "" ? @tr("Setting up Cliptera") : @tr("Setup didn't finish");
                 color: Theme.text;
                 font-size: 21px;
                 font-weight: 800;
@@ -41,8 +41,8 @@ export component SetupWindow inherits Window {
         }
         Text {
             text: root.error == ""
-                ? "The tools that play, cut and download videos are being installed for Cliptera only. This happens once and takes a few minutes."
-                : "The tools that play, cut and download videos could not be installed. Check the internet connection, then try again.";
+                ? @tr("The tools that play, cut and download videos are being installed for Cliptera only. This happens once and takes a few minutes.")
+                : @tr("The tools that play, cut and download videos could not be installed. Check the internet connection, then try again.");
             color: Theme.text-muted;
             wrap: word-wrap;
         }
@@ -75,17 +75,17 @@ export component SetupWindow inherits Window {
                 horizontal-stretch: 1;
             }
             if root.error == "": ToneButton {
-                text: "Cancel";
+                text: @tr("Cancel");
                 button-style: ButtonStyle.outline;
                 clicked => { root.cancelled(); }
             }
             if root.error != "": ToneButton {
-                text: "Continue without";
+                text: @tr("Continue without");
                 button-style: ButtonStyle.outline;
                 clicked => { root.without(); }
             }
             if root.error != "": ToneButton {
-                text: "Try again";
+                text: @tr("Try again");
                 clicked => { root.again(); }
             }
         }

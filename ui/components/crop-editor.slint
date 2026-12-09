@@ -203,14 +203,14 @@ export component CropEditor inherits Rectangle {
                 HorizontalLayout {
                     spacing: 6px;
                     if root.width >= 700px: Text {
-                        text: "Adjust webcam " + (root.cam + 1);
+                        text: @tr("Adjust webcam ") + (root.cam + 1);
                         color: Theme.text;
                         font-size: Theme.font-lg;
                         font-weight: 800;
                         vertical-alignment: center;
                     }
                     Text {
-                        text: root.bw + " × " + root.bh + " at " + root.bx + ", " + root.by;
+                        text: root.bw + " × " + root.bh + @tr(" at ") + root.bx + ", " + root.by;
                         color: Theme.text-muted;
                         font-size: Theme.font-sm;
                         vertical-alignment: center;
@@ -227,9 +227,9 @@ export component CropEditor inherits Rectangle {
                         horizontal-alignment: right;
                         width: 40px;
                     }
-                    Tool { text: "−"; accessible-label: "Zoom out"; clicked => { root.zoom-box(0.8); } }
-                    Tool { text: "+"; accessible-label: "Zoom in"; clicked => { root.zoom-box(1.25); } }
-                    Tool { text: "Fit"; clicked => { root.zoom = 1; } }
+                    Tool { text: "−"; accessible-label: @tr("Zoom out"); clicked => { root.zoom-box(0.8); } }
+                    Tool { text: "+"; accessible-label: @tr("Zoom in"); clicked => { root.zoom-box(1.25); } }
+                    Tool { text: @tr("Fit"); clicked => { root.zoom = 1; } }
                 }
 
                 view := Rectangle {
@@ -339,7 +339,7 @@ export component CropEditor inherits Rectangle {
                 Text {
                     text: UiState.crop-error != "" ? UiState.crop-error
                         : root.note != "" ? root.note
-                        : "Drag a side or corner. Wheel zooms. Arrow keys move 1 pixel, Shift 10.";
+                        : @tr("Drag a side or corner. Wheel zooms. Arrow keys move 1 pixel, Shift 10.");
                     color: UiState.crop-error != "" ? Theme.warning : Theme.text-muted;
                     font-size: Theme.font-xs;
                     overflow: elide;
@@ -348,21 +348,21 @@ export component CropEditor inherits Rectangle {
                 HorizontalLayout {
                     spacing: 6px;
                     ToneButton {
-                        text: root.width < 700px ? "Snap" : "Snap to edges";
-                        accessible-label: "Snap to edges";
+                        text: root.width < 700px ? @tr("Snap") : @tr("Snap to edges");
+                        accessible-label: @tr("Snap to edges");
                         has-icon: false;
                         button-style: ButtonStyle.soft;
                         button-height: 28px;
                         clicked => { root.snap(); }
                     }
                     Tool {
-                        text: root.width < 700px ? "New" : "New picture";
-                        accessible-label: "New picture";
+                        text: root.width < 700px ? @tr("New") : @tr("New picture");
+                        accessible-label: @tr("New picture");
                         clicked => { UiState.capture-crop-still(); }
                     }
                     Tool {
-                        text: root.width < 700px ? "Reset" : "Reset box";
-                        accessible-label: "Reset box";
+                        text: root.width < 700px ? @tr("Reset") : @tr("Reset box");
+                        accessible-label: @tr("Reset box");
                         clicked => {
                             root.sel-x = 0;
                             root.sel-y = 0;
@@ -371,9 +371,9 @@ export component CropEditor inherits Rectangle {
                         }
                     }
                     Rectangle { horizontal-stretch: 1; }
-                    Tool { text: "Cancel"; clicked => { root.close(); } }
+                    Tool { text: @tr("Cancel"); clicked => { root.close(); } }
                     ToneButton {
-                        text: "Apply";
+                        text: @tr("Apply");
                         has-icon: false;
                         button-height: 28px;
                         clicked => { root.apply(); }

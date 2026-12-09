@@ -178,6 +178,11 @@ impl AppController {
                         p.timeline.texts.len() != before
                     }
                     Selected::Music => p.timeline.music.take().is_some(),
+                    Selected::Moment(id) => {
+                        let before = p.timeline.hook.len();
+                        p.timeline.hook.retain(|m| m.id != id);
+                        p.timeline.hook.len() != before
+                    }
                 });
                 if update != Update::Nothing {
                     self.state.edit.selected = Selected::Nothing;
@@ -203,6 +208,7 @@ impl AppController {
             }
             A::Nudge(right) => match self.state.edit.selected {
                 Selected::Clip(id) => self.edit(None, |p| p.timeline.nudge(id, right)),
+                Selected::Moment(id) => self.edit(None, |p| p.timeline.nudge_moment(id, right)),
                 _ => Update::Nothing,
             },
             A::MoveClip(id, t) => self.edit(None, |p| p.timeline.move_clip(id, t)),
@@ -274,6 +280,16 @@ impl AppController {
                         t.end = end.max(t.start + MIN_LENGTH);
                     })
                 })
+            }
+            A::AddToHook(from, to) => self.add_to_hook(from, to),
+            A::PlaceMoment(id, at, reach) => self.place_moment(id, at, reach),
+            A::PlayHook => self.play_hook(),
+            A::ToggleFullScreen => {
+                self.state.edit.full_screen = !self.state.edit.full_screen;
+                // Drawn again at the new size.
+                self.editor.applied.filter.clear();
+                self.apply_preview();
+                self.edit_changed()
             }
             A::SetMusicFade(on) => self.edit(None, |p| match &mut p.timeline.music {
                 Some(music) => {
@@ -351,11 +367,15 @@ impl AppController {
         self.edit_changed()
     }
 
-    /// Changes the timeline, with undo.
+    /// Changes the timeline, with undo. The hook stays on its pictures.
     fn edit(&mut self, tag: Option<Tag>, change: impl FnOnce(&mut EditProject) -> bool) -> Update {
         let edit = &mut self.state.edit;
         let before = edit.project.timeline.clone();
-        if !change(&mut edit.project) || edit.project.timeline == before {
+        if !change(&mut edit.project) {
+            return Update::Nothing;
+        }
+        edit.project.settle_hook();
+        if edit.project.timeline == before {
             return Update::Nothing;
         }
         if tag.is_none() || tag != self.editor.tag {
@@ -371,10 +391,17 @@ impl AppController {
 
     fn timeline_changed(&mut self) -> Update {
         let edit = &mut self.state.edit;
-        edit.position = edit.position.min(edit.project.timeline.length());
+        let timeline = &edit.project.timeline;
+        edit.position = edit.position.min(timeline.length());
+        // The hook playing, with the music held back, stops with an edit.
+        let hook_was_playing = edit.hook_playing.take().is_some();
+        edit.flash_at = None;
         if edit.export.is_none() {
             edit.status.clear();
             edit.failed = false;
+        }
+        if hook_was_playing {
+            self.edit_pause();
         }
         self.keep_files();
         self.check_files();
@@ -467,6 +494,131 @@ impl AppController {
         }
     }
 
+    // ---- hook ----
+
+    /// Puts the part of the video between `from` and `to`, in either order,
+    /// in the hook.
+    fn add_to_hook(&mut self, from: f64, to: f64) -> Update {
+        if !from.is_finite() || !to.is_finite() {
+            return Update::Nothing;
+        }
+        if self.state.edit.project.timeline.clips.is_empty() {
+            return self.edit_error("Put a video on the timeline first");
+        }
+        let (from, to) = (from.min(to), from.max(to));
+        if to - from < MIN_LENGTH {
+            return self.edit_error("Drag across a longer part of the video");
+        }
+        let mut added = Vec::new();
+        let update = self.edit(None, |p| {
+            added = p.add_to_hook(from, to);
+            !added.is_empty()
+        });
+        let Some(&first) = added.first() else {
+            return self.edit_error("That part is already in the hook");
+        };
+        let edit = &mut self.state.edit;
+        edit.selected = Selected::Moment(first);
+        edit.status =
+            "Picked for the hook: drag it to the start of the Hook row to play it first".into();
+        update
+    }
+
+    /// A moment dropped along the hook's row: into the intro at the start,
+    /// or back under its part.
+    fn place_moment(&mut self, id: Id, at: f64, reach: f64) -> Update {
+        let update = self.edit(None, |p| p.timeline.place_moment(id, at, reach));
+        let edit = &mut self.state.edit;
+        edit.selected = Selected::Moment(id);
+        let timeline = &edit.project.timeline;
+        let placed = timeline.intro().any(|m| m.id == id);
+        let count = timeline.intro().count();
+        edit.status = if placed {
+            format!(
+                "Hook: {count} {}, {:.1} s, played before the video",
+                if count == 1 { "moment" } else { "moments" },
+                timeline.hook_length()
+            )
+        } else {
+            "Back under its part: drag it to the start of the Hook row to play it first".into()
+        };
+        if update == Update::Nothing {
+            self.edit_changed()
+        } else {
+            update
+        }
+    }
+
+    /// Plays the hook's moments one after another, then the video from its
+    /// start: what the export plays.
+    fn play_hook(&mut self) -> Update {
+        let timeline = &self.state.edit.project.timeline;
+        let Some(from) = timeline
+            .intro()
+            .next()
+            .and_then(|m| timeline.moment_span(m))
+        else {
+            return self.edit_error(if timeline.hook.is_empty() {
+                "Drag under the video to pick a moment for the hook first"
+            } else {
+                "Drag a moment to the start of the Hook row to play it first"
+            });
+        };
+        if self.editor.sequence.is_empty() {
+            return Update::Nothing;
+        }
+        self.jump(from.0);
+        let edit = &mut self.state.edit;
+        edit.hook_playing = Some(0);
+        edit.flash_at = None;
+        edit.playing = true;
+        self.preview("play", |p| p.play());
+        // The music comes in with the video, as in the export.
+        self.preview_music("pause", |p| p.pause());
+        self.edit_changed()
+    }
+
+    /// While the hook plays: on to its next moment, or to the video, when
+    /// the one playing is over.
+    fn follow_hook(&mut self, ended: bool) -> Option<Update> {
+        let edit = &self.state.edit;
+        let index = edit.hook_playing?;
+        let timeline = &edit.project.timeline;
+        let spans: Vec<(f64, f64)> = timeline
+            .intro()
+            .filter_map(|m| timeline.moment_span(m))
+            .collect();
+        let Some(&(_, to)) = spans.get(index) else {
+            self.state.edit.hook_playing = None;
+            return None;
+        };
+        if !ended && edit.position < to - 0.02 {
+            return Some(Update::EditPosition);
+        }
+        match spans.get(index + 1) {
+            // One that goes on where this one ends plays on.
+            Some(&(from, _)) if (from - to).abs() < 1e-6 => {
+                self.state.edit.hook_playing = Some(index + 1);
+                Some(Update::EditPosition)
+            }
+            Some(&(from, _)) => {
+                self.jump(from);
+                let edit = &mut self.state.edit;
+                edit.hook_playing = Some(index + 1);
+                edit.flash_at = Some(from);
+                Some(self.edit_changed())
+            }
+            None => {
+                self.jump(0.0);
+                let edit = &mut self.state.edit;
+                edit.hook_playing = None;
+                edit.flash_at = Some(0.0);
+                self.sync_music();
+                Some(self.edit_changed())
+            }
+        }
+    }
+
     fn undo(&mut self, redo: bool) -> Update {
         let edit = &mut self.state.edit;
         let (from, to) = match redo {
@@ -492,6 +644,7 @@ impl AppController {
             Selected::Clip(id) => edit.project.clip(id).is_none(),
             Selected::Text(id) => edit.project.text(id).is_none(),
             Selected::Music => edit.project.timeline.music.is_none(),
+            Selected::Moment(id) => !edit.project.timeline.hook.iter().any(|m| m.id == id),
         };
         if gone {
             edit.selected = Selected::Nothing;
@@ -1156,7 +1309,11 @@ impl AppController {
                 Applied {
                     speed: clip.speed,
                     gain: gain * clip.volume * clip.fade_level(at),
-                    filter: clip.picture(edit.project.preview_canvas(), timeline.fit, ""),
+                    filter: clip.picture(
+                        edit.project.preview_canvas(edit.full_screen),
+                        timeline.fit,
+                        "",
+                    ),
                     music_gain: self.editor.applied.music_gain,
                 }
             }
@@ -1211,6 +1368,8 @@ impl AppController {
     }
 
     fn edit_toggle_play(&mut self) -> Update {
+        self.state.edit.hook_playing = None;
+        self.state.edit.flash_at = None;
         if self.state.edit.playing {
             self.edit_pause();
             return self.edit_changed();
@@ -1240,10 +1399,22 @@ impl AppController {
             return Update::Nothing;
         }
         let edit = &mut self.state.edit;
+        edit.hook_playing = None;
+        edit.flash_at = None;
+        self.jump(t);
+        if self.state.edit.playing && !self.editor.sequence.is_empty() {
+            self.sync_music();
+        }
+        Update::EditPosition
+    }
+
+    /// Puts the playhead, and the preview, at `t`; the music is left alone.
+    fn jump(&mut self, t: f64) {
+        let edit = &mut self.state.edit;
         edit.position = t.clamp(0.0, edit.project.timeline.length());
         self.editor.tag = None;
         if self.editor.sequence.is_empty() {
-            return Update::EditPosition;
+            return;
         }
         self.apply_preview();
         let at = self.sequence_position();
@@ -1251,10 +1422,6 @@ impl AppController {
             self.preview("seek", |p| p.seek(time));
             self.editor.expected = Some((at, Instant::now()));
         }
-        if self.state.edit.playing {
-            self.sync_music();
-        }
-        Update::EditPosition
     }
 
     pub(super) fn on_edit_playback(&mut self, event: PlaybackEvent) -> Update {
@@ -1277,11 +1444,14 @@ impl AppController {
                 }
                 self.state.edit.position = position;
                 self.apply_preview();
-                Update::EditPosition
+                self.follow_hook(false).unwrap_or(Update::EditPosition)
             }
             PlaybackEvent::EndReached(true)
                 if self.state.edit.playing && self.editor.expected.is_none() =>
             {
+                if let Some(update) = self.follow_hook(true) {
+                    return update;
+                }
                 self.edit_pause();
                 self.state.edit.position = self.state.edit.project.timeline.length();
                 self.edit_changed()

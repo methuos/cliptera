@@ -37,25 +37,44 @@ impl CaptionBackground {
     pub const ALL: [Self; 3] = [Self::None, Self::Dark, Self::Light];
 
     /// The letters', the word being said's, the outline's or box's and the
-    /// shadow's colours, as ASS writes them (alpha, blue, green, red).
-    fn colours(self) -> Colours {
+    /// shadow's colours, as ASS writes them (alpha, blue, green, red). The
+    /// letters are in `text` if one was chosen, `0xRRGGBB`.
+    fn colours(self, text: Option<u32>) -> Colours {
+        let mut colours = self.own_colours();
+        if let Some(rgb) = text.map(|c| c & 0xFF_FFFF) {
+            let (r, g, b) = (rgb >> 16 & 0xFF, rgb >> 8 & 0xFF, rgb & 0xFF);
+            colours.text = format!("&H00{b:02X}{g:02X}{r:02X}");
+            // The word being said stands apart from letters of its colour.
+            let (said, other) = match self {
+                Self::Light => (0x6D28D9, "&H141414&"),
+                _ => (0xFFE52C, "&HFFFFFF&"),
+            };
+            let near = |shift: u32| (rgb >> shift & 0xFF).abs_diff(said >> shift & 0xFF);
+            if near(16) + near(8) + near(0) < 200 {
+                colours.said = other.into();
+            }
+        }
+        colours
+    }
+
+    fn own_colours(self) -> Colours {
         match self {
             Self::None => Colours {
-                text: "&H00FFFFFF",
-                said: "&H2CE5FF&",
+                text: "&H00FFFFFF".into(),
+                said: "&H2CE5FF&".into(),
                 back: "&H00000000",
                 shadow: "&H96000000",
             },
             // A little of the video shows through the dark box.
             Self::Dark => Colours {
-                text: "&H00FFFFFF",
-                said: "&H2CE5FF&",
+                text: "&H00FFFFFF".into(),
+                said: "&H2CE5FF&".into(),
                 back: "&H26000000",
                 shadow: "&H00000000",
             },
             Self::Light => Colours {
-                text: "&H00141414",
-                said: "&HD9286D&",
+                text: "&H00141414".into(),
+                said: "&HD9286D&".into(),
                 back: "&H00FFFFFF",
                 shadow: "&H00000000",
             },
@@ -64,9 +83,9 @@ impl CaptionBackground {
 }
 
 struct Colours {
-    text: &'static str,
+    text: String,
     /// Karaoke's colour for the word being said.
-    said: &'static str,
+    said: String,
     back: &'static str,
     shadow: &'static str,
 }
@@ -76,6 +95,8 @@ struct Colours {
 pub struct CaptionLook {
     pub background: CaptionBackground,
     pub fonts: Fonts,
+    /// The letters' colour, `0xRRGGBB`; the background's own if `None`.
+    pub color: Option<u32>,
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Default, Serialize, Deserialize)]
@@ -170,7 +191,7 @@ pub fn ass(
         CaptionStyle::Clean => (70.0, 5.0),
         _ => (98.0, 8.0),
     };
-    let colours = look.background.colours();
+    let colours = look.background.colours(look.color);
     let mut free = 0.0;
     for (i, line) in lines.iter().enumerate() {
         let next = lines.get(i + 1).and_then(|l| l.first()).map(|w| w.start);
@@ -189,8 +210,8 @@ pub fn ass(
         );
         let paint = Paint {
             style,
-            text: colours.text,
-            said: colours.said,
+            text: &colours.text,
+            said: &colours.said,
         };
         free = caption_events(&mut events, line, (free, next), paint, &mark);
     }
@@ -419,10 +440,10 @@ const READING: f64 = 17.0;
 
 /// How a caption's words are coloured.
 #[derive(Clone, Copy)]
-struct Paint {
+struct Paint<'a> {
     style: CaptionStyle,
-    text: &'static str,
-    said: &'static str,
+    text: &'a str,
+    said: &'a str,
 }
 
 /// Writes one caption between the one before, which is gone at `free`, and the
@@ -431,7 +452,7 @@ fn caption_events(
     out: &mut String,
     line: &[Word],
     (free, next): (f64, Option<f64>),
-    paint: Paint,
+    paint: Paint<'_>,
     mark: &str,
 ) -> f64 {
     let style = paint.style;
@@ -541,6 +562,7 @@ mod tests {
             latin: crate::domain::fonts::LatinFont::Montserrat,
             arabic: crate::domain::fonts::ArabicFont::Almarai,
         },
+        color: None,
     };
 
     /// `line` without the font each caption begins with.
@@ -790,6 +812,44 @@ mod tests {
     }
 
     #[test]
+    fn a_chosen_colour_paints_the_letters_and_the_said_word_stays_apart() {
+        let words = [word("hello", 0.0, 0.4), word("there", 0.6, 1.0)];
+        let doc = |background, color| {
+            let look = CaptionLook {
+                background,
+                color,
+                ..LOOK
+            };
+            ass(&words, CaptionStyle::Karaoke, look, TALL).unwrap()
+        };
+        // Pink letters, the word said still yellow; back to pink after it.
+        let pink = doc(CaptionBackground::Dark, Some(0xFF5FCB));
+        let style = pink
+            .lines()
+            .find(|l| l.starts_with("Style: Caption"))
+            .unwrap();
+        assert!(
+            style.contains(",&H00CB5FFF,&H000000FF,&H26000000,"),
+            "{style}"
+        );
+        assert!(pink.contains("{\\c&H2CE5FF&}HELLO{\\c&HCB5FFF&}"), "{pink}");
+        // Yellow letters: the word said is white, not lost among them.
+        let yellow = doc(CaptionBackground::None, Some(0xFFE52C));
+        assert!(
+            yellow.contains("{\\c&HFFFFFF&}HELLO{\\c&H2CE5FF&}"),
+            "{yellow}"
+        );
+        // On a light box, purple letters: the word said is dark.
+        let purple = doc(CaptionBackground::Light, Some(0xA66CFF));
+        assert!(purple.contains("{\\c&H141414&}HELLO"), "{purple}");
+        // None chosen: the background's own.
+        assert_eq!(
+            doc(CaptionBackground::None, None),
+            ass(&words, CaptionStyle::Karaoke, LOOK, TALL).unwrap()
+        );
+    }
+
+    #[test]
     fn a_box_behind_the_words_takes_the_other_brightness() {
         let words = [word("hello", 0.0, 0.4), word("there", 0.6, 1.0)];
         let style = |background, caption| {
@@ -837,6 +897,7 @@ mod tests {
                 latin: LatinFont::BebasNeue,
                 arabic: ArabicFont::Changa,
             },
+            color: None,
         };
         let mut words = spoken("Let's go now.");
         words.extend(spoken("يلا يا شباب").into_iter().map(|mut w| {

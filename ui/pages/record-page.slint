@@ -1,9 +1,9 @@
 import { Theme } from "../theme.slint";
 import { UiState, SourceStateKind } from "../state.slint";
-import { PageHeader } from "../components/page-header.slint";
-import { SourceSection } from "../components/source-section.slint";
-import { SourceCard } from "../components/source-card.slint";
-import { TransferOptions } from "../components/options.slint";
+import { SourceHeader } from "../components/source-section.slint";
+import { ClipCard } from "../components/source-card.slint";
+import { QualityChoice, VerticalChoice } from "../components/options.slint";
+import { CheckRow } from "../components/controls.slint";
 import { Blink } from "../components/badges.slint";
 
 export component RecordPage inherits VerticalLayout {
@@ -12,61 +12,84 @@ export component RecordPage inherits VerticalLayout {
     padding-top: 12px;
     padding-bottom: 12px;
     spacing: 12px;
-    alignment: start;
 
-    PageHeader {
-        title: "Record Live Stream";
-        subtitle: "Records from now until you stop, reconnects by itself, and saves without re-encoding.";
+    SourceHeader {
+        vertical-stretch: 0;
+        title: @tr("Record Live Stream");
+        subtitle: @tr("Records from now until you stop, reconnects by itself, and saves without re-encoding.");
+        show-local-file: false;
     }
-    SourceSection { show-local-file: false; }
-    SourceCard { }
-    TransferOptions { live: true; }
+    // As large as there is room for, to watch the stream being recorded;
+    // how it is recorded and where it stands are beside it.
+    ClipCard {
+        vertical-stretch: 1000;
+        options: false;
+        below: 170px;
 
-    Rectangle {
-        height: 62px;
-        border-radius: Theme.radius;
-        border-width: 1px;
-        border-color: UiState.recording-busy ? Theme.mode-record.transparentize(0.5) : Theme.border;
-        background: UiState.recording-busy ? Theme.mode-record.transparentize(0.92) : Theme.card;
-        HorizontalLayout {
-            padding: 12px;
-            padding-left: 14px;
-            spacing: 12px;
-            VerticalLayout {
-                alignment: center;
-                Rectangle {
-                    width: 12px;
-                    height: 12px;
-                    border-radius: 6px;
-                    background: UiState.recording-busy ? Theme.mode-record
-                        : UiState.can-record ? Theme.success : Theme.text-faint;
-                    opacity: UiState.recording-busy && !Blink.on ? 0.4 : 1;
-                }
+        VerticalLayout {
+            spacing: 8px;
+            QualityChoice { live: true; }
+            CheckRow {
+                label: @tr("Audio only");
+                checked: UiState.audio-only;
+                enabled: UiState.audio-enabled;
+                toggled(value) => { UiState.set-audio-only(value); }
             }
-            VerticalLayout {
-                alignment: center;
-                spacing: 3px;
-                horizontal-stretch: 1;
-                Text {
-                    text: UiState.recording-busy ? UiState.recording-status
-                        : UiState.can-record ? "Ready to record"
-                        : UiState.source.state == SourceStateKind.ready ? "This source isn't live"
-                        : "Validate a live stream to record it";
-                    color: Theme.text;
-                    font-size: Theme.font;
-                    font-weight: 600;
-                    overflow: elide;
+            VerticalChoice { }
+        }
+        // Whole sentences, on two lines where the column is narrow.
+        Rectangle {
+            min-height: 52px;
+            border-radius: Theme.radius-sm;
+            border-width: 1px;
+            border-color: UiState.recording-busy ? Theme.mode-record.transparentize(0.5) : Theme.border;
+            background: UiState.recording-busy ? Theme.mode-record.transparentize(0.92) : Theme.surface;
+            HorizontalLayout {
+                padding: 8px;
+                padding-left: 10px;
+                spacing: 10px;
+                VerticalLayout {
+                    alignment: center;
+                    Rectangle {
+                        width: 10px;
+                        height: 10px;
+                        border-radius: 5px;
+                        background: UiState.recording-busy ? Theme.mode-record
+                            : UiState.can-record ? Theme.success : Theme.text-faint;
+                        opacity: UiState.recording-busy && !Blink.on ? 0.4 : 1;
+                    }
                 }
-                Text {
-                    text: UiState.recording-busy
-                        ? "You can use every other page meanwhile. Closing Cliptera asks first."
-                        : UiState.can-record ? "Press Start Recording below."
-                        : "Finished videos are saved on the Download page.";
-                    color: Theme.text-muted;
-                    font-size: Theme.font-sm;
-                    overflow: elide;
+                VerticalLayout {
+                    alignment: center;
+                    spacing: 2px;
+                    horizontal-stretch: 1;
+                    Text {
+                        text: UiState.recording-busy ? UiState.recording-status
+                            : UiState.can-record ? @tr("Ready to record")
+                            : UiState.source.state == SourceStateKind.ready ? @tr("This source isn't live")
+                            : @tr("Validate a live stream to record it");
+                        color: Theme.text;
+                        font-size: Theme.font-sm;
+                        font-weight: 600;
+                        wrap: word-wrap;
+                    }
+                    Text {
+                        text: UiState.recording-busy
+                            ? @tr("You can use every other page meanwhile. Closing Cliptera asks first.")
+                            : UiState.can-record ? @tr("Press Start Recording below.")
+                            : @tr("Finished videos are saved on the Download page.");
+                        color: Theme.text-muted;
+                        font-size: Theme.font-xs;
+                        wrap: word-wrap;
+                    }
                 }
             }
         }
+    }
+
+    // Takes what the picture has no use for.
+    Rectangle {
+        preferred-height: 0px;
+        vertical-stretch: 1;
     }
 }

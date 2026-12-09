@@ -14,7 +14,7 @@ export component ClipFields inherits VerticalLayout {
         HorizontalLayout {
             spacing: 8px;
             FieldLabel {
-                text: "Output filename (optional)";
+                text: @tr("Output filename (optional)");
             }
             Text {
                 text: UiState.output-name-error;
@@ -33,7 +33,7 @@ export component ClipFields inherits VerticalLayout {
             placeholder: UiState.output-name-placeholder;
             invalid: UiState.output-name-error != "";
             accessible-role: text-input;
-            accessible-label: "Output filename";
+            accessible-label: @tr("Output filename");
             edited(text) => {
                 UiState.output-name-edited(text);
             }

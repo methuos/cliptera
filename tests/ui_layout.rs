@@ -1,14 +1,15 @@
 use cliptera::domain::fonts::{ArabicFont, LatinFont};
 use cliptera::ui::{
     AppModeKind, AppWindow, AutoOptionsView, DockView, EditAssetView, EditClipProps, EditClipView,
-    EditKind, EditMusicView, EditOverlayView, EditTextProps, EditTextView, EditUi, FontView,
-    NoticeView, QuitView, SettingsSection, StudioCamView, StudioRectView, SubtitleCheck,
-    SubtitleLineView, Theme, ThemeMode, UiState, UpdateStage, UpdateView,
+    EditHookView, EditKind, EditMomentView, EditMusicView, EditOverlayView, EditTextProps,
+    EditTextView, EditUi, FontView, NoticeView, QuitView, SettingsSection, SourceStateKind,
+    SourceView, StudioCamView, StudioRectView, SubtitleCheck, SubtitleLineView, Theme, ThemeMode,
+    UiState, UpdateStage, UpdateView,
 };
 use i_slint_backend_testing::{
     AccessibleRole, ElementHandle, ElementQuery, TestingBackend, TestingBackendOptions,
 };
-use slint::{Color, ComponentHandle, Image, ModelRc, SharedPixelBuffer, VecModel};
+use slint::{Brush, Color, ComponentHandle, Image, ModelRc, SharedPixelBuffer, VecModel};
 
 /// Writes a PPM screenshot when `CLIPTERA_UI_CAPTURE_DIR` is set.
 fn capture(snapshot: &slint::SharedPixelBuffer<slint::Rgba8Pixel>, name: &str) {
@@ -95,6 +96,146 @@ fn fits(window: &AppWindow, label: &str, role: AccessibleRole, (width, height): 
     );
 }
 
+/// WCAG's relative luminance of a colour, from 0 (black) to 1 (white).
+fn luminance(color: Color) -> f64 {
+    let channel = |value: u8| {
+        let value = f64::from(value) / 255.0;
+        if value <= 0.03928 {
+            value / 12.92
+        } else {
+            ((value + 0.055) / 1.055).powf(2.4)
+        }
+    };
+    0.2126 * channel(color.red()) + 0.7152 * channel(color.green()) + 0.0722 * channel(color.blue())
+}
+
+/// How much two colours differ in lightness, from 1:1 to 21:1.
+fn contrast(a: Color, b: Color) -> f64 {
+    let (a, b) = (luminance(a), luminance(b));
+    (a.max(b) + 0.05) / (a.min(b) + 0.05)
+}
+
+/// A colour drawn over another, as the window blends it.
+fn over(top: Color, bottom: Color) -> Color {
+    let alpha = f64::from(top.alpha()) / 255.0;
+    let mix = |top: u8, bottom: u8| {
+        (f64::from(top) * alpha + f64::from(bottom) * (1.0 - alpha)).round() as u8
+    };
+    Color::from_rgb_u8(
+        mix(top.red(), bottom.red()),
+        mix(top.green(), bottom.green()),
+        mix(top.blue(), bottom.blue()),
+    )
+}
+
+/// Every text colour of the theme on every surface it is put on, and the
+/// text on every filled button and badge, read at a glance: at least the
+/// 4.5:1 contrast WCAG asks of small text.
+fn readable(theme: &Theme, name: &str) {
+    let backdrops: Vec<Color> = match theme.get_backdrop() {
+        Brush::LinearGradient(gradient) => gradient.stops().map(|stop| stop.color).collect(),
+        brush => vec![brush.color()],
+    };
+    let surfaces = [
+        ("card", theme.get_card()),
+        ("surface", theme.get_surface()),
+        ("raised", theme.get_surface_raised()),
+        ("sunken", theme.get_surface_sunken()),
+        ("input", theme.get_input_bg()),
+        ("sidebar", theme.get_sidebar_bg()),
+        ("bar", theme.get_bar_bg()),
+    ];
+    let texts = [
+        ("text", theme.get_text()),
+        ("muted", theme.get_text_muted()),
+        ("faint", theme.get_text_faint()),
+    ];
+    for backdrop in &backdrops {
+        for (surface_name, surface) in surfaces {
+            let surface = over(surface, *backdrop);
+            for (text_name, text) in texts {
+                let ratio = contrast(text, surface);
+                assert!(
+                    ratio >= 4.5,
+                    "{name}: {text_name} on {surface_name} is {ratio:.2}:1"
+                );
+            }
+        }
+    }
+    for (tone_name, tone) in [
+        ("accent", theme.get_accent()),
+        ("start", theme.get_start()),
+        ("danger-strong", theme.get_danger_strong()),
+        ("mode-auto", theme.get_mode_auto()),
+        ("mode-download", theme.get_mode_download()),
+        ("mode-edit", theme.get_mode_edit()),
+        ("mode-record", theme.get_mode_record()),
+        ("hook", theme.get_hook()),
+    ] {
+        let ratio = contrast(theme.invoke_on_fill(tone), theme.invoke_fill(tone));
+        assert!(ratio >= 4.5, "{name}: text on {tone_name} is {ratio:.2}:1");
+    }
+}
+
+/// No text in the window is smaller than the theme's smallest size, 12px:
+/// each is one of the theme's sizes, or a larger one of its own, apart from
+/// the pictures of fonts and texts drawn as large as they will be.
+#[test]
+fn every_text_reads_at_a_glance() {
+    fn sources(folder: &std::path::Path, found: &mut Vec<std::path::PathBuf>) {
+        for entry in std::fs::read_dir(folder).unwrap() {
+            let path = entry.unwrap().path();
+            if path.is_dir() {
+                sources(&path, found);
+            } else if path.extension().is_some_and(|e| e == "slint") {
+                found.push(path);
+            }
+        }
+    }
+    let ui = std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("ui");
+    let theme = std::fs::read_to_string(ui.join("theme.slint")).unwrap();
+    let smallest = theme
+        .lines()
+        .find_map(|line| line.trim().strip_prefix("out property <length> font-xs: "))
+        .and_then(|size| size.strip_suffix("px;"))
+        .and_then(|size| size.parse::<f32>().ok())
+        .expect("the theme's font-xs");
+    assert!(smallest >= 12.0, "font-xs is {smallest}px");
+
+    let mut files = Vec::new();
+    sources(&ui, &mut files);
+    let mut checked = 0;
+    for file in files {
+        let text = std::fs::read_to_string(&file).unwrap();
+        for (number, line) in text.lines().enumerate() {
+            let Some(size) = line.trim().strip_prefix("font-size:") else {
+                continue;
+            };
+            let size = size.trim().trim_end_matches([';', ',']).trim();
+            let place = format!("{}:{}: {size}", file.display(), number + 1);
+            checked += 1;
+            if [
+                "Theme.font-xs",
+                "Theme.font-sm",
+                "Theme.font",
+                "Theme.font-lg",
+                "Theme.font-xl",
+            ]
+            .contains(&size)
+                || size.contains(".em")
+            {
+                continue;
+            }
+            let pixels = size
+                .strip_suffix("px")
+                .and_then(|n| n.parse::<f32>().ok())
+                .unwrap_or_else(|| panic!("{place}: not one of the theme's sizes"));
+            assert!(pixels >= smallest, "{place}: smaller than {smallest}px");
+        }
+    }
+    assert!(checked > 100, "only {checked} font sizes found");
+}
+
 /// A project with every kind of item on the timeline.
 fn fill_edit(window: &AppWindow) {
     let edit = window.global::<EditUi>();
@@ -130,6 +271,42 @@ fn fill_edit(window: &AppWindow) {
         selected: id == 1,
         missing: false,
     };
+    edit.set_hook(EditHookView {
+        count: 2,
+        length: 4.5,
+        summary: "2 moments · 4.5 s".into(),
+        long: false,
+    });
+    edit.set_moments(model(vec![
+        // Two in the intro, one picked under its part.
+        EditMomentView {
+            id: 7,
+            number: 1,
+            start: 0.0,
+            from: 15.0,
+            length: 3.0,
+            placed: true,
+            selected: true,
+        },
+        EditMomentView {
+            id: 8,
+            number: 2,
+            start: 3.0,
+            from: 2.0,
+            length: 1.5,
+            placed: true,
+            selected: false,
+        },
+        EditMomentView {
+            id: 9,
+            number: 0,
+            start: 19.0,
+            from: 19.0,
+            length: 2.5,
+            placed: false,
+            selected: false,
+        },
+    ]));
     edit.set_clips(model(vec![
         clip(0, 0.0, 8.0),
         clip(1, 8.0, 5.0),
@@ -257,10 +434,8 @@ fn layout_fits_any_window_size() {
             let element = ElementHandle::find_by_element_id(&window, id).next();
             element.unwrap().size().height
         };
-        assert!(
-            height_of("AppWindow::page") <= height_of("AppWindow::scroll") + 0.5,
-            "{width}"
-        );
+        let (page, room) = (height_of("AppWindow::page"), height_of("AppWindow::scroll"));
+        assert!(page <= room + 0.5, "{width}: {page} in {room}");
         capture(&snapshot, &format!("studio-{width}"));
     }
 
@@ -405,7 +580,16 @@ fn layout_fits_any_window_size() {
         song: true,
         ..Default::default()
     });
-    ui.set_subtitle_look("Dark box · Anton, Cairo".into());
+    ui.set_subtitle_look("Dark box · #FFE52C letters · Anton, Cairo".into());
+    // The colours of reels, the yellow chosen.
+    let colours: Vec<Color> = cliptera::domain::editor::TEXT_COLORS
+        .iter()
+        .map(|c| Color::from_rgb_u8((c >> 16) as u8, (c >> 8) as u8, *c as u8))
+        .collect();
+    window.global::<EditUi>().set_text_colors(model(colours));
+    ui.set_subtitle_text_auto(false);
+    ui.set_subtitle_text_color(Color::from_rgb_u8(255, 229, 44));
+    ui.set_subtitle_text_hex("#FFE52C".into());
     ui.set_auto_real_text("Put your loving hands out, baby\nI'm begging\nأنا رايح عالبيت".into());
     ui.set_auto_check(SubtitleCheck::Unwritten);
     // What is scrolled out of view can't be found: the narrow window is tall.
@@ -492,6 +676,8 @@ fn layout_fits_any_window_size() {
             &[
                 ("Light", AccessibleRole::RadioButton),
                 ("El Messiri", AccessibleRole::RadioButton),
+                ("Subtitle colour 10", AccessibleRole::RadioButton),
+                ("Custom subtitle colour", AccessibleRole::TextInput),
                 ("Open Convey", AccessibleRole::Button),
             ][..],
             (&["None", "Dark", "Light"][..], "SubtitleSample"),
@@ -557,7 +743,16 @@ fn layout_fits_any_window_size() {
             .next()
             .unwrap();
         assert!(page.size().height <= scroll.size().height + 0.5, "{width}");
-        for label in ["Export", "Play (Space)", "Split (S)", "Zoom timeline in"] {
+        for label in [
+            "Export",
+            "Play (Space)",
+            "Split (S)",
+            "Play the hook, 2 moments · 4.5 s, then the video",
+            "Zoom timeline in",
+            "Hide media",
+            "Full screen (F)",
+            "Hide the settings panel",
+        ] {
             let button = ElementHandle::find_by_accessible_label(&window, label)
                 .find(|e| e.accessible_role() == Some(AccessibleRole::Button))
                 .unwrap_or_else(|| panic!("no {label}"));
@@ -576,6 +771,7 @@ fn layout_fits_any_window_size() {
     for (kind, name) in [
         (EditKind::Text, "text"),
         (EditKind::Music, "music"),
+        (EditKind::Moment, "moment"),
         (EditKind::None, "video"),
     ] {
         edit.set_kind(kind);
@@ -842,6 +1038,7 @@ fn layout_fits_any_window_size() {
     for (theme, theme_name) in themes {
         window.global::<Theme>().invoke_apply(theme);
         ui.set_theme_mode(theme);
+        readable(&window.global::<Theme>(), theme_name);
         for (width, height) in [(1280, 760), (960, 1040), (480, 800)] {
             window
                 .window()
@@ -887,4 +1084,123 @@ fn layout_fits_any_window_size() {
     }
     window.global::<Theme>().invoke_apply(ThemeMode::Dark);
     ui.set_theme_mode(ThemeMode::Dark);
+
+    // In Arabic, each page still fits the window, wide and small.
+    slint::select_bundled_translation("ar").unwrap();
+    ui.set_language(1);
+    for (width, height) in [(1280, 760), (960, 600)] {
+        window
+            .window()
+            .set_size(slint::LogicalSize::new(width as f32, height as f32));
+        for (mode, name) in [
+            (AppModeKind::Clip, "clip"),
+            (AppModeKind::Record, "record"),
+            (AppModeKind::Studio, "studio"),
+            (AppModeKind::Auto, "auto"),
+            (AppModeKind::Edit, "edit"),
+            (AppModeKind::Settings, "settings"),
+        ] {
+            ui.set_mode(mode);
+            if mode == AppModeKind::Settings {
+                ui.set_settings_section(SettingsSection::General);
+            }
+            capture(
+                &window.window().take_snapshot().unwrap(),
+                &format!("arabic-{name}-{width}"),
+            );
+            let height_of = |id: &str| {
+                let element = ElementHandle::find_by_element_id(&window, id).next();
+                element.unwrap().size().height
+            };
+            let (page, room) = (height_of("AppWindow::page"), height_of("AppWindow::scroll"));
+            if mode != AppModeKind::Settings && mode != AppModeKind::Auto {
+                assert!(page <= room + 0.5, "{name} at {width}: {page} in {room}");
+            }
+        }
+    }
+
+    // A video opened on the Clip page: beside its picture, the choice of how
+    // it is cut, or a live stream's quality and shape, stay inside the card
+    // in any window and either language; what is known of the video takes
+    // two lines rather than being cut short.
+    ui.set_mode(AppModeKind::Clip);
+    let meta = "1920 × 1080 • H.264 • 30 fps • 00:00:20.000";
+    for (language, code, choices) in [
+        (
+            1,
+            "ar",
+            [
+                ("طريقة الإخراج", AccessibleRole::TabList),
+                ("جودة الفيديو", AccessibleRole::Combobox),
+                ("عمودي (9:16)", AccessibleRole::Checkbox),
+            ],
+        ),
+        (
+            0,
+            "",
+            [
+                ("Render mode", AccessibleRole::TabList),
+                ("Video quality", AccessibleRole::Combobox),
+                ("Vertical (9:16)", AccessibleRole::Checkbox),
+            ],
+        ),
+    ] {
+        slint::select_bundled_translation(code).unwrap();
+        ui.set_language(language);
+        for live in [false, true] {
+            ui.set_source(SourceView {
+                state: SourceStateKind::Ready,
+                is_local: !live,
+                title: "Match day قمة الموسم.mp4".into(),
+                meta: meta.into(),
+                extra: "AAC · 48 kHz · mono · 15.9 Mb/s · 39.7 MB · QuickTime / MOV".into(),
+                detail: "/home/me/Videos/Match day قمة الموسم.mp4".into(),
+                live,
+                ..Default::default()
+            });
+            let shown = if live { &choices[1..] } else { &choices[..1] };
+            for (width, height) in [
+                (1100, 660),
+                (1280, 760),
+                (1366, 768),
+                (1600, 900),
+                (1920, 1080),
+                (960, 520),
+                (960, 1040),
+            ] {
+                window
+                    .window()
+                    .set_size(slint::LogicalSize::new(width as f32, height as f32));
+                let kind = if live { "live" } else { "local" };
+                capture(
+                    &window.window().take_snapshot().unwrap(),
+                    &format!("opened-{kind}{code}-{width}x{height}"),
+                );
+                let card = ElementHandle::find_by_element_id(&window, "ClipPage::card")
+                    .next()
+                    .expect("the card");
+                let (from, extent) = (card.absolute_position(), card.size());
+                for (label, role) in shown {
+                    let found = ElementHandle::find_by_accessible_label(&window, label)
+                        .find(|e| e.accessible_role() == Some(*role))
+                        .unwrap_or_else(|| panic!("no {label} at {width}x{height}"));
+                    let (at, size) = (found.absolute_position(), found.size());
+                    assert!(
+                        at.x >= from.x
+                            && at.y >= from.y
+                            && at.x + size.width <= from.x + extent.width - 1.0
+                            && at.y + size.height <= from.y + extent.height - 1.0,
+                        "{label} at {width}x{height}: {at:?} {size:?}, the card {from:?} {extent:?}"
+                    );
+                }
+                if (width, height) == (1280, 760) {
+                    let lines = ElementHandle::find_by_accessible_label(&window, meta)
+                        .find(|e| e.accessible_role() == Some(AccessibleRole::Text))
+                        .expect("what is known of it");
+                    assert!(lines.size().height >= 30.0, "{:?}", lines.size());
+                }
+            }
+        }
+    }
+    ui.set_source(SourceView::default());
 }
