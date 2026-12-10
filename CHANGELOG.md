@@ -6,14 +6,13 @@ All notable changes to Cliptera are listed here. The format follows
 
 ## [Unreleased]
 
+## [0.3.0] - 2026-12-10
+
+Videos, pictures and GIFs on top of Edit's video, three new subtitle styles,
+three downloads at once, and videos that play on when their page is left.
+
 ### Added
 
-- **Three downloads at once.** Download has three link boxes, each with its
-  own Download button: paste a link into each and press its button, or
-  Download all. Each box shows its video's title, progress and its own
-  Cancel; a saved video empties its box for the next link and is listed under
-  Done with Show in folder. A live stream or a video already downloading in
-  another box is refused, saying why.
 - **Edit: videos, pictures and GIFs on top of the video.** Put a face cam or
   another video, a picture (PNG, JPG, WebP, BMP) or a GIF over the video with
   **On top**, from the media list, or by adding a picture while a video is on
@@ -27,28 +26,18 @@ All notable changes to Cliptera are listed here. The format follows
   each popping in as it is said. **Neon**: white letters glowing in the text
   colour chosen in Settings (pink when Automatic), each word lighting up as it
   is said. The Style choice now has two rows.
+- **Three downloads at once.** Download has three link boxes, each with its
+  own Download button: paste a link into each and press its button, or
+  Download all. Each box shows its video's title, progress and its own
+  Cancel; a saved video empties its box for the next link and is listed under
+  Done with Show in folder. A live stream or a video already downloading in
+  another box is refused, saying why.
 - **Record: Watch the stream.** A switch beside the recording's choices plays
   the live stream on Record, before and while it is recorded. Off (as before),
   it uses less data and power; turning it off never stops the recording.
 
 ### Changed
 
-- **Edit: the video's shape and quality are always at hand.** While a video is
-  on the timeline, Shape, Clips of another shape and Quality stay at the top of
-  the settings panel, above whatever is selected (they used to show only with
-  nothing selected). The arrow beside Video folds them away. **Add video** is
-  now **Add media**.
-- **No edges on the boxes.** 9:16's webcams, on the video and on the frame,
-  and what is on top of Edit's video are shown without the coloured edges and
-  corner marks round them; they are still moved by dragging and resized by a
-  corner, where the pointer turns into arrows. On the video each webcam is a
-  light tint of its colour with its number; on the frame, only its number.
-- **No tagline under the name.** "Precision clip cutting for streams & VODs"
-  is gone from the sidebar and the loading screen, in English and Arabic.
-- **Clip and Record: the picture gets the room.** The column beside it keeps
-  its width however long the video's title is (that is cut, ending in "…"),
-  so on a wide window the space goes to the picture, not to empty space
-  beside it.
 - **A video left playing plays on.** Each page has its own player now. Leave a
   page while its video plays (Edit's preview too) and it goes on with the sound
   only: the picture is neither drawn nor decoded, which saves the work of
@@ -56,20 +45,37 @@ All notable changes to Cliptera are listed here. The format follows
   video loading again or losing its place. Only one sound plays at a time:
   when another video starts, the one playing elsewhere pauses, and it plays on
   when its page is back. A video paused by hand stays paused.
+- **Edit: the video's shape and quality are always at hand.** While a video is
+  on the timeline, Shape, Clips of another shape and Quality stay at the top of
+  the settings panel, above whatever is selected (they used to show only with
+  nothing selected). The arrow beside Video folds them away. **Add video** is
+  now **Add media**.
+- **Clip and Record: the picture gets the room.** The column beside it keeps
+  its width however long the video's title is (that is cut, ending in "…"),
+  so on a wide window the space goes to the picture, not to empty space
+  beside it.
+- **No edges on the boxes.** 9:16's webcams, on the video and on the frame,
+  and what is on top of Edit's video are shown without the coloured edges and
+  corner marks round them; they are still moved by dragging and resized by a
+  corner, where the pointer turns into arrows. On the video each webcam is a
+  light tint of its colour with its number; on the frame, only its number.
+- **No tagline under the name.** "Precision clip cutting for streams & VODs"
+  is gone from the sidebar and the loading screen, in English and Arabic.
 
 ### Fixed
 
 - **Titles written right to left** (Arabic) that are too long for their place
-  keep their beginning and end in "…" where they are cut, instead of running
-  over the player beside them. The same goes for every line of the Arabic
-  interface. Cliptera now uses Slint 1.19.1.
+  end in "…" where they are cut, instead of running over the player beside
+  them. The same goes for every line of the Arabic interface. Cliptera now
+  uses Slint 1.19.1.
 - **Record:** in a small window the card is as tall as the choices beside its
   picture, and the page scrolls to them; the recording's state was cut off.
 - **Arabic:** why a link can't be opened or downloaded (not supported, private
   or removed, yt-dlp couldn't read it…) is said in Arabic too.
-- **Settings:** a video dropped on the window while a live clip was still being
-  copied could close Cliptera; it now says to wait a moment. A video opened
-  while Download is shown opens on Clip, as from Settings.
+- **Settings:** opening a video there, or dropping one on the window, while a
+  live clip was still being copied could close Cliptera; it now says to wait
+  a moment. A video opened while Download is shown opens on Clip, as from
+  Settings.
 
 ## [0.2.0] - 2026-12-09
 
@@ -190,6 +196,7 @@ The first release of Cliptera, for Windows 10 and 11 (64-bit) and Linux.
   a `.deb` for Ubuntu, Debian and Linux Mint, and a `.tar.gz` for other Linux
   systems.
 
-[Unreleased]: https://github.com/methuos/cliptera/compare/v0.2.0...HEAD
+[Unreleased]: https://github.com/methuos/cliptera/compare/v0.3.0...HEAD
+[0.3.0]: https://github.com/methuos/cliptera/compare/v0.2.0...v0.3.0
 [0.2.0]: https://github.com/methuos/cliptera/compare/v0.1.0...v0.2.0
 [0.1.0]: https://github.com/methuos/cliptera/releases/tag/v0.1.0
