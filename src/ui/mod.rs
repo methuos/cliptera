@@ -21,10 +21,11 @@ pub use bridge::App;
 pub use generated::{
     AppModeKind, AppWindow, AutoOptionsView, CropSnapView, DockView, DownloadBoxView, DownloadView,
     EditAssetView, EditChoice, EditClipProps, EditClipView, EditCommand, EditHookView, EditKind,
-    EditMomentView, EditMusicView, EditNumber, EditOverlayView, EditTextProps, EditTextView,
-    EditUi, FontView, LoadingView, Metrics, NoticeView, QuitView, SettingsSection, SetupWindow,
-    SourceStateKind, SourceView, StudioCamView, StudioDragView, StudioHitView, StudioRectView,
-    SubtitleCheck, SubtitleLineView, Theme, ThemeMode, UiState, UpdateStage, UpdateView,
+    EditLayerProps, EditLayerView, EditMomentView, EditMusicView, EditNumber, EditOnTopView,
+    EditOverlayView, EditTextProps, EditTextView, EditUi, FontView, LoadingView, Metrics,
+    NoticeView, QuitView, SettingsSection, SetupWindow, SourceStateKind, SourceView, StudioCamView,
+    StudioDragView, StudioHitView, StudioRectView, SubtitleCheck, SubtitleLineView, Theme,
+    ThemeMode, UiState, UpdateStage, UpdateView,
 };
 
 /// The name Linux desktops know Cliptera's windows by (the Wayland app ID,

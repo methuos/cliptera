@@ -134,19 +134,21 @@ fn cuts_pauses_in_step_and_renders_every_layout() {
             end: start + 0.4,
         })
         .collect();
-    for (i, layout) in ClipLayout::ALL.into_iter().enumerate() {
+    // Every style, each layout twice.
+    for (i, captions) in CaptionStyle::ALL.into_iter().enumerate() {
+        let layout = ClipLayout::ALL[i % ClipLayout::ALL.len()];
         let mut request = request(
             &source,
             80.0,
-            dir.path().join(format!("out/{layout:?}.mp4")),
+            dir.path().join(format!("out/{captions:?}-{layout:?}.mp4")),
         );
         request.settings.layout = layout;
         request.settings.subtitles = true;
-        request.settings.captions = CaptionStyle::ALL[i];
+        request.settings.captions = captions;
         request.settings.normalize_audio = true;
         request.subtitles = Subtitles::Ready(words.clone());
         let result = runtime.block_on(edit(request, &report)).unwrap();
-        assert_eq!(result.words, Some(5), "{layout:?}");
+        assert_eq!(result.words, Some(5), "{captions:?} {layout:?}");
         let media = probe(&result.output);
         assert_eq!(media.resolution(), Some(layout.size(Some((320, 180)))));
         assert!(media.has_audio());
@@ -314,6 +316,9 @@ fn real_words_are_shown_each_at_the_time_it_is_said() {
     request.settings.captions = match std::env::var("CLIPTERA_CAPTION_STYLE").as_deref() {
         Ok("karaoke") => CaptionStyle::Karaoke,
         Ok("bold") => CaptionStyle::Bold,
+        Ok("pop") => CaptionStyle::Pop,
+        Ok("word") => CaptionStyle::Word,
+        Ok("neon") => CaptionStyle::Neon,
         _ => CaptionStyle::Clean,
     };
     request.subtitles = Subtitles::Fit {

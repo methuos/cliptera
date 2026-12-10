@@ -1087,7 +1087,7 @@ component ConveySection inherits Section {
 
     tone := Setting {
         title: @tr("Text colour");
-        text: @tr("Automatic is white, or dark on the light box. In Karaoke the word being said stands out in a colour of its own.");
+        text: @tr("Automatic is white, or dark on the light box. In Karaoke and Pop the word being said stands out in a colour of its own; Neon glows in this colour, pink if Automatic.");
         property <string> hex: UiState.subtitle-text-hex;
         property <bool> hex-invalid: false;
         changed hex => {

@@ -6,6 +6,7 @@ use std::sync::Arc;
 
 use crate::domain::editor::{Aspect, EditProject, Filter, Fit, Id, Quality, TextStyle, Timeline};
 use crate::domain::media::file_name_lossy;
+use crate::services::editor::Pictures;
 use crate::services::playback::VideoFrame;
 
 pub const MAX_UNDO: usize = 100;
@@ -20,6 +21,8 @@ pub enum Selected {
     Music,
     /// One of the hook's moments.
     Moment(Id),
+    /// A video or picture on top of the video.
+    Layer(Id),
 }
 
 /// A value changed with a slider.
@@ -34,6 +37,9 @@ pub enum EditParam {
     FadeOut,
     TextSize,
     MusicVolume,
+    LayerSize,
+    LayerVolume,
+    LayerOpacity,
 }
 
 /// Where a file goes once it has been read.
@@ -45,6 +51,8 @@ pub enum Place {
     IfEmpty,
     Append,
     Music,
+    /// On top of the video, at the playhead.
+    Layer,
 }
 
 #[derive(Debug, Clone, PartialEq)]
@@ -52,8 +60,13 @@ pub enum EditAction {
     /// Files the user chose or dropped.
     AddFiles(Vec<PathBuf>),
     AddMusic(PathBuf),
-    /// Puts media on the timeline; sound becomes the music.
+    /// Files chosen to go on top of the video, at the playhead.
+    AddLayers(Vec<PathBuf>),
+    /// Puts media on the timeline; sound becomes the music, a picture goes
+    /// on top of the video.
     Place(Id),
+    /// Puts media on top of the video, at the playhead.
+    PlaceLayer(Id),
     RemoveAsset(Id),
     ClearUnused,
     Select(Selected),
@@ -83,6 +96,13 @@ pub enum EditAction {
     MoveText(Id, f64, f64),
     TimeText(Id, f64, f64),
     SetMusicFade(bool),
+    /// A layer moved or resized on the picture: its centre and width.
+    MoveLayer(Id, f64, f64, f64),
+    /// A layer moved or trimmed on the timeline.
+    TimeLayer(Id, f64, f64),
+    /// Puts the selected layer in the middle (`false`) or over the whole
+    /// picture.
+    ArrangeLayer(bool),
     /// Puts the part of the video between two timeline times in the hook.
     AddToHook(f64, f64),
     /// One of the hook's moments dropped along its row: its left edge's
@@ -123,6 +143,8 @@ pub struct EditorState {
     /// The preview fills the screen, and is drawn larger.
     pub full_screen: bool,
     pub thumbs: BTreeMap<Id, Vec<Option<Arc<VideoFrame>>>>,
+    /// The frames of pictures on top of the video, for the preview.
+    pub pictures: BTreeMap<Id, Arc<Pictures>>,
     pub importing: Vec<(Id, Place)>,
     /// Read for the timeline, waiting for files chosen before it that are
     /// still being read: its import and the media.
@@ -168,6 +190,7 @@ impl EditorState {
     pub fn is_used(&self, asset: Id) -> bool {
         let timeline = &self.project.timeline;
         timeline.clips.iter().any(|c| c.asset == asset)
+            || timeline.layers.iter().any(|l| l.asset == asset)
             || timeline.music.as_ref().is_some_and(|m| m.asset == asset)
     }
 

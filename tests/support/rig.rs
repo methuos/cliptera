@@ -193,9 +193,14 @@ impl Rig {
                 EditorService::new(Arc::new(Editor), background),
                 Box::new(LinkFolder::new(dir.path().join("edit_media"))),
                 Box::new(move || {
+                    let layers = sink.clone();
                     Ok(EditPlayers {
                         preview: Box::new(MpvPlayer::for_editing(sink.clone())?),
                         music: Some(Box::new(MpvPlayer::for_music(sink.clone())?)),
+                        layer: Some(Box::new(move || {
+                            MpvPlayer::for_layer(layers.clone())
+                                .map(|player| Box::new(player) as Box<dyn PlaybackBackend>)
+                        })),
                     })
                 }),
             ),

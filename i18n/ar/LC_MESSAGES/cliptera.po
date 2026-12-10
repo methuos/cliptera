@@ -534,9 +534,6 @@ msgstr "جارٍ حفظ المقطع…"
 msgid "Clip"
 msgstr "مقطع"
 
-msgid "Precision clip cutting for streams & VODs"
-msgstr "قص دقيق للمقاطع من البث والفيديوهات"
-
 msgid "Loading Cliptera"
 msgstr "جارٍ تحميل Cliptera"
 
@@ -590,9 +587,6 @@ msgstr "الصوت فقط"
 
 msgid "Close source"
 msgstr "إغلاق المصدر"
-
-msgid "Precision clip cutting\nfor streams & VODs"
-msgstr "قص دقيق للمقاطع\nمن البث والفيديوهات"
 
 msgid "NAVIGATION"
 msgstr "التنقّل"
@@ -761,6 +755,12 @@ msgstr "عريض"
 
 msgid "Karaoke"
 msgstr "كاريوكي"
+
+msgid "Pop"
+msgstr "بارز"
+
+msgid "One word"
+msgstr "كلمة كلمة"
 
 msgid "Language sung"
 msgstr "لغة الغناء"
@@ -1107,8 +1107,8 @@ msgstr "نص فاتح على داكن"
 msgid "Dark text on light"
 msgstr "نص داكن على فاتح"
 
-msgid "Automatic is white, or dark on the light box. In Karaoke the word being said stands out in a colour of its own."
-msgstr "«تلقائي» أبيض، أو داكن على الصندوق الفاتح. في الكاريوكي تبرز الكلمة المنطوقة بلون خاص بها."
+msgid "Automatic is white, or dark on the light box. In Karaoke and Pop the word being said stands out in a colour of its own; Neon glows in this colour, pink if Automatic."
+msgstr "«تلقائي» أبيض، أو داكن على الصندوق الفاتح. في الكاريوكي و«بارز» تبرز الكلمة المنطوقة بلون خاص بها، ويتوهّج «نيون» بهذا اللون، وردياً إن كان «تلقائي»."
 
 msgid "Automatic colour"
 msgstr "لون تلقائي"
@@ -2318,3 +2318,63 @@ msgstr "ثلاثة تنزيلات جارية؛ انتظر حتى ينتهي أح
 
 msgid "yt-dlp is required for online download and recording"
 msgstr "يلزم yt-dlp للتنزيل والتسجيل من الإنترنت"
+
+msgid "On top: "
+msgstr "فوق الفيديو: "
+
+msgid "Size of "
+msgstr "حجم "
+
+msgid "Start on top"
+msgstr "بداية ما فوق الفيديو"
+
+msgid "End on top"
+msgstr "نهاية ما فوق الفيديو"
+
+msgid "Opacity"
+msgstr "العتامة"
+
+msgid "Centre"
+msgstr "توسيط"
+
+msgid "Drag it on the video to place it and its corner to resize it; on the timeline, drag it to time it."
+msgstr "اسحبه على الفيديو لتحديد مكانه، واسحب زاويته لتغيير حجمه؛ واسحبه على الخط الزمني لتحديد توقيته."
+
+msgid "Hide the video's settings"
+msgstr "إخفاء إعدادات الفيديو"
+
+msgid "Show the video's settings"
+msgstr "إظهار إعدادات الفيديو"
+
+msgid "Put a video on the timeline to choose its shape and quality."
+msgstr "ضع فيديو على الخط الزمني لتختار أبعاده وجودته."
+
+msgid "Select a clip, text or what is on top of the video to change it."
+msgstr "اختر مقطعًا أو نصًا أو ما فوق الفيديو لتغييره."
+
+msgid "Put {} on top of the video"
+msgstr "ضع {} فوق الفيديو"
+
+msgid "Add media"
+msgstr "إضافة وسائط"
+
+msgid "Add videos, pictures or GIFs"
+msgstr "إضافة فيديوهات أو صور أو صور GIF"
+
+msgid "On top"
+msgstr "فوق الفيديو"
+
+msgid "Put a video, picture or GIF on top of the video"
+msgstr "ضع فيديو أو صورة أو صورة GIF فوق الفيديو"
+
+msgid "Picture  {}"
+msgstr "صورة  {}"
+
+msgid "GIF  {}  {}"
+msgstr "GIF  {}  {}"
+
+msgid "It has no picture to put on top of the video"
+msgstr "لا توجد فيه صورة توضع فوق الفيديو"
+
+msgid "A file on top of the video is not in the project"
+msgstr "أحد الملفات فوق الفيديو ليس في المشروع"

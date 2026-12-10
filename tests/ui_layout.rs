@@ -1,10 +1,11 @@
 use cliptera::domain::fonts::{ArabicFont, LatinFont};
 use cliptera::ui::{
     AppModeKind, AppWindow, AutoOptionsView, DockView, DownloadBoxView, DownloadView,
-    EditAssetView, EditClipProps, EditClipView, EditHookView, EditKind, EditMomentView,
-    EditMusicView, EditOverlayView, EditTextProps, EditTextView, EditUi, FontView, NoticeView,
-    QuitView, SettingsSection, SourceStateKind, SourceView, StudioCamView, StudioRectView,
-    SubtitleCheck, SubtitleLineView, Theme, ThemeMode, UiState, UpdateStage, UpdateView,
+    EditAssetView, EditClipProps, EditClipView, EditHookView, EditKind, EditLayerView,
+    EditMomentView, EditMusicView, EditOnTopView, EditOverlayView, EditTextProps, EditTextView,
+    EditUi, FontView, NoticeView, QuitView, SettingsSection, SourceStateKind, SourceView,
+    StudioCamView, StudioRectView, SubtitleCheck, SubtitleLineView, Theme, ThemeMode, UiState,
+    UpdateStage, UpdateView,
 };
 use i_slint_backend_testing::{
     AccessibleRole, ElementHandle, ElementQuery, TestingBackend, TestingBackendOptions,
@@ -248,6 +249,7 @@ fn fill_edit(window: &AppWindow) {
                 picture: picture(i as u8 * 28, 128, 72),
                 has_picture: i != 4,
                 audio: i == 4,
+                still: i == 7,
                 used: i < 2,
                 missing: i == 6,
             })
@@ -322,6 +324,33 @@ fn fill_edit(window: &AppWindow) {
     };
     edit.set_texts(model(vec![text(10, 1.0, 6.0, 0), text(11, 4.0, 12.0, 1)]));
     edit.set_text_rows(2);
+    let layer = |id: i32, start: f32, end: f32, row: i32| EditLayerView {
+        id,
+        name: format!("face cam number {id}.mp4").into(),
+        start,
+        end,
+        row,
+        room_before: 1.0,
+        room_after: 2.0,
+        picture: picture((id * 9) as u8, 128, 72),
+        has_picture: id != 21,
+        selected: id == 20,
+        missing: false,
+    };
+    edit.set_layers(model(vec![layer(20, 0.0, 9.0, 0), layer(21, 6.0, 14.0, 1)]));
+    edit.set_layer_rows(2);
+    edit.set_on_top(model(vec![EditOnTopView {
+        id: 20,
+        name: "face cam number 20.mp4".into(),
+        x: 0.8,
+        y: 0.25,
+        size: 0.3,
+        ratio: 0.5625,
+        opacity: 1.0,
+        picture: picture(90, 128, 72),
+        has_picture: true,
+        selected: true,
+    }]));
     edit.set_overlays(model(vec![
         EditOverlayView {
             id: 11,

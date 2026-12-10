@@ -26,6 +26,18 @@ pub const AUDIO_EXTENSIONS: &[&str] = &[
     "mp3", "m4a", "aac", "wav", "flac", "ogg", "oga", "opus", "wma", "aiff",
 ];
 
+/// Pictures Edit puts on top of the video. GIFs move and repeat.
+pub const IMAGE_EXTENSIONS: &[&str] = &["png", "jpg", "jpeg", "webp", "bmp", "gif"];
+
+pub fn has_image_extension(path: &Path) -> bool {
+    has_extension(path, IMAGE_EXTENSIONS)
+}
+
+/// A GIF, which moves and repeats.
+pub fn is_gif(path: &Path) -> bool {
+    has_extension(path, &["gif"])
+}
+
 /// Whether `path` has one of the [`VIDEO_EXTENSIONS`] (case-insensitive).
 pub fn has_video_extension(path: &Path) -> bool {
     has_extension(path, VIDEO_EXTENSIONS)

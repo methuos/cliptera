@@ -101,7 +101,8 @@ and even out quiet and loud voices.
 
 Put clips in order, trim and split them, and change their speed, sound and
 colours. Add music, and texts in English or Arabic, each with its own colour
-and style. Build a **hook**: drag under the best moments of the video, then drag
+and style. Put another video, a picture or a GIF on top of the video, placed and
+sized with the mouse. Build a **hook**: drag under the best moments of the video, then drag
 them to the start, and they play first, as its intro, with a flash between
 them. Then export for any platform: 16:9, 9:16, 1:1 or 4:5.
 

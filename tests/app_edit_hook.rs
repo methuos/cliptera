@@ -151,11 +151,17 @@ fn a_hook_is_picked_under_the_video_and_plays_before_it() {
     // The panels beside the preview close and open again.
     rig.click("Hide media");
     rig.click("Hide the settings panel");
-    assert!(rig.find_all("Add video", AccessibleRole::Button).is_empty());
+    assert!(rig
+        .find_all("Add videos, pictures or GIFs", AccessibleRole::Button)
+        .is_empty());
     rig.shot("edit-panels-hidden");
     rig.click("Show media");
     rig.click("Show the settings panel");
-    assert_eq!(rig.find_all("Add video", AccessibleRole::Button).len(), 1);
+    assert_eq!(
+        rig.find_all("Add videos, pictures or GIFs", AccessibleRole::Button)
+            .len(),
+        1
+    );
 
     rig.ctrl("e");
     rig.wait_for(Duration::from_secs(120), "the export", |s| {

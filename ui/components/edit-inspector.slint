@@ -1,5 +1,5 @@
-// What can be changed about the selected clip, text or music, or about the
-// whole video when nothing is selected.
+// The whole video's shape and quality while there is one, above what can be
+// changed about the selected clip, layer, text or music.
 
 import { Theme } from "../theme.slint";
 import { Icon, Icons } from "icons.slint";
@@ -197,10 +197,33 @@ component MusicPanel inherits VerticalLayout {
     }
 }
 
-component VideoPanel inherits VerticalLayout {
+component LayerPanel inherits VerticalLayout {
     spacing: 9px;
     alignment: start;
-    Heading { text: @tr("Video"); }
+    Heading { text: EditUi.layer.name; }
+    EditSlider { label: @tr("Size"); number: layer-size; low: 0.05; high: 1; neutral: 0.4; value: EditUi.layer.size; }
+    EditSlider { label: @tr("Opacity"); number: layer-opacity; high: 1; neutral: 1; value: EditUi.layer.opacity; }
+    if EditUi.layer.sound: EditSlider {
+        label: @tr("Volume"); number: layer-volume; high: 2; neutral: 1; value: EditUi.layer.volume;
+    }
+    Pair {
+        first: @tr("Centre"); first-icon: Icons.reset; first-command: layer-centre;
+        second: @tr("Fill"); second-icon: Icons.maximize; second-command: layer-fill;
+    }
+    Text {
+        text: @tr("Drag it on the video to place it and its corner to resize it; on the timeline, drag it to time it.");
+        color: Theme.text-faint;
+        font-size: Theme.font-xs;
+        wrap: word-wrap;
+    }
+    Pair {
+        first: @tr("Copy"); first-icon: Icons.copy; first-command: duplicate;
+        second: @tr("Delete"); second-icon: Icons.trash; second-command: delete;
+    }
+}
+
+component VideoSettings inherits VerticalLayout {
+    spacing: 9px;
     Chips {
         label: @tr("Shape");
         choice: aspect;
@@ -221,6 +244,53 @@ component VideoPanel inherits VerticalLayout {
     }
     Text {
         text: EditUi.canvas-text;
+        color: Theme.text-faint;
+        font-size: Theme.font-xs;
+        wrap: word-wrap;
+    }
+}
+
+// The video's shape and quality: shown whenever there is a video, folded
+// away on request.
+component VideoPanel inherits VerticalLayout {
+    spacing: 9px;
+    alignment: start;
+    header := Rectangle {
+        height: 24px;
+        accessible-role: button;
+        accessible-label: EditUi.video-open ? @tr("Hide the video's settings") : @tr("Show the video's settings");
+        TouchArea {
+            mouse-cursor: pointer;
+            clicked => { EditUi.video-open = !EditUi.video-open; }
+        }
+        HorizontalLayout {
+            spacing: 6px;
+            Heading { text: @tr("Video"); vertical-alignment: center; horizontal-stretch: 1; }
+            VerticalLayout {
+                alignment: center;
+                Icon {
+                    source: EditUi.video-open ? Icons.down : Icons.right;
+                    tint: Theme.text-muted;
+                    size: 14px;
+                }
+            }
+        }
+    }
+    if EditUi.video-open: VideoSettings { }
+}
+
+// With nothing selected: how to start, and the whole timeline cleared.
+component NothingPanel inherits VerticalLayout {
+    spacing: 9px;
+    alignment: start;
+    if EditUi.clips.length == 0: Text {
+        text: @tr("Put a video on the timeline to choose its shape and quality.");
+        color: Theme.text-faint;
+        font-size: Theme.font-xs;
+        wrap: word-wrap;
+    }
+    if EditUi.clips.length > 0: Text {
+        text: @tr("Select a clip, text or what is on top of the video to change it.");
         color: Theme.text-faint;
         font-size: Theme.font-xs;
         wrap: word-wrap;
@@ -247,12 +317,16 @@ export component EditInspector inherits Panel {
             y: 0;
             width: parent.width;
             padding: 11px;
+            spacing: 12px;
             alignment: start;
+            if EditUi.clips.length > 0: VideoPanel { }
+            if EditUi.clips.length > 0: Rectangle { height: 1px; background: Theme.border; }
             if EditUi.kind == EditKind.clip: ClipPanel { }
+            if EditUi.kind == EditKind.layer: LayerPanel { }
             if EditUi.kind == EditKind.text: TextPanel { }
             if EditUi.kind == EditKind.music: MusicPanel { }
             // A hook's moment has no panel: it is moved on its row.
-            if EditUi.kind == EditKind.none || EditUi.kind == EditKind.moment: VideoPanel { }
+            if EditUi.kind == EditKind.none || EditUi.kind == EditKind.moment: NothingPanel { }
         }
     }
 }

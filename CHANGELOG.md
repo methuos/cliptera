@@ -14,12 +14,37 @@ All notable changes to Cliptera are listed here. The format follows
   Cancel; a saved video empties its box for the next link and is listed under
   Done with Show in folder. A live stream or a video already downloading in
   another box is refused, saying why.
+- **Edit: videos, pictures and GIFs on top of the video.** Put a face cam or
+  another video, a picture (PNG, JPG, WebP, BMP) or a GIF over the video with
+  **On top**, from the media list, or by adding a picture while a video is on
+  the timeline. They sit on rows above the clips, where they are moved and
+  trimmed; on the preview they are dragged into place and resized by their
+  corner. Each has a size, an opacity and, for a video with sound, a volume,
+  with Centre and Fill. GIFs repeat, see-through parts stay see-through, and
+  the export draws them as the preview shows them.
+- **Convey: three new subtitle styles.** **Pop**: short lines, the word being
+  said in colour and growing larger. **One word**: one large word at a time,
+  each popping in as it is said. **Neon**: white letters glowing in the text
+  colour chosen in Settings (pink when Automatic), each word lighting up as it
+  is said. The Style choice now has two rows.
 - **Record: Watch the stream.** A switch beside the recording's choices plays
   the live stream on Record, before and while it is recorded. Off (as before),
   it uses less data and power; turning it off never stops the recording.
 
 ### Changed
 
+- **Edit: the video's shape and quality are always at hand.** While a video is
+  on the timeline, Shape, Clips of another shape and Quality stay at the top of
+  the settings panel, above whatever is selected (they used to show only with
+  nothing selected). The arrow beside Video folds them away. **Add video** is
+  now **Add media**.
+- **No edges on the boxes.** 9:16's webcams, on the video and on the frame,
+  and what is on top of Edit's video are shown without the coloured edges and
+  corner marks round them; they are still moved by dragging and resized by a
+  corner, where the pointer turns into arrows. On the video each webcam is a
+  light tint of its colour with its number; on the frame, only its number.
+- **No tagline under the name.** "Precision clip cutting for streams & VODs"
+  is gone from the sidebar and the loading screen, in English and Arabic.
 - **Clip and Record: the picture gets the room.** The column beside it keeps
   its width however long the video's title is (that is cut, ending in "…"),
   so on a wide window the space goes to the picture, not to empty space

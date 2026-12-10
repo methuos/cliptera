@@ -9,7 +9,7 @@ use tokio::task::AbortHandle;
 
 use super::background::{Background, BoxFuture, EventSink, ServiceEvent};
 use super::playback::VideoFrame;
-use crate::domain::editor::{Asset, EditProject, Id};
+use crate::domain::editor::{Asset, AssetKind, EditProject, Id};
 
 /// Thumbnails along one file.
 pub const MAX_THUMBS: usize = 16;
@@ -38,6 +38,66 @@ impl ThumbsRequest {
     }
 }
 
+/// A picture or GIF put on top of the video, read for the preview.
+#[derive(Debug, Clone, PartialEq)]
+pub struct PicturesRequest {
+    pub id: Id,
+    pub path: PathBuf,
+    pub ffmpeg: PathBuf,
+    pub kind: AssetKind,
+    pub duration: f64,
+    pub size: (u32, u32),
+}
+
+/// The longer side of a picture as the preview shows it.
+pub const PICTURE_SIDE: u32 = 480;
+/// A GIF's frames for the preview: so many a second, at most so many.
+pub const GIF_RATE: f64 = 15.0;
+pub const GIF_FRAMES: usize = 150;
+
+impl PicturesRequest {
+    /// The size the preview reads it at, even, never larger than the file.
+    pub fn shown_size(&self) -> (u32, u32) {
+        let (w, h) = self.size;
+        let side = match self.kind {
+            AssetKind::Gif => PICTURE_SIDE * 2 / 3,
+            _ => PICTURE_SIDE,
+        };
+        let scale = (f64::from(side) / f64::from(w.max(h).max(1))).min(1.0);
+        let even = |v: u32| (((f64::from(v) * scale) / 2.0).floor() as u32 * 2).max(2);
+        (even(w), even(h))
+    }
+
+    /// How many frames a second of a GIF are read, and how many in all.
+    pub fn frames(&self) -> (f64, usize) {
+        if self.kind != AssetKind::Gif || self.duration <= 0.0 {
+            return (1.0, 1);
+        }
+        let rate = GIF_RATE.min(GIF_FRAMES as f64 / self.duration);
+        (
+            rate,
+            ((self.duration * rate).ceil() as usize).clamp(1, GIF_FRAMES),
+        )
+    }
+}
+
+/// What the preview shows of a picture: one frame, or a GIF's frames, so
+/// many a second.
+#[derive(Debug, Clone, PartialEq)]
+pub struct Pictures {
+    pub rate: f64,
+    pub frames: Vec<VideoFrame>,
+}
+
+impl Pictures {
+    /// The frame shown `at` seconds into the file.
+    pub fn at(&self, at: f64) -> Option<&VideoFrame> {
+        let last = self.frames.len().checked_sub(1)?;
+        let index = (at.max(0.0) * self.rate + 1e-6).floor() as usize;
+        self.frames.get(index.min(last))
+    }
+}
+
 #[derive(Debug, Clone)]
 pub struct ExportRequest {
     pub ffmpeg: PathBuf,
@@ -62,6 +122,8 @@ pub enum EditorEvent {
         count: usize,
         frame: VideoFrame,
     },
+    /// A picture's or GIF's frames for the preview.
+    Pictures { id: Id, pictures: Pictures },
     Progress {
         task: u64,
         text: String,
@@ -98,6 +160,8 @@ pub trait EditorBackend: Send + Sync {
     fn import(&self, request: ImportRequest) -> BoxFuture<Result<Asset, String>>;
     /// One small picture, or `None` if it could not be taken.
     fn thumb(&self, request: &ThumbsRequest, index: usize) -> BoxFuture<Option<VideoFrame>>;
+    /// A picture's frames, `None` if they could not be read.
+    fn pictures(&self, request: PicturesRequest) -> BoxFuture<Option<Pictures>>;
     fn export(
         &self,
         request: ExportRequest,
@@ -164,6 +228,24 @@ impl EditorService {
                         frame,
                     }));
                 }
+            }
+        });
+    }
+
+    pub fn pictures(&mut self, request: PicturesRequest) {
+        let (backend, sink, gate) = (
+            self.backend.clone(),
+            self.background.sink(),
+            self.thumbs.clone(),
+        );
+        self.spawn(async move {
+            let _turn = gate.acquire().await;
+            let id = request.id;
+            match backend.pictures(request).await {
+                Some(pictures) => {
+                    sink.send(ServiceEvent::Editor(EditorEvent::Pictures { id, pictures }));
+                }
+                None => tracing::warn!("Edit: the frames of a picture could not be read"),
             }
         });
     }
@@ -249,7 +331,7 @@ pub fn export_name(first: &Path) -> String {
 pub(crate) mod tests {
     use super::*;
     use crate::domain::editor::tests::asset;
-    use crate::domain::media::{file_name_lossy, has_audio_extension};
+    use crate::domain::media::{file_name_lossy, has_audio_extension, has_image_extension, is_gif};
 
     /// Reads any file as a 10 s video (or sound), and "exports" at once.
     /// Names containing `bad` fail.
@@ -267,6 +349,14 @@ pub(crate) mod tests {
                     asset.size = None;
                     asset.frame_rate = None;
                 }
+                if has_image_extension(&request.path) {
+                    asset.has_audio = false;
+                    asset.size = Some((400, 200));
+                    (asset.kind, asset.duration) = match is_gif(&request.path) {
+                        true => (AssetKind::Gif, 2.0),
+                        false => (AssetKind::Image, 0.0),
+                    };
+                }
                 Ok(Asset {
                     path: request.path,
                     name,
@@ -280,6 +370,21 @@ pub(crate) mod tests {
                     width: 1,
                     height: 1,
                     rgba: vec![9, 9, 9, 255],
+                })
+            })
+        }
+        fn pictures(&self, request: PicturesRequest) -> BoxFuture<Option<Pictures>> {
+            Box::pin(async move {
+                let (rate, count) = request.frames();
+                Some(Pictures {
+                    rate,
+                    frames: (0..count)
+                        .map(|n| VideoFrame {
+                            width: 1,
+                            height: 1,
+                            rgba: vec![n as u8, 0, 0, 255],
+                        })
+                        .collect(),
                 })
             })
         }
@@ -300,6 +405,38 @@ pub(crate) mod tests {
         assert_eq!(export_name(Path::new("/v/my clip.mkv")), "my clip_edit.mp4");
         assert_eq!(export_name(Path::new("a_edit.mp4")), "a_edit.mp4");
         assert!(export_name(Path::new(&"x".repeat(250))).len() < 80);
+    }
+
+    #[test]
+    fn pictures_are_read_small_and_gifs_at_a_steady_rate() {
+        let mut request = PicturesRequest {
+            id: 1,
+            path: "a.png".into(),
+            ffmpeg: "ffmpeg".into(),
+            kind: AssetKind::Image,
+            duration: 0.0,
+            size: (1920, 1080),
+        };
+        assert_eq!(request.shown_size(), (480, 270));
+        assert_eq!(request.frames(), (1.0, 1));
+        request.size = (101, 51);
+        assert_eq!(request.shown_size(), (100, 50), "never larger, always even");
+        request.kind = AssetKind::Gif;
+        request.duration = 2.0;
+        assert_eq!(request.frames(), (15.0, 30));
+        request.duration = 60.0;
+        assert_eq!(request.frames(), (2.5, GIF_FRAMES));
+        let frame = |n: u8| VideoFrame {
+            width: 1,
+            height: 1,
+            rgba: vec![n],
+        };
+        let pictures = Pictures {
+            rate: 10.0,
+            frames: vec![frame(0), frame(1), frame(2)],
+        };
+        assert_eq!(pictures.at(0.15).map(|f| f.rgba[0]), Some(1));
+        assert_eq!(pictures.at(9.0).map(|f| f.rgba[0]), Some(2));
     }
 
     #[test]

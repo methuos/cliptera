@@ -41,7 +41,9 @@ component AssetCard inherits Rectangle {
 
     height: 48px;
     border-radius: Theme.radius-sm;
-    background: touch.has-hover || add.hovered || remove.hovered ? Theme.surface-raised : transparent;
+    // Over one of its buttons, too.
+    property <bool> top-hovered;
+    background: touch.has-hover || add.hovered || remove.hovered || self.top-hovered ? Theme.surface-raised : transparent;
 
     touch := TouchArea {
         double-clicked => { EditUi.place(root.asset.id); }
@@ -62,7 +64,7 @@ component AssetCard inherits Rectangle {
                 image-fit: cover;
             }
             if !root.asset.has-picture: Icon {
-                source: root.asset.audio ? Icons.music : Icons.file-video;
+                source: root.asset.audio ? Icons.music : root.asset.still ? Icons.image : Icons.file-video;
                 tint: #c9c9d4;
                 size: 16px;
             }
@@ -108,13 +110,26 @@ component AssetCard inherits Rectangle {
                 clicked => { EditUi.remove-asset(root.asset.id); }
             }
         }
+        // A video goes on the timeline or on top of it; a picture only on
+        // top, with its +.
+        if !root.asset.audio && !root.asset.still: VerticalLayout {
+            alignment: center;
+            SmallButton {
+                icon: Icons.layers;
+                label: @tr("Put {} on top of the video", root.asset.name);
+                enabled: !root.asset.missing && EditUi.clips.length > 0;
+                changed hovered => { root.top-hovered = self.hovered; }
+                clicked => { EditUi.place-layer(root.asset.id); }
+            }
+        }
         VerticalLayout {
             alignment: center;
             add := SmallButton {
-                icon: Icons.plus;
+                icon: root.asset.still ? Icons.layers : Icons.plus;
                 label: root.asset.audio ? @tr("Use {} as music", root.asset.name)
+                    : root.asset.still ? @tr("Put {} on top of the video", root.asset.name)
                     : @tr("Add {} to the timeline", root.asset.name);
-                enabled: !root.asset.missing;
+                enabled: !root.asset.missing && (!root.asset.still || EditUi.clips.length > 0);
                 clicked => { EditUi.place(root.asset.id); }
             }
         }
@@ -128,7 +143,8 @@ component MediaPanel inherits Panel {
         HorizontalLayout {
             spacing: 6px;
             ToneButton {
-                text: @tr("Add video");
+                text: @tr("Add media");
+                accessible-label: @tr("Add videos, pictures or GIFs");
                 icon: Icons.plus;
                 tone: Theme.mode-edit;
                 button-height: 30px;
@@ -278,7 +294,7 @@ export component EditPage inherits VerticalLayout {
         Command { icon: Icons.trash; text: @tr("Delete"); label: @tr("Delete (Del)"); command: delete; enabled: EditUi.kind != EditKind.none; }
         Command {
             icon: Icons.copy; text: @tr("Copy"); label: @tr("Duplicate (Ctrl+D)"); command: duplicate;
-            enabled: EditUi.kind == EditKind.clip || EditUi.kind == EditKind.text;
+            enabled: EditUi.kind == EditKind.clip || EditUi.kind == EditKind.text || EditUi.kind == EditKind.layer;
         }
         Command {
             icon: Icons.left; command: nudge-left;
@@ -291,6 +307,13 @@ export component EditPage inherits VerticalLayout {
             enabled: EditUi.kind == EditKind.clip || EditUi.kind == EditKind.moment;
         }
         Command { icon: Icons.text; text: @tr("Text"); label: @tr("Add text"); command: add-text; enabled: EditUi.total > 0; }
+        ToolButton {
+            icon: Icons.layers;
+            text: @tr("On top");
+            label: @tr("Put a video, picture or GIF on top of the video");
+            enabled: EditUi.total > 0;
+            clicked => { EditUi.add-layers(); }
+        }
         ToolButton { icon: Icons.music; text: @tr("Music"); label: @tr("Choose music"); clicked => { EditUi.add-music(); } }
         // The hook is made in its row under the video; this plays it.
         ToolButton {

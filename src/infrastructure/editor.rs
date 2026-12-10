@@ -13,12 +13,13 @@ use super::output::{self, OutputWorkspace};
 use super::process::{self, ProcessSpec};
 use super::session;
 use crate::domain::editor::{
-    texts_ass, Asset, EditClip, EditProject, Entrance, MIN_LENGTH, MUSIC_FADE,
+    texts_ass, Asset, AssetKind, EditClip, EditProject, Entrance, Layer, MIN_LENGTH, MUSIC_FADE,
 };
-use crate::domain::media::{file_name_lossy, Rational};
+use crate::domain::media::{file_name_lossy, has_image_extension, is_gif, Rational};
 use crate::services::background::BoxFuture;
 use crate::services::editor::{
-    EditorBackend, ExportReporter, ExportRequest, ImportRequest, MediaKeeper, ThumbsRequest,
+    EditorBackend, ExportReporter, ExportRequest, ImportRequest, MediaKeeper, Pictures,
+    PicturesRequest, ThumbsRequest,
 };
 use crate::services::playback::VideoFrame;
 
@@ -39,6 +40,10 @@ impl EditorBackend for Editor {
     fn thumb(&self, request: &ThumbsRequest, index: usize) -> BoxFuture<Option<VideoFrame>> {
         let request = request.clone();
         Box::pin(async move { thumb(&request, index).await })
+    }
+
+    fn pictures(&self, request: PicturesRequest) -> BoxFuture<Option<Pictures>> {
+        Box::pin(async move { pictures(&request).await })
     }
 
     fn export(
@@ -83,6 +88,9 @@ pub async fn import(request: &ImportRequest) -> Result<Asset, String> {
     {
         return Err("not a file".into());
     }
+    if has_image_extension(&request.path) {
+        return picture(request).await;
+    }
     let media = output::probe(&request.ffprobe, &request.path).await?;
     let duration = media
         .duration
@@ -101,9 +109,78 @@ pub async fn import(request: &ImportRequest) -> Result<Asset, String> {
         path: request.path.clone(),
         name: file_name_lossy(&request.path),
         duration,
+        kind: AssetKind::Video,
         size,
         frame_rate: media.frame_rate().filter(|_| size.is_some()),
         has_audio: media.has_audio(),
+        kept: None,
+    })
+}
+
+#[derive(Deserialize)]
+struct PictureProbe {
+    #[serde(default)]
+    streams: Vec<PictureStream>,
+    format: Option<PictureFormat>,
+}
+#[derive(Deserialize)]
+struct PictureStream {
+    width: Option<u32>,
+    height: Option<u32>,
+    avg_frame_rate: Option<String>,
+}
+#[derive(Deserialize)]
+struct PictureFormat {
+    duration: Option<String>,
+}
+
+/// A picture, or a GIF, which moves: what goes on top of the video.
+async fn picture(request: &ImportRequest) -> Result<Asset, String> {
+    let spec = ProcessSpec::new(&request.ffprobe)
+        .args(["-v", "error", "-select_streams", "v:0", "-show_entries"])
+        .arg("stream=width,height,avg_frame_rate:format=duration")
+        .args(["-of", "json"])
+        .arg(&request.path);
+    let out = process::run(&spec, Duration::from_secs(30))
+        .await
+        .map_err(|e| e.to_string())?;
+    let probe: PictureProbe = serde_json::from_slice(&out.stdout)
+        .ok()
+        .filter(|_| out.status.success())
+        .ok_or("it is not a picture")?;
+    let stream = probe
+        .streams
+        .into_iter()
+        .next()
+        .ok_or("it is not a picture")?;
+    let size = stream
+        .width
+        .zip(stream.height)
+        .filter(|(w, h)| *w > 0 && *h > 0)
+        .ok_or("it is not a picture")?;
+    let duration = probe
+        .format
+        .and_then(|f| f.duration)
+        .and_then(|d| d.parse::<f64>().ok())
+        .filter(|d| d.is_finite() && *d >= MIN_LENGTH);
+    // A GIF of one picture is still.
+    let (kind, duration) = match duration {
+        Some(duration) if is_gif(&request.path) => (AssetKind::Gif, duration),
+        _ => (AssetKind::Image, 0.0),
+    };
+    let frame_rate = stream
+        .avg_frame_rate
+        .and_then(|rate| Rational::parse(&rate))
+        .filter(|rate| kind == AssetKind::Gif && (1.0..=120.0).contains(&rate.as_f64()));
+    Ok(Asset {
+        id: request.id,
+        path: request.path.clone(),
+        name: file_name_lossy(&request.path),
+        duration,
+        kind,
+        size: Some(size),
+        frame_rate,
+        has_audio: false,
         kept: None,
     })
 }
@@ -160,6 +237,38 @@ pub async fn thumb(request: &ThumbsRequest, index: usize) -> Option<VideoFrame> 
     })
 }
 
+/// A picture's frames for the preview, see-through where it is: one, or a
+/// GIF's at a steady rate.
+pub async fn pictures(request: &PicturesRequest) -> Option<Pictures> {
+    let (w, h) = request.shown_size();
+    let (rate, count) = request.frames();
+    let filter = match request.kind {
+        AssetKind::Gif => format!("fps={rate:.6},scale={w}:{h}"),
+        _ => format!("scale={w}:{h}"),
+    };
+    let spec = ffmpeg(&request.ffmpeg)
+        .arg("-i")
+        .arg(&request.path)
+        .args(["-map", "0:v:0", "-frames:v", &count.to_string(), "-vf"])
+        .arg(filter)
+        .args(["-pix_fmt", "rgba", "-f", "rawvideo", "pipe:1"]);
+    let out = process::run(&spec, THUMB_TIMEOUT).await.ok()?;
+    let size = (w * h * 4) as usize;
+    if !out.status.success() || out.stdout.len() < size {
+        return None;
+    }
+    let frames = out
+        .stdout
+        .chunks_exact(size)
+        .map(|rgba| VideoFrame {
+            width: w,
+            height: h,
+            rgba: rgba.to_vec(),
+        })
+        .collect();
+    Some(Pictures { rate, frames })
+}
+
 /// Seconds that sum up without drift: each clip gets the whole frames between
 /// where it starts and where it ends.
 struct Piece<'a> {
@@ -179,6 +288,44 @@ impl Piece<'_> {
             ((start * rate.as_f64()).round() - 0.1).max(0.0) / rate.as_f64()
         })
     }
+}
+
+/// A layer's share of one part of the export.
+struct PartLayer<'a> {
+    layer: &'a Layer,
+    asset: &'a Asset,
+    /// Where it starts in the part, and how long it shows there.
+    offset: f64,
+    length: f64,
+    /// Where in its file that share begins.
+    file_at: f64,
+}
+
+/// The layers shown within `from..to` of the export, lowest first.
+fn part_layers<'a>(
+    project: &'a EditProject,
+    layers: &'a [Layer],
+    (from, to): (f64, f64),
+    frame: f64,
+) -> Vec<PartLayer<'a>> {
+    layers
+        .iter()
+        .filter_map(|layer| {
+            let asset = project.asset(layer.asset).filter(|a| a.has_video())?;
+            let (a, b) = (layer.start.max(from), layer.end.min(to));
+            // Less than a frame shows nothing.
+            if b - a < frame {
+                return None;
+            }
+            Some(PartLayer {
+                layer,
+                asset,
+                offset: a - from,
+                length: b - a,
+                file_at: layer.file_time(a, asset),
+            })
+        })
+        .collect()
 }
 
 pub async fn export(
@@ -214,6 +361,17 @@ pub async fn export(
     }
     if pieces.is_empty() {
         return Err("Put a video on the timeline first".into());
+    }
+    for layer in &exported.layers {
+        let asset = project
+            .asset(layer.asset)
+            .ok_or("A file on top of the video is not in the project")?;
+        if !tokio::fs::metadata(asset.file())
+            .await
+            .is_ok_and(|m| m.is_file())
+        {
+            return Err(format!("{} was deleted", asset.name));
+        }
     }
     let music = match &timeline.music {
         Some(music) => {
@@ -274,8 +432,23 @@ pub async fn export(
                     .arg("-i")
                     .arg(piece.asset.file());
             }
+            let layers = part_layers(project, &exported.layers, shown, 1.0 / fps);
+            for layer in &layers {
+                let enough = seconds(layer.length + 0.5);
+                spec = match layer.asset.kind {
+                    AssetKind::Video => spec.args(["-ss", &seconds(layer.file_at)]),
+                    // Repeated as long as it is shown.
+                    AssetKind::Gif => spec
+                        .args(["-stream_loop", "-1"])
+                        .args(["-ss", &seconds(layer.file_at)]),
+                    AssetKind::Image => spec.args(["-loop", "1", "-framerate", &rate.ratio()]),
+                }
+                .args(["-t", &enough])
+                .arg("-i")
+                .arg(layer.asset.file());
+            }
             let name = format!("part{n}.mkv");
-            let mut filters = graph(project, part, rate, canvas, texts.as_deref());
+            let mut filters = graph(project, part, &layers, rate, canvas, texts.as_deref());
             let video = encoder.finish_graph(&mut filters);
             let spec = spec
                 .arg("-filter_complex")
@@ -366,10 +539,12 @@ pub async fn export(
     }
 }
 
-/// Cuts, shapes and joins one part's clips and draws its texts.
+/// Cuts, shapes and joins one part's clips, puts its layers on top, then
+/// draws its texts.
 fn graph(
     project: &EditProject,
     part: &[Piece],
+    layers: &[PartLayer],
     rate: Rational,
     canvas: (u32, u32),
     texts: Option<&Path>,
@@ -434,20 +609,61 @@ fn graph(
         }
         joined.push_str(&format!("[v{i}][a{i}]"));
     }
-    let (video, draw) = match texts {
+    let mut on_top = String::new();
+    let mut video = String::from("cv");
+    let mut sounds = Vec::new();
+    for (k, share) in layers.iter().enumerate() {
+        let input = part.len() + k;
+        let layer = share.layer;
+        let (x, y, w, h) = layer.frame(share.asset.size.unwrap_or(canvas), canvas);
+        let length = share.length;
+        on_top.push_str(&format!(
+            ";[{input}:v:0]trim=duration={length:.6},setpts=PTS-STARTPTS,fps={fps},\
+             scale={w}:{h},setsar=1,format=rgba"
+        ));
+        if layer.opacity < 1.0 {
+            on_top.push_str(&format!(
+                ",colorchannelmixer=aa={:.3}",
+                layer.opacity.max(0.0)
+            ));
+        }
+        // Waits for its time; once over, the video goes on without it.
+        on_top.push_str(&format!(
+            ",setpts=PTS+{:.6}/TB[l{k}];[{video}][l{k}]overlay=x={x}:y={y}:eof_action=pass[o{k}]",
+            share.offset
+        ));
+        video = format!("o{k}");
+        if share.asset.has_audio && share.asset.kind == AssetKind::Video && layer.volume > 0.0 {
+            on_top.push_str(&format!(
+                ";[{input}:a:0]aresample=async=1:first_pts=0,volume={:.3},\
+                 aformat=sample_fmts=fltp:sample_rates=48000:channel_layouts=stereo,\
+                 atrim=duration={length:.6},asetpts=PTS-STARTPTS,\
+                 adelay=delays={:.0}:all=1[s{k}]",
+                layer.volume,
+                share.offset * 1000.0
+            ));
+            sounds.push(format!("[s{k}]"));
+        }
+    }
+    let draw = match texts {
         // The fonts lie beside the document.
-        Some(path) => (
-            "[j]",
-            format!(
-                ";[j]ass=filename={}:fontsdir={}[v]",
-                filter_path(path),
-                filter_path(path.parent().unwrap_or(Path::new(".")))
-            ),
+        Some(path) => format!(
+            ";[{video}]ass=filename={}:fontsdir={}[v]",
+            filter_path(path),
+            filter_path(path.parent().unwrap_or(Path::new(".")))
         ),
-        None => ("[v]", String::new()),
+        None => format!(";[{video}]null[v]"),
+    };
+    let sound = match sounds.len() {
+        0 => ";[ca]anull[a]".to_owned(),
+        n => format!(
+            ";[ca]{}amix=inputs={}:duration=first:normalize=0[a]",
+            sounds.concat(),
+            n + 1
+        ),
     };
     format!(
-        "{graph}{joined}concat=n={}:v=1:a=1{video}[a]{draw}",
+        "{graph}{joined}concat=n={}:v=1:a=1[cv][ca]{on_top}{draw}{sound}",
         part.len()
     )
 }
@@ -558,7 +774,7 @@ mod tests {
                 entrance: *entrance,
             })
             .collect();
-        let flash = graph(&project, &pieces, rate, (1920, 1080), None);
+        let flash = graph(&project, &pieces, &[], rate, (1920, 1080), None);
         // The second moment and the video; the first catches the eye at once.
         assert_eq!(
             flash

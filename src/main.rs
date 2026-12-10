@@ -354,9 +354,14 @@ fn editor_parts(background: Background, links: Option<PathBuf>) -> EditorParts {
                 .map_err(|err| tracing::warn!("Music cannot be previewed: {err}"))
                 .ok()
                 .map(|player| Box::new(player) as Box<dyn PlaybackBackend>);
+            let layers = sink.clone();
             Ok(EditPlayers {
                 preview: Box::new(MpvPlayer::for_editing(sink.clone())?),
                 music,
+                layer: Some(Box::new(move || {
+                    MpvPlayer::for_layer(layers.clone())
+                        .map(|player| Box::new(player) as Box<dyn PlaybackBackend>)
+                })),
             })
         }),
     )

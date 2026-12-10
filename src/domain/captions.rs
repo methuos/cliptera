@@ -14,11 +14,36 @@ pub enum CaptionStyle {
     Bold,
     /// The word being spoken is coloured.
     Karaoke,
+    /// Short, loud lines: the word being spoken is coloured and pops out
+    /// larger.
+    Pop,
+    /// One large word at a time, each popping in as it is said.
+    Word,
+    /// Glowing letters; each word lights up as it is said.
+    Neon,
 }
 
 impl CaptionStyle {
-    pub const ALL: [Self; 3] = [Self::Clean, Self::Bold, Self::Karaoke];
+    pub const ALL: [Self; 6] = [
+        Self::Clean,
+        Self::Bold,
+        Self::Karaoke,
+        Self::Pop,
+        Self::Word,
+        Self::Neon,
+    ];
+
+    /// Each word has a moment of its own as it is said.
+    fn word_by_word(self) -> bool {
+        matches!(self, Self::Karaoke | Self::Pop | Self::Neon)
+    }
 }
+
+/// Neon's glow when no colour is chosen for the letters: pink.
+const NEON: u32 = 0xFF2BD6;
+
+/// How see-through Neon's haze is, as ASS writes it (0 solid, 255 clear).
+const GLOW: u8 = 0x20;
 
 /// What is behind the subtitles.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Default, Serialize, Deserialize)]
@@ -64,6 +89,7 @@ impl CaptionBackground {
                 said: "&H2CE5FF&".into(),
                 back: "&H00000000",
                 shadow: "&H96000000",
+                glow: None,
             },
             // A little of the video shows through the dark box.
             Self::Dark => Colours {
@@ -71,12 +97,14 @@ impl CaptionBackground {
                 said: "&H2CE5FF&".into(),
                 back: "&H26000000",
                 shadow: "&H00000000",
+                glow: None,
             },
             Self::Light => Colours {
                 text: "&H00141414".into(),
                 said: "&HD9286D&".into(),
                 back: "&H00FFFFFF",
                 shadow: "&H00000000",
+                glow: None,
             },
         }
     }
@@ -88,6 +116,8 @@ struct Colours {
     said: String,
     back: &'static str,
     shadow: &'static str,
+    /// Neon's glow, in place of the outline or box.
+    glow: Option<String>,
 }
 
 /// How subtitles look: Settings → Convey.
@@ -177,6 +207,11 @@ pub fn ass(
             words: 5,
             chars: 24,
         },
+        (CaptionStyle::Pop, _) => Limits {
+            words: 3,
+            chars: 16,
+        },
+        (CaptionStyle::Word, _) => Limits { words: 1, chars: 1 },
         _ => Limits {
             words: 4,
             chars: 20,
@@ -189,9 +224,20 @@ pub fn ass(
     let px = |v: f64| (v * unit).round().max(1.0) as u32;
     let (size, outline) = match style {
         CaptionStyle::Clean => (70.0, 5.0),
+        CaptionStyle::Neon => (84.0, 4.0),
+        CaptionStyle::Word => (124.0, 10.0),
         _ => (98.0, 8.0),
     };
-    let colours = look.background.colours(look.color);
+    let mut colours = look.background.colours(look.color);
+    // Neon glows on its own, in the colour chosen for the letters, around
+    // white ones; it has no box.
+    let neon = style == CaptionStyle::Neon;
+    if neon {
+        let rgb = look.color.unwrap_or(NEON) & 0xFF_FFFF;
+        let (r, g, b) = (rgb >> 16 & 0xFF, rgb >> 8 & 0xFF, rgb & 0xFF);
+        colours.text = "&H00FFFFFF".into();
+        colours.glow = Some(format!("&H00{b:02X}{g:02X}{r:02X}"));
+    }
     let mut free = 0.0;
     for (i, line) in lines.iter().enumerate() {
         let next = lines.get(i + 1).and_then(|l| l.first()).map(|w| w.start);
@@ -203,9 +249,14 @@ pub fn ass(
         let said: String = line.iter().map(|w| w.text.as_str()).collect();
         let face = look.fonts.face_for(&said);
         let mark = format!(
-            "{{\\fn{}\\fs{:.0}}}{}",
+            "{{\\fn{}\\fs{:.0}{}}}{}",
             face.family,
             face.ass_size(size * unit),
+            if neon {
+                format!("\\blur{}", px(2.0))
+            } else {
+                String::new()
+            },
             if right_to_left { RIGHT_TO_LEFT } else { "" }
         );
         let paint = Paint {
@@ -218,11 +269,41 @@ pub fn ass(
     if events.is_empty() {
         return None;
     }
+    if neon {
+        // A haze of the colour behind each caption, its letters and their
+        // thin coloured edge sharp over it. The haze has no letters. Its tags
+        // end the caption's first block: after the letters' own blur, which
+        // would otherwise be the one used.
+        let glow = format!(
+            "\\1a&HFF&\\3a&H{GLOW:02X}&\\bord{}\\blur{}",
+            px(outline * 3.5),
+            px(14.0)
+        );
+        events = events
+            .lines()
+            .map(|line| {
+                let (head, text) = line.split_once(",,0,0,0,,").unwrap_or((line, ""));
+                let over = head.replacen("Dialogue: 0,", "Dialogue: 1,", 1);
+                let haze = match text.find('}') {
+                    Some(end) if text.starts_with('{') => {
+                        format!("{}{glow}{}", &text[..end], &text[end..])
+                    }
+                    _ => format!("{{{glow}}}{text}"),
+                };
+                let haze = haze
+                    .replace("\\alpha&H80&", "\\3a&HC0&")
+                    .replace("\\alpha&H00&", &format!("\\3a&H{GLOW:02X}&"));
+                format!("{head},,0,0,0,,{haze}\n{over},,0,0,0,,{text}\n")
+            })
+            .collect();
+    }
     // A box is drawn around each row, padded; it casts no shadow.
-    let (border_style, border, shadow) = match look.background {
-        CaptionBackground::None => (1, px(outline), 2),
+    let (border_style, border, shadow) = match (&colours.glow, look.background) {
+        (Some(_), _) => (1, px(outline), 0),
+        (None, CaptionBackground::None) => (1, px(outline), 2),
         _ => (3, px(size * 0.2), 0),
     };
+    let back = colours.glow.as_deref().unwrap_or(colours.back);
     let font = look.fonts.latin.face().family;
     // Portrait players cover the bottom with their own controls.
     let bottom = if portrait {
@@ -243,7 +324,7 @@ pub fn ass(
          [Events]\nFormat: Layer, Start, End, Style, Name, MarginL, MarginR, MarginV, Effect, Text\n{events}",
         px(size),
         colours.text,
-        colours.back,
+        back,
         colours.shadow,
         m = px(80.0),
     ))
@@ -490,14 +571,24 @@ fn caption_events(
         }
     }
     let finish = finish.max(start);
-    if style != CaptionStyle::Karaoke {
+    if !style.word_by_word() {
         let text = text.join(" ");
         if !text.trim().is_empty() {
-            let text = format!("{{\\fad(60,60)}}{mark}{text}");
+            // One word at a time pops in, from smaller to a little larger
+            // and back.
+            let entrance = match style {
+                CaptionStyle::Word => {
+                    "\\fad(40,0)\\fscx70\\fscy70\\t(0,110,\\fscx108\\fscy108)\\t(110,190,\\fscx100\\fscy100)"
+                }
+                _ => "\\fad(60,60)",
+            };
+            let text = format!("{{{entrance}}}{mark}{text}");
             event(out, "Caption", start, finish, &text);
         }
         return finish;
     }
+    // The letters' colour, as \\c writes it: no alpha.
+    let back = format!("&H{}&", &paint.text[4..]);
     for (i, word) in line.iter().enumerate() {
         // Each state lasts until the next word so the line never blinks.
         let from = if i == 0 { start } else { word.start.max(start) };
@@ -505,14 +596,18 @@ fn caption_events(
         let coloured: Vec<String> = text
             .iter()
             .enumerate()
-            .map(|(j, t)| {
-                if i == j {
-                    // The letters' colour, as \\c writes it: no alpha.
-                    let back = format!("&H{}&", &paint.text[4..]);
-                    format!("{{\\c{}}}{t}{{\\c{back}}}", paint.said)
-                } else {
-                    t.clone()
-                }
+            .map(|(j, t)| match style {
+                // Lit once said; dim until then.
+                CaptionStyle::Neon if j > i => format!("{{\\alpha&H80&}}{t}{{\\alpha&H00&}}"),
+                CaptionStyle::Neon => t.clone(),
+                // Grows as it is said, then stays a little larger.
+                CaptionStyle::Pop if i == j => format!(
+                    "{{\\c{}\\t(0,90,\\fscx120\\fscy120)\\t(90,180,\\fscx112\\fscy112)}}{t}\
+                     {{\\c{back}\\fscx100\\fscy100}}",
+                    paint.said
+                ),
+                _ if i == j => format!("{{\\c{}}}{t}{{\\c{back}}}", paint.said),
+                _ => t.clone(),
             })
             .collect();
         let text = format!("{mark}{}", coloured.join(" "));
@@ -633,6 +728,94 @@ mod tests {
     const TALL: (u32, u32) = (1080, 1920);
 
     #[test]
+    fn one_word_shows_each_word_by_itself_popping_in() {
+        let doc = ass(&spoken("so wait for it"), CaptionStyle::Word, LOOK, TALL).unwrap();
+        let events: Vec<&str> = doc
+            .lines()
+            .filter(|l| l.starts_with("Dialogue: "))
+            .collect();
+        assert_eq!(events.len(), 4);
+        for (event, said) in events.iter().zip(["SO", "WAIT", "FOR", "IT"]) {
+            assert!(event.contains("\\fscx70\\fscy70\\t(0,110,"), "{event}");
+            assert!(event.ends_with(said), "{event}");
+        }
+        // Larger than Bold.
+        assert!(
+            doc.contains("Style: Caption,Montserrat ExtraBold,124,"),
+            "{doc}"
+        );
+    }
+
+    #[test]
+    fn pop_colours_and_grows_the_word_being_said_on_short_lines() {
+        let doc = ass(
+            &spoken("this is the best moment ever"),
+            CaptionStyle::Pop,
+            LOOK,
+            TALL,
+        );
+        let doc = doc.unwrap();
+        let events: Vec<&str> = doc
+            .lines()
+            .filter(|l| l.starts_with("Dialogue: "))
+            .collect();
+        // Six words, three a line at most, one event a word.
+        assert_eq!(events.len(), 6);
+        assert!(events[0].contains("{\\c&H2CE5FF&\\t(0,90,\\fscx120\\fscy120)"));
+        assert!(events[0].contains("THIS{\\c&HFFFFFF&\\fscx100\\fscy100} IS"));
+        let said = lines("this is the best moment ever", CaptionStyle::Pop, TALL);
+        assert!(said.iter().all(|l| !l.contains("BEST MOMENT EVER THIS")));
+    }
+
+    #[test]
+    fn neon_glows_in_the_chosen_colour_and_lights_words_as_they_are_said() {
+        let doc = ass(&spoken("light it up"), CaptionStyle::Neon, LOOK, TALL).unwrap();
+        // White letters, a pink outline blurred into a glow, no shadow.
+        assert!(
+            doc.contains("Caption,Montserrat ExtraBold,84,&H00FFFFFF,&H000000FF,&H00D62BFF,"),
+            "{doc}"
+        );
+        assert!(doc.contains(",1,4,0,2,"), "{doc}");
+        // Each caption twice: its glow below, its letters above.
+        let glows: Vec<&str> = doc
+            .lines()
+            .filter(|l| l.starts_with("Dialogue: 0,"))
+            .collect();
+        let events: Vec<&str> = doc
+            .lines()
+            .filter(|l| l.starts_with("Dialogue: 1,"))
+            .collect();
+        assert_eq!((glows.len(), events.len()), (3, 3));
+        // The haze's tags come after the letters' blur: its own is the one
+        // used.
+        let haze = "\\blur2\\1a&HFF&\\3a&H20&\\bord14\\blur14}";
+        assert!(
+            glows
+                .iter()
+                .all(|l| l.contains(haze) && !l.contains("\\alpha")),
+            "{doc}"
+        );
+        assert!(events
+            .iter()
+            .all(|l| !l.contains("\\bord") && l.contains("\\blur2")));
+        // Words not yet said are dim; said ones lit.
+        let dim = |word: &str| format!("{{\\alpha&H80&}}{word}{{\\alpha&H00&}}");
+        assert!(events[0].ends_with(&format!("LIGHT {} {}", dim("IT"), dim("UP"))));
+        assert!(events[2].ends_with("LIGHT IT UP"));
+        // A box chosen in Settings gives way to the glow; a colour chosen
+        // there is the glow's.
+        let look = CaptionLook {
+            background: CaptionBackground::Light,
+            color: Some(0x22D3EE),
+            ..LOOK
+        };
+        let doc = ass(&spoken("light it up"), CaptionStyle::Neon, look, TALL).unwrap();
+        assert!(
+            doc.contains("&H00FFFFFF,&H000000FF,&H00EED322,&H00000000,0,0,0,0,100,100,0,0,1,4,0,")
+        );
+    }
+
+    #[test]
     fn a_line_of_the_real_words_is_shown_whole() {
         let said = |text: &str, from: f64| -> Vec<Word> {
             let mut words: Vec<Word> = text
@@ -750,7 +933,11 @@ mod tests {
                 .map(|line| line.contains(RIGHT_TO_LEFT))
                 .collect()
         };
-        for style in CaptionStyle::ALL {
+        // One word at a time has no sentence to read in either direction.
+        for style in CaptionStyle::ALL
+            .into_iter()
+            .filter(|s| *s != CaptionStyle::Word)
+        {
             let arabic = marked("okay يا شباب شوفوا هذا. Let's go!", style);
             assert!(arabic[0], "{style:?}");
             assert!(!arabic[arabic.len() - 1], "{style:?}: an English line");

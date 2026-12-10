@@ -225,17 +225,6 @@ component CamChip inherits Rectangle {
     }
 }
 
-// A round handle on a corner of the box being worked on.
-component Knob inherits Rectangle {
-    in property <color> tone;
-    width: 10px;
-    height: 10px;
-    border-radius: 5px;
-    background: #ffffff;
-    border-width: 2px;
-    border-color: root.tone;
-}
-
 // The video, with a box for each webcam. Pressing a box selects it and
 // dragging moves it; the selected one resizes by its corners. Dragging where
 // there is no box draws the selected webcam's box anew.
@@ -293,19 +282,15 @@ component CamPicker inherits Rectangle {
         y: self.r.y * root.height;
         width: self.r.width * root.width;
         height: self.r.height * root.height;
-        background: self.tone.transparentize(self.selected ? 0.8 : 0.9);
-        border-width: self.selected ? 2px : 1px;
-        border-color: self.selected ? self.tone : self.tone.transparentize(0.25);
+        // Only a tint and its number: no edges or corners. The pointer turns
+        // into arrows over a corner. The selected one is tinted more.
+        background: self.tone.transparentize(self.selected ? 0.72 : 0.86);
 
         CamBadge {
             x: 3px;
             y: 3px;
             number: i + 1;
         }
-        if crop-box.selected: Knob { x: -5px; y: -5px; tone: crop-box.tone; }
-        if crop-box.selected: Knob { x: crop-box.width - 5px; y: -5px; tone: crop-box.tone; }
-        if crop-box.selected: Knob { x: -5px; y: crop-box.height - 5px; tone: crop-box.tone; }
-        if crop-box.selected: Knob { x: crop-box.width - 5px; y: crop-box.height - 5px; tone: crop-box.tone; }
     }
 
     // One area for everything, so dragging never depends on an element that
@@ -401,10 +386,6 @@ component FrameCanvas inherits Rectangle {
     // One pixel of the frame.
     property <length> unit: root.width / 1080;
     property <StudioRectView> game: root.dragging == -1 ? root.draft.place : UiState.studio-gameplay;
-    property <StudioRectView> chosen: root.selected == -1 ? root.game
-        : root.dragging == root.selected ? root.draft.place
-        : UiState.studio-cams[root.selected].place;
-    property <color> chosen-tone: root.selected == -1 ? #ffffff : CamTone.tones[mod(root.selected, 4)];
 
     background: #000000;
     border-radius: Theme.radius;
@@ -477,31 +458,14 @@ component FrameCanvas inherits Rectangle {
         }
     }
 
-    // Outlines over everything, so a covered box still shows where it is.
-    for cam[i] in UiState.studio-cams: Rectangle {
+    // Each webcam's number over everything, so a covered one still shows
+    // where it is. No edges or corners are drawn: the frame looks as it is
+    // saved, and the pointer turns into arrows over a corner.
+    for cam[i] in UiState.studio-cams: CamBadge {
         property <StudioRectView> p: root.dragging == i ? root.draft.place : cam.place;
-        x: self.p.x * root.width;
-        y: self.p.y * root.height;
-        width: self.p.width * root.width;
-        height: self.p.height * root.height;
-        border-radius: root.rounded
-            ? Rounding.of(min(self.p.width * 1080, self.p.height * 1920)) * root.unit : 0px;
-        border-width: i == root.selected ? 2px : 1px;
-        border-color: CamTone.tones[mod(i, 4)].transparentize(i == root.selected ? 0 : 0.35);
-
-        CamBadge {
-            x: 4px;
-            y: 4px;
-            number: i + 1;
-        }
-    }
-    if root.selected == -1: Rectangle {
-        x: root.game.x * root.width;
-        y: root.game.y * root.height;
-        width: root.game.width * root.width;
-        height: root.game.height * root.height;
-        border-width: 2px;
-        border-color: #ffffff;
+        x: self.p.x * root.width + 4px;
+        y: self.p.y * root.height + 4px;
+        number: i + 1;
     }
 
     // The lines a dragged box snapped to.
@@ -520,11 +484,6 @@ component FrameCanvas inherits Rectangle {
         background: #ff3ea5;
     }
 
-    // The corners of the box being worked on.
-    Knob { x: root.chosen.x * root.width - 5px; y: root.chosen.y * root.height - 5px; tone: root.chosen-tone; }
-    Knob { x: (root.chosen.x + root.chosen.width) * root.width - 5px; y: root.chosen.y * root.height - 5px; tone: root.chosen-tone; }
-    Knob { x: root.chosen.x * root.width - 5px; y: (root.chosen.y + root.chosen.height) * root.height - 5px; tone: root.chosen-tone; }
-    Knob { x: (root.chosen.x + root.chosen.width) * root.width - 5px; y: (root.chosen.y + root.chosen.height) * root.height - 5px; tone: root.chosen-tone; }
 
     // While dragging: what and how large, in pixels of the clip.
     if root.dragging != -2 && root.drew: Rectangle {

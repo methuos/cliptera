@@ -176,6 +176,9 @@ enum Role {
     Edit,
     /// Music under the edited sequence: sound only, reports nothing.
     Music,
+    /// A video on top of the edited sequence: small frames, reports
+    /// nothing; Edit moves it along with the playhead.
+    Layer,
 }
 
 impl Role {
@@ -192,6 +195,13 @@ impl Role {
                 ("demuxer-max-bytes", "64MiB"),
                 ("demuxer-max-back-bytes", "32MiB"),
             ],
+            Self::Layer => &[
+                ("hr-seek", "yes"),
+                ("cache", "no"),
+                ("volume-max", "1000"),
+                ("demuxer-max-bytes", "32MiB"),
+                ("demuxer-max-back-bytes", "16MiB"),
+            ],
             Self::Music => &[
                 ("vid", "no"),
                 ("hr-seek", "yes"),
@@ -207,7 +217,7 @@ impl Role {
         match self {
             Self::Source => Some(ServiceEvent::Playback(event)),
             Self::Edit => Some(ServiceEvent::EditPlayback(event)),
-            Self::Music => None,
+            Self::Music | Self::Layer => None,
         }
     }
 }
@@ -346,6 +356,11 @@ impl MpvPlayer {
     /// A sound-only player for the music under the edited sequence.
     pub fn for_music(events: EventSink) -> Result<Self, PlaybackError> {
         Self::start(events, audio_output().as_deref(), Role::Music)
+    }
+
+    /// A player for a video on top of the edited sequence.
+    pub fn for_layer(events: EventSink) -> Result<Self, PlaybackError> {
+        Self::start(events, audio_output().as_deref(), Role::Layer)
     }
 
     #[cfg(test)]
@@ -1092,7 +1107,7 @@ fn render_loop(core: &Core, frames: &Frames, role: Role) {
         let size = frame_size(video.0, video.1, max);
         // The first frame arrives before its size is known; paused, there
         // would be no second one.
-        let resized = role == Role::Edit
+        let resized = matches!(role, Role::Edit | Role::Layer)
             && video.0 > 0
             && video.1 > 0
             && last_size.is_some_and(|last| last != size);

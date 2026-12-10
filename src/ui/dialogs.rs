@@ -9,7 +9,7 @@ use std::path::{Path, PathBuf};
 
 use slint::winit_030::WinitWindowAccessor;
 
-use crate::domain::media::{AUDIO_EXTENSIONS, VIDEO_EXTENSIONS};
+use crate::domain::media::{AUDIO_EXTENSIONS, IMAGE_EXTENSIONS, VIDEO_EXTENSIONS};
 
 /// Asks the user for one video file. `None` if the dialog was cancelled.
 pub async fn pick_video(parent: &slint::Window, start_dir: Option<&Path>) -> Option<PathBuf> {
@@ -33,9 +33,24 @@ pub async fn pick_video(parent: &slint::Window, start_dir: Option<&Path>) -> Opt
 
 /// Asks the user for videos to edit. Empty if the dialog was cancelled.
 pub async fn pick_videos(parent: &slint::Window) -> Vec<PathBuf> {
+    pick_media(parent, "Add media").await
+}
+
+/// Asks the user for videos, pictures or GIFs to put on top of the video.
+pub async fn pick_layers(parent: &slint::Window) -> Vec<PathBuf> {
+    pick_media(parent, "Put on top of the video").await
+}
+
+async fn pick_media(parent: &slint::Window, title: &str) -> Vec<PathBuf> {
+    let media: Vec<&str> = VIDEO_EXTENSIONS
+        .iter()
+        .chain(IMAGE_EXTENSIONS)
+        .copied()
+        .collect();
     let dialog = rfd::AsyncFileDialog::new()
-        .set_title("Add videos")
-        .add_filter("Video files", VIDEO_EXTENSIONS)
+        .set_title(title)
+        .add_filter("Videos and pictures", &media)
+        .add_filter("Pictures and GIFs", IMAGE_EXTENSIONS)
         .add_filter("All files", &["*"]);
     let dialog = match parent.with_winit_window(|window| dialog.clone().set_parent(window)) {
         Some(parented) => parented,

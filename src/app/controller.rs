@@ -9,7 +9,7 @@ mod editor;
 mod players;
 mod update;
 
-pub use editor::{EditPlayers, EditPlayersFactory, EditorParts};
+pub use editor::{EditPlayers, EditPlayersFactory, EditorParts, LayerPlayerFactory, LayerSinks};
 pub use players::PlayerFactory;
 
 use std::path::{Path, PathBuf};
@@ -2760,6 +2760,8 @@ mod tests {
         controller: AppController,
         events: ServiceEvents,
         edit_player: FakePlayer,
+        /// Every video on top's player.
+        layer_player: FakePlayer,
         _runtime: tokio::runtime::Runtime,
     }
 
@@ -2835,6 +2837,7 @@ mod tests {
             let (runtime, bg, events) = background();
             let auto_edit = Arc::new(FakeAutoEdit::with_speech());
             let edit_player = FakePlayer::default();
+            let layer_player = FakePlayer::default();
             let desktop = FakeDesktop::default();
             let controller = AppController::new(
                 SettingsService::new(store),
@@ -2844,7 +2847,7 @@ mod tests {
                 player,
                 RenderService::new(render_backend, bg.clone()),
                 AutoEditService::new(auto_edit.clone(), bg.clone()),
-                editor_parts(bg, &edit_player),
+                editor_parts(bg, &edit_player, &layer_player),
                 Box::new(desktop.clone()),
             );
             Self {
@@ -2853,6 +2856,7 @@ mod tests {
                 controller,
                 events,
                 edit_player,
+                layer_player,
                 _runtime: runtime,
             }
         }
@@ -2882,15 +2886,17 @@ mod tests {
         }
     }
 
-    fn editor_parts(bg: Background, player: &FakePlayer) -> EditorParts {
-        let player = player.clone();
+    fn editor_parts(bg: Background, player: &FakePlayer, layer: &FakePlayer) -> EditorParts {
+        let (player, layer) = (player.clone(), layer.clone());
         EditorParts::new(
             EditorService::new(Arc::new(FakeEditor), bg),
             Box::new(KeepNothing),
             Box::new(move || {
+                let layer = layer.clone();
                 Ok(EditPlayers {
                     preview: Box::new(player.clone()),
                     music: None,
+                    layer: Some(Box::new(move || Ok(Box::new(layer.clone())))),
                 })
             }),
         )

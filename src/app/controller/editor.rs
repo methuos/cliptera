@@ -1,19 +1,19 @@
 //! Edit: a small editor over its own preview player, so the source open on
 //! the other pages (and a live stream's recent footage) stays untouched.
 
-use std::collections::BTreeSet;
+use std::collections::{BTreeMap, BTreeSet};
 use std::sync::Arc;
 
 use super::*;
 use crate::app::editor::{EditAction, EditParam, EditorState, Place, Selected, MAX_UNDO, ZOOM};
 use crate::domain::editor::{
-    clean_text, EditClip, EditProject, Id, Music, TextItem, MAX_FADE, MAX_VOLUME, MIN_LENGTH,
-    MUSIC_FADE, SPEED, TEXT_COLORS, TEXT_SIZE,
+    clean_text, AssetKind, EditClip, EditProject, Id, Layer, Music, TextItem, LAYER_SIZE, MAX_FADE,
+    MAX_VOLUME, MIN_LENGTH, MUSIC_FADE, SPEED, TEXT_COLORS, TEXT_SIZE,
 };
-use crate::domain::media::has_audio_extension;
+use crate::domain::media::{has_audio_extension, has_image_extension};
 use crate::services::editor::{
     export_name, EditorEvent, EditorService, ExportRequest, ImportRequest, MediaKeeper,
-    ThumbsRequest, MAX_THUMBS,
+    PicturesRequest, ThumbsRequest, MAX_THUMBS,
 };
 use crate::services::playback::SequenceCut;
 
@@ -27,9 +27,80 @@ const SEEK_TIMEOUT: Duration = Duration::from_millis(1500);
 pub struct EditPlayers {
     pub preview: Box<dyn PlaybackBackend>,
     pub music: Option<Box<dyn PlaybackBackend>>,
+    /// Makes a player for each video on top of the video.
+    pub layer: Option<LayerPlayerFactory>,
 }
 
 pub type EditPlayersFactory = Box<dyn FnMut() -> Result<EditPlayers, PlaybackError>>;
+pub type LayerPlayerFactory = Box<dyn FnMut() -> Result<Box<dyn PlaybackBackend>, PlaybackError>>;
+/// Where the frames of the video on top with this id go.
+pub type LayerSinks = Box<dyn Fn(Id) -> FrameSink>;
+
+/// Keeps checking whether a video on top still plays in step after this.
+const LAYER_SETTLE: Duration = Duration::from_millis(800);
+/// Further apart than this, a video on top is put back in step.
+const LAYER_DRIFT: f64 = 0.25;
+
+/// The player of one video on top of the video.
+struct LayerPlayer {
+    player: Box<dyn PlaybackBackend>,
+    path: PathBuf,
+    /// Where it was last sent while still, in its file's time.
+    at: Option<f64>,
+    playing: bool,
+    gain: f64,
+    /// When it was last sent somewhere while playing.
+    sent: Option<Instant>,
+    /// What last went wrong, said once: it is synced at every frame.
+    error: Option<String>,
+}
+
+impl LayerPlayer {
+    /// Plays from `at` (its file's time), or stands still there, heard at
+    /// `gain`.
+    fn follow(&mut self, play: bool, at: f64, gain: f64) -> Result<(), PlaybackError> {
+        let seek = |player: &mut Box<dyn PlaybackBackend>, at: f64| {
+            Timecode::from_secs_f64(at.max(0.0))
+                .map_err(|e| PlaybackError::Backend(e.to_string()))
+                .and_then(|time| player.seek(time))
+        };
+        if gain != self.gain {
+            self.player.set_gain(gain)?;
+            self.gain = gain;
+        }
+        if play {
+            if !self.playing {
+                seek(&mut self.player, at)?;
+                self.player.play()?;
+                self.playing = true;
+                self.at = None;
+                self.sent = Some(Instant::now());
+                return Ok(());
+            }
+            // Back in step if it drifted, once the last move has settled.
+            let settled = self.sent.is_none_or(|sent| sent.elapsed() > LAYER_SETTLE);
+            let drift = self
+                .player
+                .standing()
+                .is_some_and(|s| (s.position.as_secs_f64() - at).abs() > LAYER_DRIFT);
+            if settled && drift {
+                seek(&mut self.player, at)?;
+                self.sent = Some(Instant::now());
+            }
+            return Ok(());
+        }
+        if self.playing {
+            self.player.pause()?;
+            self.playing = false;
+            self.at = None;
+        }
+        if self.at.is_none_or(|was| (was - at).abs() > 1e-4) {
+            seek(&mut self.player, at)?;
+            self.at = Some(at);
+        }
+        Ok(())
+    }
+}
 
 /// What the preview player was last told.
 #[derive(Debug, Clone, PartialEq)]
@@ -72,6 +143,11 @@ pub struct EditorParts {
     music: Option<PathBuf>,
     last_error: Option<String>,
     tag: Option<Tag>,
+    /// The videos on top, each with its own player.
+    layers: BTreeMap<Id, LayerPlayer>,
+    layer_sinks: Option<LayerSinks>,
+    /// Pictures whose frames were asked for.
+    pictures_asked: BTreeSet<Id>,
     /// Edit was left while its preview played: it plays on, sound only.
     hidden: bool,
     /// Paused because another page's video began to play: it plays again
@@ -97,6 +173,9 @@ impl EditorParts {
             music: None,
             last_error: None,
             tag: None,
+            layers: BTreeMap::new(),
+            layer_sinks: None,
+            pictures_asked: BTreeSet::new(),
             hidden: false,
             resume: false,
         }
@@ -104,6 +183,7 @@ impl EditorParts {
 
     pub(super) fn shutdown(&mut self) {
         self.service.shutdown();
+        self.layers.clear();
         self.players = None;
     }
 
@@ -111,6 +191,9 @@ impl EditorParts {
     pub(super) fn set_hardware_decoding(&mut self, on: bool) {
         if let Some(players) = &mut self.players {
             players.preview.set_hardware_decoding(on);
+        }
+        for layer in self.layers.values_mut() {
+            layer.player.set_hardware_decoding(on);
         }
     }
 }
@@ -124,10 +207,27 @@ impl AppController {
         }
     }
 
+    /// Where the frames of the videos on top go, each by its id.
+    pub fn set_edit_layer_sinks(&mut self, sinks: LayerSinks) {
+        self.editor.layer_sinks = Some(sinks);
+    }
+
     pub(super) fn on_edit_action(&mut self, action: EditAction) -> Update {
         use EditAction as A;
         match action {
             A::AddFiles(paths) => self.add_files(paths),
+            A::AddLayers(paths) => {
+                if self.state.edit.project.timeline.clips.is_empty() {
+                    return self.edit_error("Put a video on the timeline first");
+                }
+                self.state.edit.failed = false;
+                self.state.edit.status.clear();
+                for path in paths {
+                    self.import(path, Place::Layer);
+                }
+                self.edit_changed()
+            }
+            A::PlaceLayer(id) => self.place(id, Place::Layer),
             A::AddMusic(path) => {
                 self.import(path, Place::Music);
                 self.edit_changed()
@@ -190,6 +290,11 @@ impl AppController {
                         p.timeline.hook.retain(|m| m.id != id);
                         p.timeline.hook.len() != before
                     }
+                    Selected::Layer(id) => {
+                        let before = p.timeline.layers.len();
+                        p.timeline.layers.retain(|l| l.id != id);
+                        p.timeline.layers.len() != before
+                    }
                 });
                 if update != Update::Nothing {
                     self.state.edit.selected = Selected::Nothing;
@@ -197,7 +302,9 @@ impl AppController {
                 update
             }
             A::Duplicate => {
-                let (Selected::Clip(id) | Selected::Text(id)) = self.state.edit.selected else {
+                let (Selected::Clip(id) | Selected::Text(id) | Selected::Layer(id)) =
+                    self.state.edit.selected
+                else {
                     return Update::Nothing;
                 };
                 let mut new = None;
@@ -208,6 +315,7 @@ impl AppController {
                 if let Some(new) = new {
                     self.state.edit.selected = match self.state.edit.selected {
                         Selected::Text(_) => Selected::Text(new),
+                        Selected::Layer(_) => Selected::Layer(new),
                         _ => Selected::Clip(new),
                     };
                 }
@@ -298,6 +406,42 @@ impl AppController {
                 self.apply_preview();
                 self.edit_changed()
             }
+            A::MoveLayer(id, x, y, size) => {
+                if ![x, y, size].iter().all(|v| v.is_finite()) {
+                    return Update::Nothing;
+                }
+                self.state.edit.selected = Selected::Layer(id);
+                self.edit(None, |p| p.place_layer(id, x, y, size))
+            }
+            A::TimeLayer(id, start, end) => {
+                if !start.is_finite() || !end.is_finite() {
+                    return Update::Nothing;
+                }
+                self.edit(None, |p| p.time_layer(id, start, end))
+            }
+            A::ArrangeLayer(whole) => {
+                let Selected::Layer(id) = self.state.edit.selected else {
+                    return Update::Nothing;
+                };
+                // Over the whole picture: as wide as it, unless that makes it
+                // taller.
+                let project = &self.state.edit.project;
+                let size = match (whole, project.layer(id)) {
+                    (true, Some(layer)) => {
+                        let (cw, ch) = project.canvas();
+                        let (aw, ah) = project
+                            .asset(layer.asset)
+                            .and_then(|a| a.size)
+                            .unwrap_or((cw, ch));
+                        let fits =
+                            f64::from(ch) * f64::from(aw) / (f64::from(cw) * f64::from(ah.max(1)));
+                        fits.min(1.0)
+                    }
+                    (false, Some(layer)) => layer.size,
+                    (_, None) => return Update::Nothing,
+                };
+                self.edit(None, |p| p.place_layer(id, 0.5, 0.5, size))
+            }
             A::SetMusicFade(on) => self.edit(None, |p| match &mut p.timeline.music {
                 Some(music) => {
                     music.fade_out = on;
@@ -342,6 +486,7 @@ impl AppController {
                 let update = self.edit(None, |p| {
                     p.timeline.clips.clear();
                     p.timeline.texts.clear();
+                    p.timeline.layers.clear();
                     p.timeline.music = None;
                     true
                 });
@@ -431,6 +576,13 @@ impl AppController {
         }
     }
 
+    fn edit_layer(&mut self, set: impl FnOnce(&mut Layer)) -> Update {
+        match self.state.edit.selected {
+            Selected::Layer(id) => self.edit(None, |p| change(&mut p.timeline.layers, id, set)),
+            _ => Update::Nothing,
+        }
+    }
+
     fn set_param(&mut self, param: EditParam, value: f64) -> Update {
         if !value.is_finite() {
             return Update::Nothing;
@@ -466,6 +618,11 @@ impl AppController {
                 }
                 None => false,
             }),
+            EditParam::LayerSize => {
+                self.edit_layer(|l| l.size = value.clamp(LAYER_SIZE.0, LAYER_SIZE.1))
+            }
+            EditParam::LayerVolume => self.edit_layer(|l| l.volume = value.clamp(0.0, MAX_VOLUME)),
+            EditParam::LayerOpacity => self.edit_layer(|l| l.opacity = value.clamp(0.0, 1.0)),
         }
     }
 
@@ -482,6 +639,16 @@ impl AppController {
                     }
                 })
             });
+        }
+        if let Selected::Layer(id) = edit.selected {
+            let Some((from, to)) = edit.project.layer(id).map(|l| (l.start, l.end)) else {
+                return Update::Nothing;
+            };
+            return match start {
+                true if at < to - MIN_LENGTH => self.edit(None, |p| p.time_layer(id, at, to)),
+                false if at > from + MIN_LENGTH => self.edit(None, |p| p.time_layer(id, from, at)),
+                _ => Update::Nothing,
+            };
         }
         let Some((index, into)) = edit.project.timeline.locate(at) else {
             return Update::Nothing;
@@ -653,6 +820,7 @@ impl AppController {
             Selected::Text(id) => edit.project.text(id).is_none(),
             Selected::Music => edit.project.timeline.music.is_none(),
             Selected::Moment(id) => !edit.project.timeline.hook.iter().any(|m| m.id == id),
+            Selected::Layer(id) => edit.project.layer(id).is_none(),
         };
         if gone {
             edit.selected = Selected::Nothing;
@@ -676,11 +844,19 @@ impl AppController {
         };
         self.state.edit.failed = false;
         self.state.edit.status.clear();
+        let on_top = match self.state.edit.project.timeline.clips.is_empty() {
+            true => Place::Media,
+            false => Place::Layer,
+        };
         for path in paths {
-            // Sound goes on the timeline only as music, when asked for.
-            let place = match has_audio_extension(&path) {
-                true => Place::Media,
-                false => place,
+            // Sound goes on the timeline only as music, when asked for; a
+            // picture on top of the video, if there is one.
+            let place = if has_audio_extension(&path) {
+                Place::Media
+            } else if has_image_extension(&path) {
+                on_top
+            } else {
+                place
             };
             self.import(path, place);
         }
@@ -688,12 +864,12 @@ impl AppController {
     }
 
     pub(super) fn drop_into_edit(&mut self, paths: Vec<PathBuf>) -> Update {
-        let (media, other): (Vec<_>, Vec<_>) = paths
-            .into_iter()
-            .partition(|p| has_video_extension(p) || has_audio_extension(p));
+        let (media, other): (Vec<_>, Vec<_>) = paths.into_iter().partition(|p| {
+            has_video_extension(p) || has_audio_extension(p) || has_image_extension(p)
+        });
         for path in &other {
             tracing::warn!(
-                "Ignoring dropped file {}: not a video or sound file",
+                "Ignoring dropped file {}: not a video, picture or sound file",
                 file_name_lossy(path)
             );
         }
@@ -816,7 +992,8 @@ impl AppController {
             .chain(&edit.redo)
             .flat_map(|t| {
                 let clips = t.clips.iter().map(|c| c.asset);
-                clips.chain(t.music.iter().map(|m| m.asset))
+                let layers = t.layers.iter().map(|l| l.asset);
+                clips.chain(layers).chain(t.music.iter().map(|m| m.asset))
             })
             .collect();
         for asset in &mut edit.project.assets {
@@ -855,7 +1032,9 @@ impl AppController {
         let edit = &self.state.edit;
         let timeline = &edit.project.timeline;
         let used = timeline.clips.iter().map(|c| c.asset);
-        used.chain(timeline.music.iter().map(|m| m.asset))
+        let layers = timeline.layers.iter().map(|l| l.asset);
+        used.chain(layers)
+            .chain(timeline.music.iter().map(|m| m.asset))
             .find(|id| edit.missing.contains(id))
             .and_then(|id| edit.project.asset(id))
             .map(|a| {
@@ -871,9 +1050,32 @@ impl AppController {
             return Update::Nothing;
         };
         let (video, audio) = (asset.has_video(), asset.has_audio);
+        let picture = asset.is_picture();
         let empty = self.state.edit.project.timeline.clips.is_empty();
+        // A picture only ever goes on top of the video.
+        let place = match place {
+            Place::Append if picture => Place::Layer,
+            Place::IfEmpty if picture => Place::Media,
+            place => place,
+        };
         match place {
             Place::Media => Update::Nothing,
+            Place::Layer if empty => self.edit_error("Put a video on the timeline first"),
+            Place::Layer => {
+                let at = self.state.edit.position;
+                let mut new = None;
+                let update = self.edit(None, |p| {
+                    new = p.add_layer(id, at);
+                    new.is_some()
+                });
+                match new {
+                    Some(new) => {
+                        self.state.edit.selected = Selected::Layer(new);
+                        update
+                    }
+                    None => self.edit_error("It has no picture to put on top of the video"),
+                }
+            }
             Place::IfEmpty if !empty || !video => Update::Nothing,
             Place::IfEmpty | Place::Append if video => {
                 let mut new = None;
@@ -941,7 +1143,9 @@ impl AppController {
         let before = edit.project.timeline.clone();
         edit.project.remove_assets(&gone);
         edit.thumbs.retain(|id, _| !gone(*id));
+        edit.pictures.retain(|id, _| !gone(*id));
         edit.missing.retain(|id| !gone(*id));
+        self.editor.pictures_asked.retain(|id| !gone(*id));
         if edit.project.timeline == before {
             return self.edit_changed();
         }
@@ -991,6 +1195,29 @@ impl AppController {
                 duration,
                 count,
             });
+        }
+        // The frames the preview shows of pictures on top, read once.
+        let edit = &self.state.edit;
+        let pictures: Vec<PicturesRequest> = edit
+            .project
+            .assets
+            .iter()
+            .filter(|a| a.is_picture() && !edit.missing.contains(&a.id))
+            .filter(|a| !self.editor.pictures_asked.contains(&a.id))
+            .filter_map(|a| {
+                Some(PicturesRequest {
+                    id: a.id,
+                    path: a.file().to_owned(),
+                    ffmpeg: ffmpeg.clone(),
+                    kind: a.kind,
+                    duration: a.duration,
+                    size: a.size?,
+                })
+            })
+            .collect();
+        for request in pictures {
+            self.editor.pictures_asked.insert(request.id);
+            self.editor.service.pictures(request);
         }
     }
 
@@ -1053,6 +1280,13 @@ impl AppController {
                 if let Some(slot) = slots.get_mut(index) {
                     *slot = Some(Arc::new(frame));
                 }
+                self.edit_changed()
+            }
+            EditorEvent::Pictures { id, pictures } => {
+                if self.state.edit.project.asset(id).is_none() {
+                    return Update::Nothing;
+                }
+                self.state.edit.pictures.insert(id, Arc::new(pictures));
                 self.edit_changed()
             }
             EditorEvent::Progress {
@@ -1191,6 +1425,7 @@ impl AppController {
                 p.hide_picture(false, false);
                 Ok(())
             });
+            self.hide_layers(false);
         }
         if std::mem::take(&mut self.editor.resume) && !self.state.edit.playing {
             self.edit_toggle_play();
@@ -1205,6 +1440,7 @@ impl AppController {
                 p.hide_picture(true, false);
                 Ok(())
             });
+            self.hide_layers(true);
             self.editor.hidden = true;
         }
     }
@@ -1365,6 +1601,101 @@ impl AppController {
         if before.music_gain != next.music_gain {
             self.preview_music("change the volume", |p| p.set_gain(next.music_gain));
         }
+        self.sync_layers();
+    }
+
+    /// Keeps each video on top in step with the playhead: still where it
+    /// is, playing where it plays, heard only while it shows.
+    fn sync_layers(&mut self) {
+        let Some(players) = &mut self.editor.players else {
+            return;
+        };
+        let edit = &self.state.edit;
+        let t = edit.position;
+        let gain = edit.gain();
+        // Nothing is on top while the hook plays, as in the export.
+        let hook = edit.hook_playing.is_some();
+        let wanted: Vec<(Id, PathBuf, f64, bool, f64)> = edit
+            .project
+            .timeline
+            .layers
+            .iter()
+            .filter_map(|layer| {
+                let asset = edit.project.asset(layer.asset)?;
+                if asset.kind != AssetKind::Video || edit.missing.contains(&asset.id) {
+                    return None;
+                }
+                let shows = !hook && layer.shows_at(t);
+                let heard = if asset.has_audio && shows {
+                    gain * layer.volume
+                } else {
+                    0.0
+                };
+                Some((
+                    layer.id,
+                    asset.file().to_owned(),
+                    layer.file_time(t, asset),
+                    shows,
+                    heard,
+                ))
+            })
+            .collect();
+        let layers = &mut self.editor.layers;
+        layers.retain(|id, player| wanted.iter().any(|w| w.0 == *id && w.1 == player.path));
+        for (id, path, at, shows, heard) in wanted {
+            let layer = match layers.entry(id) {
+                std::collections::btree_map::Entry::Occupied(entry) => entry.into_mut(),
+                std::collections::btree_map::Entry::Vacant(entry) => {
+                    let Some(make) = players.layer.as_mut() else {
+                        return;
+                    };
+                    let mut player = match make() {
+                        Ok(player) => player,
+                        Err(error) => {
+                            // Once: it would fail the same way at every frame.
+                            tracing::warn!("Videos on top cannot be previewed: {error}");
+                            players.layer = None;
+                            return;
+                        }
+                    };
+                    if let Some(sinks) = &self.editor.layer_sinks {
+                        player.set_frame_sink(sinks(id));
+                    }
+                    player.set_hardware_decoding(self.state.settings.hardware_decoding);
+                    if self.editor.hidden {
+                        player.hide_picture(true, false);
+                    }
+                    if let Err(error) = player.load(&path) {
+                        tracing::error!("Edit could not load a video on top: {error}");
+                    }
+                    entry.insert(LayerPlayer {
+                        player,
+                        path,
+                        at: None,
+                        playing: false,
+                        gain: -1.0,
+                        sent: None,
+                        error: None,
+                    })
+                }
+            };
+            match layer.follow(edit.playing && shows, at, heard) {
+                Ok(()) => layer.error = None,
+                Err(error) => {
+                    let error = error.to_string();
+                    if layer.error.as_ref() != Some(&error) {
+                        tracing::error!("Edit could not move a video on top: {error}");
+                        layer.error = Some(error);
+                    }
+                }
+            }
+        }
+    }
+
+    fn hide_layers(&mut self, hidden: bool) {
+        for layer in self.editor.layers.values_mut() {
+            layer.player.hide_picture(hidden, false);
+        }
     }
 
     fn preview(
@@ -1409,6 +1740,7 @@ impl AppController {
         self.pause_for_edit();
         self.preview("play", |p| p.play());
         self.sync_music();
+        self.sync_layers();
         self.edit_changed()
     }
 
@@ -1424,6 +1756,7 @@ impl AppController {
         if std::mem::take(&mut self.state.edit.playing) {
             self.preview("pause", |p| p.pause());
             self.preview_music("pause", |p| p.pause());
+            self.sync_layers();
             self.state.edit.revision += 1;
         }
     }
@@ -1527,6 +1860,11 @@ impl HasId for EditClip {
     }
 }
 impl HasId for TextItem {
+    fn id(&self) -> Id {
+        self.id
+    }
+}
+impl HasId for Layer {
     fn id(&self) -> Id {
         self.id
     }

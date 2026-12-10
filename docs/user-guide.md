@@ -225,7 +225,8 @@ steps.
    each side onto the closest clear straight border.
 2. **Arrange the clip.** The frame beside the video shows the clip as it will
    be saved: the gameplay and every webcam, each a box that can be moved
-   anywhere and resized by its corners. A webcam keeps its picture's shape; the
+   anywhere and resized by its corners. No edges are drawn round them, only
+   each webcam's number: the pointer turns into arrows over a corner. A webcam keeps its picture's shape; the
    gameplay fills its box and is cut at the sides or top as needed. Edges snap
    to the frame's edges and middle and to the other boxes, and a pink line
    shows the one they snapped to; a label gives the box's size in pixels of the
@@ -253,14 +254,33 @@ stream.
 ## Edit
 
 A small editor. Every video saved in Cliptera (clips, downloads, recordings,
-9:16 and Convey) appears in its media list by itself; **Add video** and dropping
-files add others. Nothing is moved or changed: edits are rendered to a new file,
+9:16 and Convey) appears in its media list by itself; **Add media** and dropping
+files add others: videos, and pictures (PNG, JPG, WebP, BMP) and GIFs to put on
+top of the video. Nothing is moved or changed: edits are rendered to a new file,
 next to the first clip or in Output Location. The edit lasts until Cliptera
 closes.
 
 - Split, trim, reorder, duplicate, undo; speed, volume, filters, colours, fades,
-  rotate and flip; texts (Arabic too) dragged on the video; music under it; 16:9,
-  9:16, 1:1 or 4:5 with bars, fill or blur; 720p, 1080p or 4K.
+  rotate and flip; texts (Arabic too) dragged on the video; music under it.
+- **Video: shape and quality.** While a video is on the timeline, the top of the
+  settings panel shows its shape (Original, 16:9, 9:16, 1:1 or 4:5), how clips of
+  another shape fit (bars, fill or blur) and the quality (720p, 1080p or 4K),
+  whatever is selected below it. The arrow beside **Video** folds them away and
+  opens them again.
+- **On top of the video.** Another video (a face cam, a reaction), a picture or
+  a GIF over the video, for as long as you like. **On top** over the timeline
+  asks for files and puts them there at the playhead; a picture or GIF added with
+  **Add media** while a video is on the timeline goes there too, and the layers
+  button beside a video in the media list puts that one there. Each is a pink
+  block on the rows above the clips: drag it to time it, its edges to trim it (a
+  video starts later in its file and never runs past its end). On the preview,
+  drag it to place it and its corner to make it larger or smaller (nothing is
+  drawn round it: the pointer turns into arrows over the corner). Its panel has
+  its size, opacity and, for a video with sound, its volume, plus **Centre**,
+  **Fill** (as large as the picture), Copy and Delete. A GIF repeats as long as
+  it shows; see-through parts of a PNG or GIF stay see-through. Later ones are
+  on top of earlier ones, and texts on top of them all; like texts, they come
+  after the hook in the export.
 - **Hook.** The best moments of the video, played before it so viewers stay for
   the rest. There is no menu: it is all done on the purple **Hook** row under
   the video. Drag across the row under a part of the video, and that part
@@ -313,7 +333,12 @@ video** or **Save with subtitles**). The original is never changed.
 - **Cut: Subtitles only.** Nothing is cut: the whole video is saved with its
   subtitles as `<name>_subtitled.mp4`.
 - **Subtitles: Without, Song or Podcast.** Subtitles are burned into the
-  picture (Clean, Bold or Karaoke). **Podcast** writes what is said, in Arabic
+  picture, in one of six styles: **Clean**; **Bold** (large capitals);
+  **Karaoke** (the word being said in colour); **Pop** (short lines, the word
+  being said in colour and larger); **One word** (one large word at a time,
+  each popping in as it is said); **Neon** (white letters glowing in the text
+  colour, pink if it is Automatic, each word lighting up as it is said; it
+  draws no box). **Podcast** writes what is said, in Arabic
   or English; the language is found part by part, so a video can have both.
   **Song** shows the song's lyrics: paste or type them in the **Lyrics** box
   that appears, and the video shows exactly these words, every one, with the
@@ -332,8 +357,10 @@ video** or **Save with subtitles**). The original is never changed.
   an English and an Arabic font, each line in the one for its letters.
 - **Text colour.** Chosen in **Settings → Convey**, like Edit's in Settings →
   Edit: **Automatic** (white, or dark on the light box), one of the colours of
-  reels, or any other typed as `#RRGGBB`. In Karaoke the word being said stands out in a
-  colour of its own, which changes when the text's is too close to it.
+  reels, or any other typed as `#RRGGBB`. In Karaoke and Pop the word being said stands out in a
+  colour of its own, which changes when the text's is too close to it. Neon's
+  letters stay white and glow in this colour (pink when Automatic), over any
+  background chosen.
 - **Check the words.** No speech recognition is right every time, least of all
   for singing over music. **Write subtitles** transcribes the video without
   cutting it and lists every line with its time: a song's lyrics as soon as

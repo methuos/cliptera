@@ -5,12 +5,13 @@ use std::path::{Path, PathBuf};
 use std::process::Command;
 
 use cliptera::domain::editor::{
-    Aspect, Asset, EditClip, EditProject, Filter, Fit, Music, Quality, TextStyle, Timeline,
+    Aspect, Asset, AssetKind, EditClip, EditProject, Filter, Fit, Music, Quality, TextStyle,
+    Timeline,
 };
 use cliptera::domain::ClipLayout;
-use cliptera::infrastructure::editor::{export, import, thumb};
+use cliptera::infrastructure::editor::{export, import, pictures, thumb};
 use cliptera::infrastructure::output;
-use cliptera::services::editor::{ExportRequest, ImportRequest, ThumbsRequest};
+use cliptera::services::editor::{ExportRequest, ImportRequest, PicturesRequest, ThumbsRequest};
 
 fn available() -> bool {
     let encoder = Command::new("ffmpeg")
@@ -518,4 +519,123 @@ fn the_hook_plays_its_moments_first_then_the_video_with_its_text_and_music() {
     assert!(loudness(&out, 0.1, 0.9) < -45.0);
     assert!(loudness(&out, 1.1, 1.9) > -30.0);
     assert!(loudness(&out, 12.5, 15.5) > -25.0);
+}
+
+#[test]
+fn videos_pictures_and_gifs_go_on_top_with_their_sound() {
+    if !available() {
+        return;
+    }
+    let dir = tempfile::tempdir().unwrap();
+    let video = colours(dir.path());
+    // Yellow on the left, see-through on the right.
+    let png = dir.path().join("sticker [1].png");
+    run(
+        &[
+            "-f",
+            "lavfi",
+            "-i",
+            "color=yellow:s=64x64",
+            "-vf",
+            "format=rgba,pad=128:64:0:0:color=black@0",
+            "-frames:v",
+            "1",
+        ],
+        &png,
+    );
+    let gif = dir.path().join("moving.gif");
+    run(
+        &["-f", "lavfi", "-i", "color=magenta:s=80x80:r=10:d=1"],
+        &gif,
+    );
+    let mut project = EditProject {
+        assets: vec![
+            read(1, &video).unwrap(),
+            read(2, &png).unwrap(),
+            read(3, &gif).unwrap(),
+        ],
+        next_id: 3,
+        ..Default::default()
+    };
+    assert_eq!(project.assets[1].kind, AssetKind::Image);
+    assert_eq!(project.assets[1].size, Some((128, 64)));
+    assert_eq!(project.assets[2].kind, AssetKind::Gif);
+    assert!((project.assets[2].duration - 1.0).abs() < 0.15);
+    // The preview's frames: the picture see-through where it is, the GIF's
+    // at a steady rate.
+    let read_pictures = |asset: &Asset| {
+        block(pictures(&PicturesRequest {
+            id: asset.id,
+            path: asset.path.clone(),
+            ffmpeg: "ffmpeg".into(),
+            kind: asset.kind,
+            duration: asset.duration,
+            size: asset.size.unwrap(),
+        }))
+        .unwrap()
+    };
+    let still = read_pictures(&project.assets[1]);
+    assert_eq!(still.frames.len(), 1);
+    let frame = &still.frames[0];
+    assert_eq!((frame.width, frame.height), (128, 64));
+    let alpha = |x: u32| frame.rgba[(x * 4 + 3) as usize];
+    assert_eq!((alpha(10), alpha(100)), (255, 0));
+    let moving = read_pictures(&project.assets[2]);
+    assert!(
+        (14..=16).contains(&moving.frames.len()),
+        "{}",
+        moving.frames.len()
+    );
+    assert_eq!(moving.rate, 15.0);
+
+    project.append(1).unwrap();
+    // Only the video on top is heard.
+    project.timeline.clips[0].volume = 0.0;
+
+    // The video in a corner, 2–5 s, from its own start: red over green.
+    let pip = project.add_layer(1, 2.0).unwrap();
+    assert!(project.time_layer(pip, 2.0, 5.0));
+    assert!(project.place_layer(pip, 0.25, 0.25, 0.25));
+    // The picture, 6–8 s.
+    let sticker = project.add_layer(2, 6.0).unwrap();
+    assert!(project.time_layer(sticker, 6.0, 8.0));
+    assert!(project.place_layer(sticker, 0.75, 0.75, 0.2));
+    // The GIF, half see-through, repeated from 0.5 to 3 s.
+    let moving = project.add_layer(3, 0.5).unwrap();
+    assert!(project.time_layer(moving, 0.5, 3.0));
+    assert!(project.place_layer(moving, 0.75, 0.25, 0.15));
+    project.timeline.layers[2].opacity = 0.5;
+
+    let out = render(&project, &dir.path().join("on top.mp4")).unwrap();
+    assert!((length(&out) - 10.0).abs() < 0.1, "{}", length(&out));
+    let corner = (160, 90);
+    for (t, colour) in [(1.0, RED), (2.5, RED), (4.0, RED), (4.9, RED), (5.5, GREEN)] {
+        let seen = pixel(&out, t, corner);
+        assert!(near(seen, colour), "picture in picture at {t}: {seen:?}");
+    }
+    assert!(
+        near(pixel(&out, 4.0, (320, 300)), GREEN),
+        "the video around it"
+    );
+    for (t, point, colour) in [
+        (5.5, (440, 270), GREEN),
+        (7.0, (440, 270), [255, 255, 0]),
+        (7.0, (520, 270), BLUE),
+        (8.5, (440, 270), BLUE),
+    ] {
+        let seen = pixel(&out, t, point);
+        assert!(near(seen, colour), "picture at {t} {point:?}: {seen:?}");
+    }
+    let half = [255, 0, 128];
+    for t in [0.7, 2.6] {
+        let seen = pixel(&out, t, (480, 90));
+        assert!(near(seen, half), "GIF at {t}: {seen:?}");
+    }
+    assert!(near(pixel(&out, 3.5, (480, 90)), GREEN));
+    assert!(
+        loudness(&out, 2.3, 4.7) > -30.0,
+        "the video on top is heard"
+    );
+    assert!(loudness(&out, 0.2, 1.7) < -60.0);
+    assert!(loudness(&out, 5.5, 9.5) < -60.0);
 }

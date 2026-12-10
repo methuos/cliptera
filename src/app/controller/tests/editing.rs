@@ -29,6 +29,10 @@ impl Harness {
         std::mem::take(&mut *self.edit_player.0.borrow_mut())
     }
 
+    fn layer_player(&self) -> Vec<String> {
+        std::mem::take(&mut *self.layer_player.0.borrow_mut())
+    }
+
     fn at(&mut self, event: PlaybackEvent) -> Update {
         self.controller
             .dispatch(Action::Service(ServiceEvent::EditPlayback(event)))
@@ -789,4 +793,105 @@ fn moments_picked_under_the_video_become_its_hook() {
     );
     h.edit(E::ToggleFullScreen);
     assert!(!h.controller.state.edit.full_screen);
+}
+
+#[test]
+fn pictures_and_videos_go_on_top_and_a_video_on_top_follows_the_playhead() {
+    let dir = tempfile::tempdir().unwrap();
+    let mut h = Harness::new(vec!["ffprobe", "ffmpeg"], Ok(bare_media("x.mp4", 1_000)));
+    h.settle_tools(2);
+    h.controller.dispatch(Action::SetMode(AppMode::Edit));
+    // Nothing to put it on yet: a picture waits in the media.
+    h.edit(E::AddFiles(vec![video_file(&dir, "early.png")]));
+    h.imported();
+    assert!(h.controller.state.edit.project.timeline.layers.is_empty());
+    h.edit(E::AddLayers(vec![video_file(&dir, "logo.png")]));
+    assert!(h.controller.state.edit.failed);
+    h.edit(E::AddFiles(vec![video_file(&dir, "a.mp4")]));
+    h.imported();
+
+    // With a video there, a picture goes on top at the playhead, for 5 s.
+    h.edit(E::Seek(2.0));
+    h.edit(E::AddFiles(vec![video_file(&dir, "logo.png")]));
+    h.imported();
+    let edit = &h.controller.state.edit;
+    let logo = edit.project.timeline.layers[0].clone();
+    assert_eq!((logo.start, logo.end), (2.0, 7.0));
+    assert_eq!(edit.selected, Selected::Layer(logo.id));
+    // Its frames are read for the preview.
+    h.pump_until(|s| s.edit.pictures.len() == 2);
+
+    // Placed and sized on the picture; over the whole of it, then in the
+    // middle again.
+    h.edit(E::MoveLayer(logo.id, 0.8, 0.2, 0.25));
+    let moved = |h: &Harness| {
+        let l = h.controller.state.edit.project.timeline.layers[0].clone();
+        (l.x, l.y, l.size)
+    };
+    assert_eq!(moved(&h), (0.8, 0.2, 0.25));
+    h.edit(E::ArrangeLayer(true));
+    assert_eq!(moved(&h), (0.5, 0.5, 1.0));
+    h.edit(E::Set(EditParam::LayerSize, 0.3));
+    h.edit(E::Set(EditParam::LayerOpacity, 0.5));
+    assert_eq!(moved(&h).2, 0.3);
+    assert_eq!(
+        h.controller.state.edit.project.timeline.layers[0].opacity,
+        0.5
+    );
+    h.edit(E::TimeLayer(logo.id, 3.0, 8.0));
+    assert_eq!(
+        h.controller
+            .state
+            .edit
+            .project
+            .layer(logo.id)
+            .map(|l| (l.start, l.end)),
+        Some((3.0, 8.0))
+    );
+
+    // A video from the media on top, from the playhead: it has a player of
+    // its own, still at its start.
+    h.edit(E::AddFiles(vec![video_file(&dir, "pip.mp4")]));
+    h.imported();
+    let pip_asset = {
+        let assets = &h.controller.state.edit.project.assets;
+        assets.iter().find(|a| a.name == "pip.mp4").unwrap().id
+    };
+    h.edit(E::Seek(1.0));
+    h.layer_player();
+    h.edit(E::PlaceLayer(pip_asset));
+    let pip = h.controller.state.edit.project.timeline.layers[1].clone();
+    assert_eq!((pip.start, pip.end, pip.from), (1.0, 10.0, 0.0));
+    assert_eq!(h.layer_player(), ["load pip.mp4", "gain 1.00", "seek 0"]);
+
+    // It plays with the video, and stops with it, where the playhead is.
+    h.edit(E::TogglePlay);
+    assert_eq!(h.layer_player(), ["seek 0", "play"]);
+    // The preview gets where it was sent, then plays on.
+    h.position(1_000);
+    h.position(4_000);
+    assert!(h.layer_player().is_empty(), "in step: left alone");
+    h.edit(E::TogglePlay);
+    assert_eq!(h.layer_player(), ["pause", "seek 3000"]);
+    // Before its time it is silent and waits at its start.
+    h.edit(E::Seek(0.5));
+    assert_eq!(h.layer_player(), ["gain 0.00", "seek 0"]);
+    h.edit(E::Set(EditParam::LayerVolume, 0.0));
+    // Copied, deleted, brought back.
+    h.edit(E::Duplicate);
+    let layers = &h.controller.state.edit.project.timeline.layers;
+    assert_eq!(layers.len(), 3);
+    assert_eq!(
+        h.controller.state.edit.selected,
+        Selected::Layer(layers[2].id)
+    );
+    h.edit(E::Delete);
+    h.edit(E::Select(Selected::Layer(logo.id)));
+    h.edit(E::Delete);
+    assert_eq!(h.controller.state.edit.project.timeline.layers.len(), 1);
+    h.edit(E::Undo);
+    assert_eq!(h.controller.state.edit.project.timeline.layers.len(), 2);
+    assert!(h.controller.state.edit.is_used(pip_asset));
+    h.edit(E::ClearTimeline);
+    assert!(h.controller.state.edit.project.timeline.layers.is_empty());
 }

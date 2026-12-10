@@ -194,6 +194,10 @@ fn connect(window: &AppWindow, controller: AppController) -> Rc<Bridge> {
     bridge
         .controller
         .borrow_mut()
+        .set_edit_layer_sinks(edit::layer_sinks(window.as_weak()));
+    bridge
+        .controller
+        .borrow_mut()
         .set_edit_frame_sink(frame_sink(window.as_weak(), |window, image, _| {
             let ui = window.global::<EditUi>();
             ui.set_frame(image);

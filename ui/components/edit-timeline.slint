@@ -1,11 +1,11 @@
-// Edit's timeline: a ruler, the clips as thumbnail strips, the texts over
-// them and the music under them. Drags are drawn here and reported once, on
-// release.
+// Edit's timeline: a ruler, what is on top of the video, the clips as
+// thumbnail strips, the texts over them and the music under them. Drags are
+// drawn here and reported once, on release.
 
 import { ScrollView } from "std-widgets.slint";
 import { Theme } from "../theme.slint";
 import { Icon, Icons } from "icons.slint";
-import { EditUi, EditKind, EditClipView, EditMomentView, EditTextView } from "../edit-state.slint";
+import { EditUi, EditKind, EditClipView, EditLayerView, EditMomentView, EditTextView } from "../edit-state.slint";
 
 component Edge inherits TouchArea {
     in property <string> label;
@@ -238,6 +238,94 @@ component TextBlock inherits Rectangle {
     }
 }
 
+// A video, picture or GIF on top of the video, on its row: dragged it moves,
+// its edges trim it.
+component LayerBlock inherits Rectangle {
+    in property <EditLayerView> item;
+    in property <float> pps;
+    callback focus-keys();
+
+    property <float> from;
+    property <float> slide: 0;
+    property <float> moved: max(self.slide, -self.item.start);
+    property <float> start: self.item.start + self.moved
+        + (left.moved-by != 0px ? clamp(left.moved-by / 1px / self.pps, -self.item.room-before, self.item.end - self.item.start - 0.1) : 0);
+    property <float> end: self.item.end + self.moved
+        + (right.moved-by != 0px ? clamp(right.moved-by / 1px / self.pps, self.item.start - self.item.end + 0.1, self.item.room-after) : 0);
+
+    x: self.start * self.pps * 1px;
+    width: max(6px, (self.end - self.start) * self.pps * 1px);
+    border-radius: 4px;
+    background: Theme.mode-auto.transparentize(root.item.selected ? 0.25 : 0.55);
+    border-width: root.item.selected ? 2px : 0px;
+    border-color: Theme.mode-auto;
+    clip: true;
+    accessible-role: button;
+    accessible-label: @tr("On top: ") + self.item.name;
+
+    if root.item.has-picture && root.width > 40px: Image {
+        x: 3px;
+        y: 3px;
+        width: 30px;
+        height: parent.height - 6px;
+        source: root.item.picture;
+        image-fit: cover;
+    }
+    if !root.item.has-picture: Icon { x: 6px; y: (parent.height - self.height) / 2; source: Icons.layers; tint: Theme.text; size: 12px; }
+    Text {
+        x: root.item.has-picture && root.width > 40px ? 38px : 23px;
+        width: max(0px, parent.width - self.x - 5px);
+        height: 100%;
+        text: (root.item.missing ? @tr("Missing: ") : "") + root.item.name;
+        color: root.item.missing ? Theme.danger : Theme.text;
+        font-size: Theme.font-xs;
+        vertical-alignment: center;
+        overflow: elide;
+    }
+    body := TouchArea {
+        mouse-cursor: pointer;
+        moved => {
+            if (self.pressed) {
+                root.slide = (self.absolute-position.x + self.mouse-x) / 1px / root.pps - root.from;
+            }
+        }
+        pointer-event(event) => {
+            if (event.kind == PointerEventKind.cancel) {
+                root.slide = 0;
+            } else if (event.kind == PointerEventKind.down && event.button == PointerEventButton.left) {
+                root.from = (self.absolute-position.x + self.mouse-x) / 1px / root.pps;
+                root.focus-keys();
+            } else if (event.kind == PointerEventKind.up && event.button == PointerEventButton.left) {
+                EditUi.select(EditKind.layer, root.item.id);
+                if (abs(root.moved) * root.pps > 4) {
+                    EditUi.time-layer(root.item.id, root.start, root.end);
+                } else if (EditUi.position < root.item.start || EditUi.position >= root.item.end) {
+                    EditUi.seek(root.item.start + 0.01);
+                }
+                root.slide = 0;
+            }
+        }
+    }
+    left := Edge {
+        x: 0;
+        height: 100%;
+        visible: root.item.selected && root.width > 24px;
+        label: @tr("Start on top");
+        dropped(by) => {
+            EditUi.time-layer(root.item.id, root.start, root.item.end);
+        }
+    }
+    right := Edge {
+        x: parent.width - self.width;
+        height: 100%;
+        visible: root.item.selected && root.width > 24px;
+        label: @tr("End on top");
+        dropped(by) => {
+            EditUi.time-layer(root.item.id, root.item.start, root.end);
+        }
+    }
+}
+
 // One of the hook's moments on its row. Picked, it waits under its part of
 // the video, outlined; dragged to the start it is in the intro, solid, its
 // number its place there. Dragged along the row, it goes where it is
@@ -324,6 +412,8 @@ export component EditTimeline inherits Rectangle {
     callback focus-keys();
 
     property <length> ruler: 20px;
+    // The rows of what is on top of the video, over the clips.
+    property <length> layer-height: EditUi.layer-rows * 26px;
     // The hook's row, under the clips.
     property <length> lane: EditUi.clips.length > 0 ? 28px : 0px;
     property <length> clip-height: 56px;
@@ -353,7 +443,8 @@ export component EditTimeline inherits Rectangle {
         }
     }
 
-    height: self.ruler + self.lane + self.clip-height + self.text-height + self.music-height + 24px;
+    height: self.ruler + self.layer-height + self.lane + self.clip-height + self.text-height
+        + self.music-height + 24px;
     border-radius: Theme.radius;
     border-width: 1px;
     border-color: Theme.border;
@@ -420,9 +511,23 @@ export component EditTimeline inherits Rectangle {
                 }
             }
 
+            if EditUi.layer-rows > 0: Rectangle {
+                x: root.pad;
+                y: root.ruler + 2px;
+                width: parent.width - 2 * root.pad;
+                height: root.layer-height;
+                for item in EditUi.layers: LayerBlock {
+                    item: item;
+                    pps: root.pps;
+                    y: item.row * 26px;
+                    height: 23px;
+                    focus-keys => { root.focus-keys(); }
+                }
+            }
+
             clips := Rectangle {
                 x: root.pad;
-                y: root.ruler;
+                y: root.ruler + root.layer-height;
                 width: parent.width - 2 * root.pad;
                 height: root.clip-height;
                 for clip in EditUi.clips: block := ClipBlock {
@@ -462,7 +567,7 @@ export component EditTimeline inherits Rectangle {
             // play them first.
             if EditUi.clips.length > 0: Rectangle {
                 x: root.pad;
-                y: root.ruler + root.clip-height + 3px;
+                y: root.ruler + root.layer-height + root.clip-height + 3px;
                 width: max(0px, EditUi.total * root.pps * 1px);
                 height: root.lane - 5px;
                 border-radius: 4px;
@@ -570,7 +675,7 @@ export component EditTimeline inherits Rectangle {
 
             Rectangle {
                 x: root.pad;
-                y: root.ruler + root.lane + root.clip-height + 4px;
+                y: root.ruler + root.layer-height + root.lane + root.clip-height + 4px;
                 width: parent.width - 2 * root.pad;
                 height: root.text-height;
                 for item in EditUi.texts: TextBlock {
@@ -585,7 +690,7 @@ export component EditTimeline inherits Rectangle {
 
             if EditUi.music.active: Rectangle {
                 x: root.pad;
-                y: root.ruler + root.lane + root.clip-height + root.text-height + 6px;
+                y: root.ruler + root.layer-height + root.lane + root.clip-height + root.text-height + 6px;
                 width: max(6px, EditUi.total * root.pps * 1px);
                 height: 20px;
                 border-radius: 4px;

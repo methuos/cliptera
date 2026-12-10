@@ -1,5 +1,6 @@
-//! Edit: a small video editor. The timeline (clips in sequence, texts over
-//! them, music under them), what can be done to it, and how one clip looks.
+//! Edit: a small video editor. The timeline (clips in sequence, videos and
+//! pictures on top of them, texts over them, music under them), what can be
+//! done to it, and how one clip looks.
 //! Pure data and arithmetic; times are seconds.
 
 use std::path::{Path, PathBuf};
@@ -23,13 +24,27 @@ pub const HOOK_ADVISED: f64 = 10.0;
 
 pub type Id = u32;
 
+/// What a file is to Edit.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
+pub enum AssetKind {
+    /// A video, or sound only.
+    #[default]
+    Video,
+    /// A still picture: it has no time of its own.
+    Image,
+    /// A moving picture that repeats, as GIFs do.
+    Gif,
+}
+
 /// A file that can be put on the timeline.
 #[derive(Debug, Clone, PartialEq)]
 pub struct Asset {
     pub id: Id,
     pub path: PathBuf,
     pub name: String,
+    /// Seconds; 0 for a still picture.
     pub duration: f64,
+    pub kind: AssetKind,
     /// As shown, after rotation and pixel shape. `None` without a picture.
     pub size: Option<(u32, u32)>,
     pub frame_rate: Option<Rational>,
@@ -47,6 +62,11 @@ impl Asset {
 
     pub fn has_video(&self) -> bool {
         self.size.is_some()
+    }
+
+    /// A picture, still or moving: it goes only on top of the video.
+    pub fn is_picture(&self) -> bool {
+        self.kind != AssetKind::Video
     }
 }
 
@@ -291,6 +311,65 @@ pub struct Music {
 /// Length of the music's fade at the end.
 pub const MUSIC_FADE: f64 = 2.0;
 
+/// A layer's width, as a share of the picture's.
+pub const LAYER_SIZE: (f64, f64) = (0.05, 1.0);
+/// How long a picture put on top of the video stays at first.
+const PICTURE_LENGTH: f64 = 5.0;
+
+/// A video, picture or GIF on top of the video, for a time. Later layers
+/// are on top of earlier ones; texts are on top of them all.
+#[derive(Debug, Clone, PartialEq)]
+pub struct Layer {
+    pub id: Id,
+    pub asset: Id,
+    /// Timeline seconds.
+    pub start: f64,
+    pub end: f64,
+    /// Where in its file it starts: a video's own time, a GIF's place in its
+    /// loop. 0 for a still picture.
+    pub from: f64,
+    /// Its centre, as a fraction of the picture.
+    pub x: f64,
+    pub y: f64,
+    /// Its width, as a share of the picture's width; its height follows.
+    pub size: f64,
+    /// `0..=2`, for a video with sound.
+    pub volume: f64,
+    /// `0..=1`.
+    pub opacity: f64,
+}
+
+impl Layer {
+    pub fn length(&self) -> f64 {
+        (self.end - self.start).max(0.0)
+    }
+
+    pub fn shows_at(&self, t: f64) -> bool {
+        self.start <= t && t < self.end
+    }
+
+    /// Where in its file it is at timeline time `t`.
+    pub fn file_time(&self, t: f64, asset: &Asset) -> f64 {
+        let into = (t - self.start).clamp(0.0, self.length());
+        match asset.kind {
+            AssetKind::Video => self.from + into,
+            AssetKind::Gif if asset.duration > 0.0 => (self.from + into) % asset.duration,
+            _ => 0.0,
+        }
+    }
+
+    /// Its place on a `canvas`: left, top, width and height in pixels, the
+    /// sizes even. It may stand partly outside.
+    pub fn frame(&self, (aw, ah): (u32, u32), (cw, ch): (u32, u32)) -> (i64, i64, u32, u32) {
+        let even = |v: f64| ((v / 2.0).round() as u32 * 2).max(2);
+        let w = even(self.size * f64::from(cw));
+        let h = even(f64::from(w) * f64::from(ah.max(1)) / f64::from(aw.max(1)));
+        let x = (self.x * f64::from(cw) - f64::from(w) / 2.0).round() as i64;
+        let y = (self.y * f64::from(ch) - f64::from(h) / 2.0).round() as i64;
+        (x, y, w, h)
+    }
+}
+
 /// One of the hook's moments: a part of a clip of the video. Picked, it
 /// waits under its part; moved to the start, it is in the intro, played
 /// before the video. It follows its pictures as the video is edited.
@@ -332,6 +411,8 @@ pub struct Exported {
     pub moments: usize,
     /// The texts, on the same pictures as on the timeline: after the hook.
     pub texts: Vec<TextItem>,
+    /// What is on top of the video, after the hook too.
+    pub layers: Vec<Layer>,
     /// Where the music starts: with the video, after the hook.
     pub music_start: f64,
 }
@@ -423,6 +504,8 @@ pub struct Timeline {
     pub quality: Quality,
     /// Parts of the video played before it, in the order they play.
     pub hook: Vec<HookMoment>,
+    /// Videos and pictures on top of the video; the last is uppermost.
+    pub layers: Vec<Layer>,
 }
 
 /// Edit's media and timeline. Like everything opened, it lasts only while
@@ -452,9 +535,16 @@ impl EditProject {
         self.timeline.texts.iter().find(|t| t.id == id)
     }
 
+    pub fn layer(&self, id: Id) -> Option<&Layer> {
+        self.timeline.layers.iter().find(|l| l.id == id)
+    }
+
     /// The whole asset as a new clip at the end. `None` if it has no picture.
     pub fn append(&mut self, asset: Id) -> Option<Id> {
-        let (has_video, duration) = self.asset(asset).map(|a| (a.has_video(), a.duration))?;
+        let (has_video, duration) = self
+            .asset(asset)
+            .filter(|a| !a.is_picture())
+            .map(|a| (a.has_video(), a.duration))?;
         if !has_video || duration < MIN_LENGTH {
             return None;
         }
@@ -523,12 +613,120 @@ impl EditProject {
             self.timeline.clips.insert(index + 1, copy);
             return Some(new);
         }
+        if let Some(layer) = self.layer(id) {
+            let mut copy = layer.clone();
+            copy.id = self.new_id();
+            copy.x = (copy.x + 0.05).min(0.95);
+            copy.y = (copy.y + 0.05).min(0.95);
+            let id = copy.id;
+            self.timeline.layers.push(copy);
+            return Some(id);
+        }
         let mut copy = self.text(id)?.clone();
         copy.id = self.new_id();
         copy.y = (copy.y + 0.1).min(0.95);
         let id = copy.id;
         self.timeline.texts.push(copy);
         Some(id)
+    }
+
+    /// Puts `asset`, a video or a picture, on top of the video from `at`: a
+    /// video for as long as it lasts, a picture for a few seconds, within
+    /// the video. Its id; `None` without a video to put it on, or a picture
+    /// to show.
+    pub fn add_layer(&mut self, asset: Id, at: f64) -> Option<Id> {
+        let total = self.timeline.length();
+        let (wide, tall) = self.canvas();
+        let asset = self.asset(asset).filter(|a| a.has_video())?;
+        if total < MIN_LENGTH || (asset.kind == AssetKind::Video && asset.duration < MIN_LENGTH) {
+            return None;
+        }
+        let wanted = match asset.kind {
+            AssetKind::Video => asset.duration,
+            _ => PICTURE_LENGTH,
+        };
+        let mut start = at.clamp(0.0, total);
+        // At the very end there would be nothing to see.
+        if total - start < wanted.min(1.0) {
+            start = (total - wanted.min(total)).max(0.0);
+        }
+        let end = (start + wanted).min(total).max(start + MIN_LENGTH);
+        // A video as a picture in the picture, a picture a little smaller;
+        // either fits in the height.
+        let (aw, ah) = asset.size.unwrap_or((16, 9));
+        let fits = 0.9 * f64::from(tall) * f64::from(aw) / (f64::from(wide) * f64::from(ah.max(1)));
+        let size: f64 = match asset.kind {
+            AssetKind::Video => 0.4,
+            _ => 0.3,
+        };
+        let (asset, has_audio) = (asset.id, asset.has_audio);
+        let id = self.new_id();
+        self.timeline.layers.push(Layer {
+            id,
+            asset,
+            start,
+            end,
+            from: 0.0,
+            x: 0.5,
+            y: 0.5,
+            size: size.min(fits).clamp(LAYER_SIZE.0, LAYER_SIZE.1),
+            volume: if has_audio { 1.0 } else { 0.0 },
+            opacity: 1.0,
+        });
+        Some(id)
+    }
+
+    /// Times a layer: slid along when both ends move together, trimmed
+    /// otherwise. A video trimmed at its start starts later in its file, and
+    /// never runs past the file's end.
+    pub fn time_layer(&mut self, id: Id, start: f64, end: f64) -> bool {
+        let Some(asset) = self
+            .layer(id)
+            .and_then(|l| self.asset(l.asset))
+            .map(|a| (a.kind, a.duration))
+        else {
+            return false;
+        };
+        let Some(layer) = self.timeline.layers.iter_mut().find(|l| l.id == id) else {
+            return false;
+        };
+        let before = layer.clone();
+        let (mut start, mut end) = (start.max(0.0), end);
+        let slid = ((start - layer.start) - (end - layer.end)).abs() < 1e-6;
+        if slid {
+            end = start + layer.length();
+        } else {
+            let mut from = layer.from + (start - layer.start);
+            if asset.0 == AssetKind::Video && from < 0.0 {
+                start -= from;
+                from = 0.0;
+            }
+            if asset.0 == AssetKind::Gif && asset.1 > 0.0 {
+                from = from.rem_euclid(asset.1);
+            }
+            if asset.0 != AssetKind::Image {
+                layer.from = from;
+            }
+            end = end.max(start + MIN_LENGTH);
+        }
+        if asset.0 == AssetKind::Video {
+            end = end.min(start + (asset.1 - layer.from).max(MIN_LENGTH));
+        }
+        layer.start = start;
+        layer.end = end.max(start + MIN_LENGTH);
+        *layer != before
+    }
+
+    /// Places a layer on the picture: its centre and its width.
+    pub fn place_layer(&mut self, id: Id, x: f64, y: f64, size: f64) -> bool {
+        let Some(layer) = self.timeline.layers.iter_mut().find(|l| l.id == id) else {
+            return false;
+        };
+        let before = layer.clone();
+        layer.x = x.clamp(0.0, 1.0);
+        layer.y = y.clamp(0.0, 1.0);
+        layer.size = size.clamp(LAYER_SIZE.0, LAYER_SIZE.1);
+        *layer != before
     }
 
     /// Moves an edge of a clip by timeline seconds, within its file.
@@ -677,11 +875,17 @@ impl EditProject {
             text.start += hook;
             text.end += hook;
         }
+        let mut layers = timeline.layers.clone();
+        for layer in &mut layers {
+            layer.start += hook;
+            layer.end += hook;
+        }
         Exported {
             clips,
             entrances,
             moments,
             texts,
+            layers,
             music_start: hook,
         }
     }
@@ -743,10 +947,11 @@ impl EditProject {
         self.drop_orphans();
     }
 
-    /// Drops clips and music whose file is no longer in the project.
+    /// Drops clips, layers and music whose file is no longer in the project.
     pub fn drop_orphans(&mut self) {
         let known: Vec<Id> = self.assets.iter().map(|a| a.id).collect();
         self.timeline.clips.retain(|c| known.contains(&c.asset));
+        self.timeline.layers.retain(|l| known.contains(&l.asset));
         self.settle_hook();
         if self
             .timeline
@@ -941,24 +1146,35 @@ impl Timeline {
     /// Row for each text, so that texts shown together don't cover each other
     /// on the timeline.
     pub fn text_rows(&self) -> Vec<usize> {
-        let mut order: Vec<usize> = (0..self.texts.len()).collect();
-        order.sort_by(|a, b| self.texts[*a].start.total_cmp(&self.texts[*b].start));
-        let mut rows = vec![0; self.texts.len()];
-        let mut free_at: Vec<f64> = Vec::new();
-        for i in order {
-            let text = &self.texts[i];
-            let row = match free_at.iter().position(|end| *end <= text.start + 1e-6) {
-                Some(row) => row,
-                None => {
-                    free_at.push(0.0);
-                    free_at.len() - 1
-                }
-            };
-            free_at[row] = text.end;
-            rows[i] = row;
-        }
-        rows
+        rows(self.texts.iter().map(|t| (t.start, t.end)))
     }
+
+    /// Row for each layer, likewise.
+    pub fn layer_rows(&self) -> Vec<usize> {
+        rows(self.layers.iter().map(|l| (l.start, l.end)))
+    }
+}
+
+/// Rows for spans of time, so that none covers another.
+fn rows(spans: impl Iterator<Item = (f64, f64)>) -> Vec<usize> {
+    let spans: Vec<(f64, f64)> = spans.collect();
+    let mut order: Vec<usize> = (0..spans.len()).collect();
+    order.sort_by(|a, b| spans[*a].0.total_cmp(&spans[*b].0));
+    let mut rows = vec![0; spans.len()];
+    let mut free_at: Vec<f64> = Vec::new();
+    for i in order {
+        let (start, end) = spans[i];
+        let row = match free_at.iter().position(|free| *free <= start + 1e-6) {
+            Some(row) => row,
+            None => {
+                free_at.push(0.0);
+                free_at.len() - 1
+            }
+        };
+        free_at[row] = end;
+        rows[i] = row;
+    }
+    rows
 }
 
 /// Typed text as it is kept: one line, no control characters.
@@ -1060,6 +1276,7 @@ pub(crate) mod tests {
             path: format!("/v/{id}.mp4").into(),
             name: format!("{id}.mp4"),
             duration,
+            kind: AssetKind::Video,
             size: Some(size),
             frame_rate: Rational::new(30, 1),
             has_audio: true,
@@ -1394,5 +1611,108 @@ pub(crate) mod tests {
         p.timeline.clips[0].speed = 4.0;
         assert_eq!(p.frame_rate(), Rational::new(24_000, 1_001).unwrap());
         assert_eq!(EditProject::default().frame_rate(), rate(30));
+    }
+
+    fn picture(id: Id, kind: AssetKind, duration: f64, size: (u32, u32)) -> Asset {
+        Asset {
+            kind,
+            duration,
+            has_audio: false,
+            frame_rate: None,
+            ..asset(id, duration, size)
+        }
+    }
+
+    #[test]
+    fn videos_and_pictures_go_on_top_of_the_video_within_it() {
+        let (mut p, ..) = project();
+        p.assets.push(asset(3, 30.0, (1280, 720)));
+        p.assets.push(picture(4, AssetKind::Image, 0.0, (500, 500)));
+        p.assets.push(picture(5, AssetKind::Gif, 2.0, (480, 270)));
+        assert_eq!(p.append(4), None, "a picture is never a clip");
+        // A video for as long as the video lasts, from the playhead.
+        let pip = p.add_layer(3, 4.0).unwrap();
+        let layer = p.layer(pip).unwrap();
+        assert_eq!((layer.start, layer.end, layer.from), (4.0, 16.0, 0.0));
+        assert_eq!(
+            (layer.x, layer.y, layer.size, layer.volume),
+            (0.5, 0.5, 0.4, 1.0)
+        );
+        // A picture for 5 s; at the very end it still shows.
+        let image = p.add_layer(4, 15.9).unwrap();
+        let layer = p.layer(image).unwrap();
+        assert_eq!((layer.start, layer.end), (11.0, 16.0));
+        assert_eq!(layer.volume, 0.0);
+        // Nothing to put it on.
+        let mut empty = EditProject {
+            assets: p.assets.clone(),
+            ..Default::default()
+        };
+        assert_eq!(empty.add_layer(4, 0.0), None);
+        // Gone with its file.
+        let gif = p.add_layer(5, 1.0).unwrap();
+        p.remove_assets(|a| a == 5);
+        assert_eq!(p.layer(gif), None);
+        assert_eq!(p.timeline.layers.len(), 2);
+    }
+
+    #[test]
+    fn a_tall_picture_fits_in_a_wide_video() {
+        let (mut p, ..) = project();
+        p.assets
+            .push(picture(3, AssetKind::Image, 0.0, (1080, 1920)));
+        let id = p.add_layer(3, 0.0).unwrap();
+        let layer = p.layer(id).unwrap().clone();
+        let (_, _, _, h) = layer.frame((1080, 1920), p.canvas());
+        assert!(h <= 1080 * 9 / 10 + 2, "{h}");
+        assert_eq!(layer.frame((1080, 1920), (1920, 1080)).2 % 2, 0);
+    }
+
+    #[test]
+    fn a_layer_is_slid_or_trimmed_and_a_video_keeps_to_its_file() {
+        let (mut p, ..) = project();
+        p.assets.push(asset(3, 8.0, (1280, 720)));
+        let id = p.add_layer(3, 2.0).unwrap();
+        assert_eq!(p.layer(id).map(|l| (l.start, l.end)), Some((2.0, 10.0)));
+        // Slid: the same part of the file, later.
+        assert!(p.time_layer(id, 3.0, 11.0));
+        let l = p.layer(id).unwrap();
+        assert_eq!((l.start, l.end, l.from), (3.0, 11.0, 0.0));
+        // Trimmed at the start: it starts later in its file too.
+        assert!(p.time_layer(id, 5.0, 11.0));
+        let l = p.layer(id).unwrap();
+        assert_eq!((l.start, l.end, l.from), (5.0, 11.0, 2.0));
+        // Pulled out again, no further than the file's start and end.
+        assert!(p.time_layer(id, 0.0, 20.0));
+        let l = p.layer(id).unwrap();
+        assert_eq!((l.start, l.end, l.from), (3.0, 11.0, 0.0));
+        assert!((l.file_time(4.5, &p.assets[2]) - 1.5).abs() < 1e-9);
+        assert!(!p.time_layer(id, 3.0, 11.0), "nothing changed");
+
+        // A GIF repeats; a still picture lasts as long as wanted.
+        p.assets.push(picture(4, AssetKind::Gif, 2.0, (480, 270)));
+        let gif = p.add_layer(4, 0.0).unwrap();
+        assert!(p.time_layer(gif, 0.5, 30.0));
+        let l = p.layer(gif).unwrap();
+        assert_eq!((l.start, l.end, l.from), (0.5, 30.0, 0.5));
+        assert!((l.file_time(2.0, &p.assets[3]) - 0.0).abs() < 1e-9);
+        assert!(p.place_layer(gif, 1.5, -1.0, 5.0));
+        let l = p.layer(gif).unwrap();
+        assert_eq!((l.x, l.y, l.size), (1.0, 0.0, LAYER_SIZE.1));
+    }
+
+    #[test]
+    fn layers_come_after_the_hook_and_copies_go_on_top() {
+        let (mut p, ..) = project();
+        p.assets.push(picture(3, AssetKind::Image, 0.0, (100, 100)));
+        let id = p.add_layer(3, 2.0).unwrap();
+        let copy = p.duplicate(id).unwrap();
+        assert_eq!(p.timeline.layers.last().map(|l| l.id), Some(copy));
+        assert_eq!(p.timeline.layer_rows(), [0, 1]);
+        let picked = p.add_to_hook(1.0, 2.0);
+        p.timeline.place_moment(picked[0], 0.0, 0.0);
+        let out = p.exported();
+        assert!((out.layers[0].start - 3.0).abs() < 1e-9);
+        assert!((out.layers[0].end - 8.0).abs() < 1e-9);
     }
 }

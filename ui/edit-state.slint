@@ -1,13 +1,16 @@
 // What Edit shows and the callbacks it raises. Rust (src/ui/bridge/edit.rs)
 // writes these from EditorState; times are timeline seconds.
 
-export enum EditKind { none, clip, text, music, moment }
-export enum EditNumber { speed, volume, brightness, contrast, saturation, fade-in, fade-out, text-size, music-volume }
+export enum EditKind { none, clip, text, music, moment, layer }
+export enum EditNumber {
+    speed, volume, brightness, contrast, saturation, fade-in, fade-out, text-size, music-volume,
+    layer-size, layer-volume, layer-opacity,
+}
 export enum EditChoice { filter, text-color, text-style, music-fade, aspect, fit, quality }
 export enum EditCommand {
     play, mute, split, delete, duplicate, nudge-left, nudge-right, trim-start, trim-end,
     step-back, step-forward, rotate, flip, reset-clip, add-text, undo, redo, clear-timeline,
-    clear-unused, export, cancel-export, play-hook, full-screen,
+    clear-unused, export, cancel-export, play-hook, full-screen, layer-centre, layer-fill,
 }
 
 export struct EditAssetView {
@@ -17,6 +20,8 @@ export struct EditAssetView {
     picture: image,
     has-picture: bool,
     audio: bool,
+    // A picture or GIF: it goes only on top of the video.
+    still: bool,
     used: bool,
     missing: bool,
 }
@@ -61,6 +66,38 @@ export struct EditHookView {
     summary: string,
     // Longer than a hook should be.
     long: bool,
+}
+
+// A video, picture or GIF on top of the video, on its row of the timeline.
+export struct EditLayerView {
+    id: int,
+    name: string,
+    start: float,
+    end: float,
+    row: int,
+    // How far each edge can still be pulled out: a video ends with its file.
+    room-before: float,
+    room-after: float,
+    picture: image,
+    has-picture: bool,
+    selected: bool,
+    missing: bool,
+}
+
+// One on top of the preview at the playhead.
+export struct EditOnTopView {
+    id: int,
+    name: string,
+    // Its centre, as a fraction of the picture.
+    x: float,
+    y: float,
+    // Its width as a share of the picture's, and its height over its width.
+    size: float,
+    ratio: float,
+    opacity: float,
+    picture: image,
+    has-picture: bool,
+    selected: bool,
 }
 
 export struct EditTextView {
@@ -110,6 +147,15 @@ export struct EditTextProps {
     style: int,
 }
 
+export struct EditLayerProps {
+    name: string,
+    // A video with sound can be heard.
+    sound: bool,
+    size: float,
+    volume: float,
+    opacity: float,
+}
+
 export struct EditMusicView {
     active: bool,
     name: string,
@@ -126,12 +172,16 @@ export global EditUi {
     in property <EditMusicView> music;
     in property <EditHookView> hook;
     in property <[EditMomentView]> moments;
+    in property <[EditLayerView]> layers;
+    in property <[EditOnTopView]> on-top;
+    in property <int> layer-rows;
     in property <int> text-rows;
     in property <int> importing;
 
     in property <EditKind> kind;
     in property <EditClipProps> clip;
     in property <EditTextProps> text;
+    in property <EditLayerProps> layer;
     // Changes when the text field must show `text` again.
     in property <int> text-revision;
     in property <[color]> text-colors;
@@ -154,6 +204,8 @@ export global EditUi {
     // The side panels, which can be closed to give the preview more room.
     in-out property <bool> media-open: true;
     in-out property <bool> inspector-open: true;
+    // The video's shape and quality, shown above what is selected.
+    in-out property <bool> video-open: true;
     // The preview fills the screen.
     in property <bool> full-screen;
     // Opacity of the black a fade puts over the preview, and of the white
@@ -185,7 +237,10 @@ export global EditUi {
     callback set-choice(EditChoice, int);
     callback add-files();
     callback add-music();
+    // Videos, pictures or GIFs to put on top of the video, at the playhead.
+    callback add-layers();
     callback place(int);
+    callback place-layer(int);
     callback remove-asset(int);
     callback select(EditKind, int);
     callback seek(float);
@@ -195,6 +250,9 @@ export global EditUi {
     callback trim-clip(int, float, float);
     callback move-text(int, float, float);
     callback time-text-item(int, float, float);
+    // A layer placed on the picture: its centre and its width.
+    callback move-layer(int, float, float, float);
+    callback time-layer(int, float, float);
     // Timeline seconds, in either order.
     callback add-to-hook(float, float);
     // A moment dragged along the hook's row, dropped with its left edge at

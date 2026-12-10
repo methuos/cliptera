@@ -11,10 +11,11 @@ use super::*;
 use crate::app::editor::{EditAction, EditParam, EditorState, Selected};
 use crate::app::state::{AppMode, AppState};
 use crate::domain::editor::{
-    Aspect, EditClip, Entrance, Filter, Fit, Id, Quality, TextStyle, HOOK_ADVISED, HOOK_ENTRANCE,
-    LETTERS, TEXT_COLORS,
+    Aspect, AssetKind, EditClip, Entrance, Filter, Fit, Id, Quality, TextStyle, HOOK_ADVISED,
+    HOOK_ENTRANCE, LETTERS, TEXT_COLORS,
 };
 use crate::domain::fonts::Fonts;
+use crate::services::editor::Pictures;
 use crate::ui::generated as ui;
 use ui::{EditChoice, EditCommand, EditKind, EditNumber, EditUi};
 
@@ -26,7 +27,11 @@ pub(super) struct EditModels {
     texts: Rc<VecModel<ui::EditTextView>>,
     overlays: Rc<VecModel<ui::EditOverlayView>>,
     moments: Rc<VecModel<ui::EditMomentView>>,
+    layers: Rc<VecModel<ui::EditLayerView>>,
+    on_top: Rc<VecModel<ui::EditOnTopView>>,
     images: RefCell<HashMap<usize, (Arc<VideoFrame>, Image)>>,
+    /// The frames of pictures on top, by their frames and number.
+    pictures: RefCell<PictureImages>,
     /// Revision last shown.
     shown: Cell<Option<u64>>,
 }
@@ -46,10 +51,59 @@ impl Default for EditModels {
             texts: Rc::default(),
             overlays: Rc::default(),
             moments: Rc::default(),
+            layers: Rc::default(),
+            on_top: Rc::default(),
             images: RefCell::default(),
+            pictures: RefCell::default(),
             shown: Cell::new(None),
         }
     }
+}
+
+/// Images made from the frames of pictures on top: by their frames and
+/// number, with the frames they were made from.
+type PictureImages = HashMap<(usize, usize), (Arc<Pictures>, Image)>;
+
+thread_local! {
+    /// The newest frame of each video on top, from its player.
+    static LAYER_FRAMES: RefCell<HashMap<Id, Image>> = RefCell::default();
+}
+
+/// Where the frames of a video on top go: shown on the preview, and kept
+/// for when it shows again. Only the newest frame waits to be shown.
+pub(super) fn layer_sinks(window: slint::Weak<AppWindow>) -> crate::app::controller::LayerSinks {
+    Box::new(move |id| {
+        let window = window.clone();
+        let latest: Arc<Mutex<Option<VideoFrame>>> = Arc::default();
+        let scheduled = Arc::new(AtomicBool::new(false));
+        Box::new(move |frame| {
+            *latest.lock().unwrap_or_else(|p| p.into_inner()) = Some(frame);
+            if scheduled.swap(true, Ordering::AcqRel) {
+                return;
+            }
+            let (latest, scheduled) = (latest.clone(), scheduled.clone());
+            let _ = window.upgrade_in_event_loop(move |window| {
+                scheduled.store(false, Ordering::Release);
+                let Some(frame) = latest.lock().unwrap_or_else(|p| p.into_inner()).take() else {
+                    return;
+                };
+                let image = Image::from_rgba8(SharedPixelBuffer::<Rgba8Pixel>::clone_from_slice(
+                    &frame.rgba,
+                    frame.width,
+                    frame.height,
+                ));
+                LAYER_FRAMES.with(|frames| frames.borrow_mut().insert(id, image.clone()));
+                let shown = window.global::<EditUi>().get_on_top();
+                for row in 0..shown.row_count() {
+                    if let Some(mut item) = shown.row_data(row).filter(|i| i.id == id as i32) {
+                        item.picture = image.clone();
+                        item.has_picture = true;
+                        shown.set_row_data(row, item);
+                    }
+                }
+            });
+        })
+    })
 }
 
 /// Makes `model` hold `rows`, keeping the elements of rows that stay.
@@ -96,6 +150,14 @@ fn clip_note(clip: &EditClip) -> String {
     notes.join(" ")
 }
 
+/// What Edit's open dialog is for.
+#[derive(Debug, Clone, Copy)]
+enum Picked {
+    Media,
+    Music,
+    Layers,
+}
+
 impl Bridge {
     pub(super) fn connect_edit(self: &Rc<Self>, window: &AppWindow) {
         let ui = window.global::<EditUi>();
@@ -104,6 +166,8 @@ impl Bridge {
         ui.set_texts(ModelRc::from(self.edit.texts.clone()));
         ui.set_overlays(ModelRc::from(self.edit.overlays.clone()));
         ui.set_moments(ModelRc::from(self.edit.moments.clone()));
+        ui.set_layers(ModelRc::from(self.edit.layers.clone()));
+        ui.set_on_top(ModelRc::from(self.edit.on_top.clone()));
         let colors: Vec<Color> = TEXT_COLORS.iter().map(|c| rgb(*c)).collect();
         ui.set_text_colors(ModelRc::new(VecModel::from(colors)));
         ui.on_clock(|seconds| {
@@ -126,6 +190,9 @@ impl Bridge {
                 EditNumber::FadeOut => EditParam::FadeOut,
                 EditNumber::TextSize => EditParam::TextSize,
                 EditNumber::MusicVolume => EditParam::MusicVolume,
+                EditNumber::LayerSize => EditParam::LayerSize,
+                EditNumber::LayerVolume => EditParam::LayerVolume,
+                EditNumber::LayerOpacity => EditParam::LayerOpacity,
             };
             bridge.edit_action(EditAction::Set(param, f64::from(value)));
         });
@@ -136,11 +203,32 @@ impl Bridge {
             }
         });
         let bridge = self.clone();
-        ui.on_add_files(move || bridge.show_edit_dialog(false));
+        ui.on_add_files(move || bridge.show_edit_dialog(Picked::Media));
         let bridge = self.clone();
-        ui.on_add_music(move || bridge.show_edit_dialog(true));
+        ui.on_add_music(move || bridge.show_edit_dialog(Picked::Music));
+        let bridge = self.clone();
+        ui.on_add_layers(move || bridge.show_edit_dialog(Picked::Layers));
         let bridge = self.clone();
         ui.on_place(move |id| bridge.edit_action(EditAction::Place(id as Id)));
+        let bridge = self.clone();
+        ui.on_place_layer(move |id| bridge.edit_action(EditAction::PlaceLayer(id as Id)));
+        let bridge = self.clone();
+        ui.on_move_layer(move |id, x, y, size| {
+            bridge.edit_action(EditAction::MoveLayer(
+                id as Id,
+                f64::from(x),
+                f64::from(y),
+                f64::from(size),
+            ))
+        });
+        let bridge = self.clone();
+        ui.on_time_layer(move |id, start, end| {
+            bridge.edit_action(EditAction::TimeLayer(
+                id as Id,
+                f64::from(start),
+                f64::from(end),
+            ))
+        });
         let bridge = self.clone();
         ui.on_remove_asset(move |id| bridge.edit_action(EditAction::RemoveAsset(id as Id)));
         let bridge = self.clone();
@@ -151,6 +239,7 @@ impl Bridge {
                 EditKind::Text => Selected::Text(id as Id),
                 EditKind::Music => Selected::Music,
                 EditKind::Moment => Selected::Moment(id as Id),
+                EditKind::Layer => Selected::Layer(id as Id),
             }))
         });
         let bridge = self.clone();
@@ -203,27 +292,32 @@ impl Bridge {
         self.dispatch(Action::Edit(action));
     }
 
-    fn show_edit_dialog(self: &Rc<Self>, music: bool) {
+    fn show_edit_dialog(self: &Rc<Self>, kind: Picked) {
         if self.dialog_open.replace(true) {
             return;
         }
         let bridge = self.clone();
         let spawned = slint::spawn_local(async move {
             let picked = match bridge.window.upgrade() {
-                Some(window) if music => dialogs::pick_music(window.window()).await,
-                Some(window) => dialogs::pick_videos(window.window()).await,
+                Some(window) => match kind {
+                    Picked::Music => dialogs::pick_music(window.window()).await,
+                    Picked::Media => dialogs::pick_videos(window.window()).await,
+                    Picked::Layers => dialogs::pick_layers(window.window()).await,
+                },
                 None => Vec::new(),
             };
             bridge.dialog_open.set(false);
-            let mut picked = picked.into_iter();
-            if !music {
-                let files: Vec<PathBuf> = picked.collect();
-                if !files.is_empty() {
-                    bridge.edit_action(EditAction::AddFiles(files));
-                }
-            } else if let Some(path) = picked.next() {
-                bridge.edit_action(EditAction::AddMusic(path));
+            if picked.is_empty() {
+                return;
             }
+            bridge.edit_action(match kind {
+                Picked::Media => EditAction::AddFiles(picked),
+                Picked::Layers => EditAction::AddLayers(picked),
+                Picked::Music => match picked.into_iter().next() {
+                    Some(path) => EditAction::AddMusic(path),
+                    None => return,
+                },
+            });
         });
         if let Err(err) = spawned {
             self.dialog_open.set(false);
@@ -284,14 +378,17 @@ impl Bridge {
                 ui::EditAssetView {
                     id: asset.id as i32,
                     name: asset.name.as_str().into(),
-                    detail: match asset.size {
-                        Some((w, h)) => format!("{length}  {w}×{h}"),
-                        None => format!("{length}  sound"),
+                    detail: match (asset.kind, asset.size) {
+                        (AssetKind::Image, Some((w, h))) => format!("Picture  {w}×{h}"),
+                        (AssetKind::Gif, Some((w, h))) => format!("GIF  {length}  {w}×{h}"),
+                        (_, Some((w, h))) => format!("{length}  {w}×{h}"),
+                        (_, None) => format!("{length}  sound"),
                     }
                     .tr(),
                     has_picture: frame.is_some(),
                     picture: frame.map(&mut image).unwrap_or_default(),
                     audio: !asset.has_video(),
+                    still: asset.is_picture(),
                     used: edit.is_used(asset.id),
                     missing: edit.missing.contains(&asset.id),
                 }
@@ -358,6 +455,43 @@ impl Bridge {
             .collect();
         update(&self.edit.moments, moments);
         ui.set_hook(hook_view(edit));
+        let rows = timeline.layer_rows();
+        let layers = timeline
+            .layers
+            .iter()
+            .zip(&rows)
+            .map(|(layer, row)| {
+                let asset = project.asset(layer.asset);
+                let frame = edit
+                    .thumbs
+                    .get(&layer.asset)
+                    .and_then(|all| all.iter().flatten().next());
+                // A video can't be pulled past its file's start or end; a
+                // picture can last as long as wanted.
+                let (before, after) = match asset {
+                    Some(a) if a.kind == AssetKind::Video => (
+                        layer.from.min(layer.start),
+                        (a.duration - layer.from - layer.length()).max(0.0),
+                    ),
+                    _ => (layer.start, 24.0 * 3600.0),
+                };
+                ui::EditLayerView {
+                    id: layer.id as i32,
+                    name: asset.map_or("", |a| a.name.as_str()).into(),
+                    start: layer.start as f32,
+                    end: layer.end as f32,
+                    row: *row as i32,
+                    room_before: before as f32,
+                    room_after: after as f32,
+                    has_picture: frame.is_some(),
+                    picture: frame.map(&mut image).unwrap_or_default(),
+                    selected: edit.selected == Selected::Layer(layer.id),
+                    missing: edit.missing.contains(&layer.asset),
+                }
+            })
+            .collect();
+        update(&self.edit.layers, layers);
+        ui.set_layer_rows(rows.iter().max().map_or(0, |m| *m as i32 + 1));
         *self.edit.images.borrow_mut() = images;
 
         let rows = timeline.text_rows();
@@ -376,6 +510,7 @@ impl Bridge {
             .collect();
         update(&self.edit.texts, texts);
         ui.set_text_rows(rows.iter().max().map_or(0, |m| *m as i32 + 1));
+
         ui.set_importing(edit.importing.len() as i32);
 
         ui.set_music(match &timeline.music {
@@ -423,6 +558,19 @@ impl Bridge {
                         // Typed in Settings, rather than one of the colours.
                         custom: !TEXT_COLORS.contains(&text.rgb()),
                         style: index_of(&TextStyle::ALL, text.style),
+                    });
+                }
+            }
+            Selected::Layer(id) => {
+                if let Some(layer) = project.layer(id) {
+                    kind = EditKind::Layer;
+                    let asset = project.asset(layer.asset);
+                    ui.set_layer(ui::EditLayerProps {
+                        name: asset.map_or("", |a| a.name.as_str()).into(),
+                        sound: asset.is_some_and(|a| a.has_audio && !a.is_picture()),
+                        size: layer.size as f32,
+                        volume: layer.volume as f32,
+                        opacity: layer.opacity as f32,
                     });
                 }
             }
@@ -531,11 +679,73 @@ impl Bridge {
             })
             .collect();
         update(&self.edit.overlays, overlays);
+        self.sync_on_top(edit, at);
         ui.set_exporting(edit.export.is_some());
         ui.set_progress(edit.export.unwrap_or(0.0));
         ui.set_status(crate::ui::i18n::tr(edit.status.as_str()));
         let output = edit.saved_output().map(|path| path.display().to_string());
         ui.set_saved_path(output.unwrap_or_default().into());
+    }
+}
+
+impl Bridge {
+    /// What is on top of the video at `at`, as the export shows it: nothing
+    /// while the hook plays.
+    fn sync_on_top(&self, edit: &EditorState, at: f64) {
+        let project = &edit.project;
+        let layers = &project.timeline.layers;
+        let mut cache = self.edit.pictures.borrow_mut();
+        // Made once for each frame, while its picture is in Edit.
+        cache.retain(|_, (pictures, _)| edit.pictures.values().any(|p| Arc::ptr_eq(p, pictures)));
+        let shown = layers
+            .iter()
+            .filter(|layer| edit.hook_playing.is_none() && layer.shows_at(at))
+            .filter_map(|layer| {
+                let asset = project.asset(layer.asset)?;
+                let (w, h) = asset.size?;
+                let picture = match asset.kind {
+                    AssetKind::Video => LAYER_FRAMES.with(|f| f.borrow().get(&layer.id).cloned()),
+                    _ => edit.pictures.get(&asset.id).and_then(|pictures| {
+                        let frame = pictures.at(layer.file_time(at, asset))?;
+                        let index = pictures
+                            .frames
+                            .iter()
+                            .position(|f| std::ptr::eq(f, frame))?;
+                        let key = (Arc::as_ptr(pictures) as usize, index);
+                        let (_, image) = cache.entry(key).or_insert_with(|| {
+                            let image = Image::from_rgba8(
+                                SharedPixelBuffer::<Rgba8Pixel>::clone_from_slice(
+                                    &frame.rgba,
+                                    frame.width,
+                                    frame.height,
+                                ),
+                            );
+                            (pictures.clone(), image)
+                        });
+                        Some(image.clone())
+                    }),
+                };
+                Some(ui::EditOnTopView {
+                    id: layer.id as i32,
+                    name: asset.name.as_str().into(),
+                    x: layer.x as f32,
+                    y: layer.y as f32,
+                    size: layer.size as f32,
+                    ratio: (f64::from(h) / f64::from(w.max(1))) as f32,
+                    opacity: layer.opacity as f32,
+                    has_picture: picture.is_some(),
+                    picture: picture.unwrap_or_default(),
+                    selected: edit.selected == Selected::Layer(layer.id),
+                })
+            })
+            .collect();
+        drop(cache);
+        update(&self.edit.on_top, shown);
+        LAYER_FRAMES.with(|frames| {
+            frames
+                .borrow_mut()
+                .retain(|id, _| layers.iter().any(|l| l.id == *id));
+        });
     }
 }
 
@@ -612,6 +822,8 @@ fn command_action(command: EditCommand) -> EditAction {
         EditCommand::ClearUnused => EditAction::ClearUnused,
         EditCommand::PlayHook => EditAction::PlayHook,
         EditCommand::FullScreen => EditAction::ToggleFullScreen,
+        EditCommand::LayerCentre => EditAction::ArrangeLayer(false),
+        EditCommand::LayerFill => EditAction::ArrangeLayer(true),
         EditCommand::Export => EditAction::Export,
         EditCommand::CancelExport => EditAction::CancelExport,
     }
