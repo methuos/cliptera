@@ -82,19 +82,19 @@ move and resize the webcams and the game. Each webcam keeps its shape, and its
 corners can be sharp or rounded.
 
 <p align="center">
-  <img src="docs/images/vertical.png" alt="The 9:16 page: boxes around two webcams on the video on the left, and the vertical video they make on the right">
+  <img src="docs/images/vertical.png" alt="The 9:16 page: two webcams marked on the video on the left, and the vertical video they make on the right">
 </p>
 
 ### Convey: cut the pauses, add subtitles
 
-Choose what to cut and which subtitles the video gets. For a song, paste the
-lyrics: each line is timed to the voice and shown just as you wrote it. For a
-podcast, Cliptera writes down what is said. Before the video is cut, you can
-read every line and correct any word. Convey can also make the video vertical
-and even out quiet and loud voices.
+Choose what to cut and which subtitles the video gets, in one of six styles.
+For a song, paste the lyrics: each line is timed to the voice and shown just
+as you wrote it. For a podcast, Cliptera writes down what is said. Before the
+video is cut, you can read every line and correct any word. Convey can also
+make the video vertical and even out quiet and loud voices.
 
 <p align="center">
-  <img src="docs/images/convey.png" alt="The Convey page: choices for cutting, layout and subtitles, with Song chosen and two lines of lyrics pasted in">
+  <img src="docs/images/convey.png" alt="The Convey page: choices for cutting, layout and subtitles, with Song and the Neon style chosen and two lines of lyrics pasted in">
 </p>
 
 ### Edit: clips, text and music on a timeline
@@ -107,7 +107,7 @@ them to the start, and they play first, as its intro, with a flash between
 them. Then export for any platform: 16:9, 9:16, 1:1 or 4:5.
 
 <p align="center">
-  <img src="docs/images/edit.png" alt="The Edit page: a vertical video with an Arabic and an English text, above a timeline with three clips, the Hook row, two texts and a song">
+  <img src="docs/images/edit.png" alt="The Edit page: a vertical video with a face cam on top and an Arabic and an English text, above a timeline with the face cam's row, three clips, the Hook row, two texts and a song">
 </p>
 
 ### Settings: make it yours

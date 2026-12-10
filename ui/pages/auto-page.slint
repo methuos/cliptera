@@ -155,7 +155,8 @@ component Subtitles inherits Group {
                     ? [@tr("Clean"), @tr("Bold"), @tr("Karaoke")]
                     : [@tr("Pop"), @tr("One word"), @tr("Neon")];
                 selected: UiState.auto-options.captions - row * 3;
-                segment-width: 72px;
+                // Wide enough for every name, so both rows line up.
+                segment-width: 78px;
                 enabled: UiState.auto-options.subtitles && !UiState.auto-busy;
                 activated(index) => { UiState.auto-set-captions(row * 3 + index); }
             }
