@@ -6,6 +6,10 @@ All notable changes to Cliptera are listed here. The format follows
 
 ## [Unreleased]
 
+## [0.3.1] - 2026-12-13
+
+Downloads say when a site sends a video without sound.
+
 ### Fixed
 
 - **Download: videos a site sends without sound say so.** Instagram sends
@@ -205,7 +209,8 @@ The first release of Cliptera, for Windows 10 and 11 (64-bit) and Linux.
   a `.deb` for Ubuntu, Debian and Linux Mint, and a `.tar.gz` for other Linux
   systems.
 
-[Unreleased]: https://github.com/methuos/cliptera/compare/v0.3.0...HEAD
+[Unreleased]: https://github.com/methuos/cliptera/compare/v0.3.1...HEAD
+[0.3.1]: https://github.com/methuos/cliptera/compare/v0.3.0...v0.3.1
 [0.3.0]: https://github.com/methuos/cliptera/compare/v0.2.0...v0.3.0
 [0.2.0]: https://github.com/methuos/cliptera/compare/v0.1.0...v0.2.0
 [0.1.0]: https://github.com/methuos/cliptera/releases/tag/v0.1.0
