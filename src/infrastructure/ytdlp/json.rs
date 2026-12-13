@@ -29,6 +29,8 @@ struct RawInfo {
     width: Option<Value>,
     height: Option<Value>,
     fps: Option<Value>,
+    /// The chosen format's sound, for a site that lists no formats.
+    acodec: Option<String>,
     formats: Option<Vec<Value>>,
 }
 
@@ -51,6 +53,7 @@ pub fn parse_info(stdout: &[u8]) -> Result<RemoteMediaInfo, SourceError> {
         (None, Some(false)) => LiveStatus::NotLive,
         (None, None) => LiveStatus::Unknown,
     };
+    let sound = sound(raw.formats.as_deref(), raw.acodec.as_deref());
 
     Ok(RemoteMediaInfo {
         id: raw.id.as_ref().and_then(value_text),
@@ -70,7 +73,29 @@ pub fn parse_info(stdout: &[u8]) -> Result<RemoteMediaInfo, SourceError> {
             .and_then(Value::as_f64)
             .filter(|fps| fps.is_finite() && *fps > 0.0),
         format_count: raw.formats.map_or(0, |formats| formats.len()),
+        sound,
     })
+}
+
+/// Whether the site sends sound with the video. yt-dlp marks a format it
+/// knows to be silent `"none"` and leaves out a codec it doesn't know, so
+/// only when every format is marked is there surely none: yt-dlp then saves
+/// the video alone.
+fn sound(formats: Option<&[Value]>, chosen: Option<&str>) -> Option<bool> {
+    let codecs: Vec<Option<&str>> = match formats {
+        Some(formats) if !formats.is_empty() => formats
+            .iter()
+            .map(|format| format["acodec"].as_str())
+            .collect(),
+        _ => vec![chosen],
+    };
+    if codecs.iter().flatten().any(|codec| *codec != "none") {
+        Some(true)
+    } else if codecs.iter().all(|codec| *codec == Some("none")) {
+        Some(false)
+    } else {
+        None
+    }
 }
 
 /// Turns a failed run's stderr into a typed error. yt-dlp reports failures
@@ -240,6 +265,53 @@ mod tests {
         assert_eq!(info.frame_rate, Some(60.0));
         assert_eq!(info.format_count, 3);
         assert!(info.thumbnail.unwrap().starts_with("https://i.ytimg.com/"));
+    }
+
+    /// In the shape of what yt-dlp 2026.12.06 listed for an Instagram reel
+    /// that Instagram sends without its sound (December 2026); names, numbers
+    /// and links made up. Its three plain files and its DASH videos are all
+    /// marked silent, and there is no sound track to join them with.
+    const INSTAGRAM_WITHOUT_SOUND: &str = r#"{
+        "id": "Cx0Ab1Cd2Ef", "title": "Video by someone", "extractor_key": "Instagram",
+        "formats": [
+            {"format_id": "0", "acodec": "none"},
+            {"format_id": "1", "acodec": "none"},
+            {"format_id": "2", "acodec": "none"},
+            {"format_id": "dash-1000000000000001v", "vcodec": "vp09.00.31.08.00.01.01.01.00", "acodec": "none"},
+            {"format_id": "dash-1000000000000002v", "vcodec": "vp09.00.40.08.00.01.01.01.00", "acodec": "none"}
+        ],
+        "format_id": "dash-1000000000000002v", "vcodec": "vp09.00.40.08.00.01.01.01.00", "acodec": "none"
+    }"#;
+
+    #[test]
+    fn a_site_that_sends_no_sound_is_noticed() {
+        let info = parse_info(INSTAGRAM_WITHOUT_SOUND.as_bytes()).unwrap();
+        assert_eq!(info.sound, Some(false));
+        // Another reel of the same account: its sound comes as its own track.
+        let reel = br#"{ "id": "Cx9Zy8Xw7Vu", "formats": [
+            {"format_id": "dash-2000000000000001a", "vcodec": "none", "acodec": "mp4a.40.5"},
+            {"format_id": "1"},
+            {"format_id": "dash-2000000000000002v", "vcodec": "vp09.00.40.08", "acodec": "none"}
+        ] }"#;
+        assert_eq!(parse_info(reel).unwrap().sound, Some(true));
+        // Codecs yt-dlp doesn't know say nothing either way.
+        assert_eq!(parse_info(YOUTUBE_VOD.as_bytes()).unwrap().sound, None);
+        let partly = br#"{ "id": "x", "formats": [{"acodec": "none"}, {"format_id": "1"}] }"#;
+        assert_eq!(parse_info(partly).unwrap().sound, None);
+        // A site that lists no formats: the one yt-dlp chose.
+        assert_eq!(
+            parse_info(br#"{ "id": "x", "acodec": "none" }"#)
+                .unwrap()
+                .sound,
+            Some(false)
+        );
+        assert_eq!(
+            parse_info(br#"{ "id": "x", "acodec": "aac" }"#)
+                .unwrap()
+                .sound,
+            Some(true)
+        );
+        assert_eq!(parse_info(br#"{ "id": "x" }"#).unwrap().sound, None);
     }
 
     #[test]

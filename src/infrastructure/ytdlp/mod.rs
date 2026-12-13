@@ -23,7 +23,8 @@ use crate::infrastructure::process::{self, ProcessError, ProcessSpec};
 use crate::services::background::BoxFuture;
 use crate::services::operation::{CachedCut, OperationControl};
 use crate::services::source::{
-    OnlineClipRequest, OnlineOperationKind, OnlineSourceBackend, OnlineTransferRequest, SourceError,
+    OnlineClipRequest, OnlineOperationKind, OnlineSourceBackend, OnlineTransferRequest, SavedFile,
+    SourceError,
 };
 
 /// How long an inspection may take before yt-dlp is killed. It needs the
@@ -297,7 +298,7 @@ impl OnlineSourceBackend for YtDlpBackend {
         url: &SourceUrl,
         request: OnlineTransferRequest,
         control: OperationControl,
-    ) -> BoxFuture<Result<PathBuf, SourceError>> {
+    ) -> BoxFuture<Result<SavedFile, SourceError>> {
         let tool = tool.to_owned();
         let url = url.clone();
         Box::pin(async move {
@@ -424,14 +425,18 @@ async fn transfer(
     url: &SourceUrl,
     mut request: OnlineTransferRequest,
     control: &OperationControl,
-) -> Result<PathBuf, String> {
+) -> Result<SavedFile, String> {
     let ffmpeg = request
         .ffmpeg
         .clone()
         .ok_or("FFmpeg is required for downloads and recording")?;
     if request.kind == OnlineOperationKind::Record {
         let patience = record::Patience::default();
-        return record::record(tool, url, &request, &ffmpeg, control, patience).await;
+        let path = record::record(tool, url, &request, &ffmpeg, control, patience).await?;
+        return Ok(SavedFile {
+            path,
+            silent: false,
+        });
     }
     let target_dir = request.output_dir.clone();
     let work = OutputWorkspace::new(&target_dir)?;
@@ -450,6 +455,12 @@ async fn transfer(
     }
     control.report("Verifying captured media…", None);
     let media = output::verify(&request.ffprobe, &staged, None, false).await?;
+    // Some sites send a video with no sound at all, as Instagram does some
+    // posts; yt-dlp then saves the picture alone.
+    let silent = media.has_video() && !media.has_audio();
+    if silent {
+        tracing::warn!("The site sent this video without sound");
+    }
     let needs_encode = request.vertical && !request.audio_only;
     let (final_path, name) = if needs_encode {
         // Named after the video, as every other download is.
@@ -492,7 +503,8 @@ async fn transfer(
     };
     control.report("Verifying output…", None);
     output::verify(&request.ffprobe, &final_path, media.duration, needs_encode).await?;
-    work.publish(&final_path, &target_dir.join(name))
+    let path = work.publish(&final_path, &target_dir.join(name))?;
+    Ok(SavedFile { path, silent })
 }
 
 fn processing_command(ffmpeg: &Path, input: &Path) -> ProcessSpec {

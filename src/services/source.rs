@@ -54,6 +54,15 @@ pub struct OnlineClipRequest {
     pub studio: Option<StudioComposition>,
 }
 
+/// What a download or a recording saved.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct SavedFile {
+    pub path: PathBuf,
+    /// A downloaded video whose file has no sound, as its site sent it.
+    /// Recordings aren't looked at.
+    pub silent: bool,
+}
+
 /// A clip to be made from footage copied out of the player, or from a file of
 /// the user's, which is only read.
 pub struct LiveClipRequest {
@@ -91,14 +100,14 @@ pub trait OnlineSourceBackend: Send + Sync {
     ) -> BoxFuture<Result<RemoteMediaInfo, SourceError>>;
 
     /// Downloads or records one online source. The backend returns the final
-    /// output path. Implementations must use direct argv and never a shell.
+    /// output. Implementations must use direct argv and never a shell.
     fn transfer(
         &self,
         tool: &Path,
         url: &SourceUrl,
         request: OnlineTransferRequest,
         _control: OperationControl,
-    ) -> BoxFuture<Result<PathBuf, SourceError>>;
+    ) -> BoxFuture<Result<SavedFile, SourceError>>;
 
     /// Saves recordings that an earlier run was interrupted in.
     fn recover(
@@ -288,7 +297,7 @@ pub enum SourceEvent {
     TransferFinished {
         operation: Operation,
         kind: OnlineOperationKind,
-        result: Result<PathBuf, SourceError>,
+        result: Result<SavedFile, SourceError>,
     },
     ClipFinished {
         job: JobId,
@@ -657,6 +666,8 @@ pub(crate) mod tests {
         pub calls: Arc<AtomicUsize>,
         /// What an earlier run left.
         pub left: Vec<PathBuf>,
+        /// Its downloads come without sound.
+        pub silent: bool,
     }
 
     impl FakeBackend {
@@ -666,6 +677,7 @@ pub(crate) mod tests {
                 hang: false,
                 calls: Arc::new(AtomicUsize::new(0)),
                 left: Vec::new(),
+                silent: false,
             }
         }
 
@@ -710,13 +722,14 @@ pub(crate) mod tests {
             _url: &SourceUrl,
             request: OnlineTransferRequest,
             _control: OperationControl,
-        ) -> BoxFuture<Result<PathBuf, SourceError>> {
+        ) -> BoxFuture<Result<SavedFile, SourceError>> {
             let name = match request.kind {
                 OnlineOperationKind::Download => "download.mp4",
                 OnlineOperationKind::Record => "recording.mp4",
             };
             let path = request.output_dir.join(name);
             let record = request.kind == OnlineOperationKind::Record;
+            let silent = self.silent && !record;
             let mut stop = _control.stop.clone();
             Box::pin(async move {
                 // Like the real recorder, a recording runs until Stop & Save.
@@ -727,7 +740,7 @@ pub(crate) mod tests {
                         }
                     }
                 }
-                Ok(path)
+                Ok(SavedFile { path, silent })
             })
         }
 

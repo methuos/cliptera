@@ -252,6 +252,10 @@ pub struct RemoteMediaInfo {
     pub height: Option<u32>,
     pub frame_rate: Option<f64>,
     pub format_count: usize,
+    /// Whether the site sends the video's sound. `Some(false)` when every
+    /// format it offers is marked as having none, as Instagram does with some
+    /// posts: no download can then have sound.
+    pub sound: Option<bool>,
 }
 
 impl RemoteMediaInfo {

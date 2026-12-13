@@ -2319,6 +2319,21 @@ msgstr "ثلاثة تنزيلات جارية؛ انتظر حتى ينتهي أح
 msgid "yt-dlp is required for online download and recording"
 msgstr "يلزم yt-dlp للتنزيل والتسجيل من الإنترنت"
 
+msgid "{} sends this video without sound, so there is none to save"
+msgstr "يرسل {} هذا الفيديو بلا صوت، فلا صوت لحفظه"
+
+msgid "The site sends this video without sound, so there is none to save"
+msgstr "يرسل الموقع هذا الفيديو بلا صوت، فلا صوت لحفظه"
+
+msgid "Saved, but {} sends this video without sound"
+msgstr "حُفظ، لكن {} يرسل هذا الفيديو بلا صوت"
+
+msgid "Saved, but the site sends this video without sound"
+msgstr "حُفظ، لكن الموقع يرسل هذا الفيديو بلا صوت"
+
+msgid "No sound"
+msgstr "بلا صوت"
+
 msgid "On top: "
 msgstr "فوق الفيديو: "
 

@@ -6,6 +6,15 @@ All notable changes to Cliptera are listed here. The format follows
 
 ## [Unreleased]
 
+### Fixed
+
+- **Download: videos a site sends without sound say so.** Instagram sends
+  some posts with no sound at all, only their picture; Cliptera saved them as
+  silent videos and said only "Saved". Such a download now reads "Saved, but
+  Instagram sends this video without sound", Clip and 9:16 show **No sound**
+  among the video's details, and **Sound only** stops at once with why,
+  instead of failing after the download.
+
 ## [0.3.0] - 2026-12-10
 
 Videos, pictures and GIFs on top of Edit's video, three new subtitle styles,

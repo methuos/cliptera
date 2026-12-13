@@ -13,7 +13,24 @@ use std::time::Duration;
 use cliptera::app::state::{AppMode, DownloadState, RemoteStatus, RenderState};
 use cliptera::app::{Action, AppState};
 use cliptera::domain::{PlaybackStatus, ThemeMode};
+use i_slint_backend_testing::{AccessibleRole, ElementQuery};
 use rig::{facts, video, Rig};
+
+/// A video's only track, in the shape of an Instagram post's manifest when
+/// Instagram sends the post without its sound: picture, and no sound track.
+const SILENT_MANIFEST: &str = r#"<?xml version="1.0" encoding="UTF-8"?>
+<MPD xmlns="urn:mpeg:dash:schema:mpd:2011" type="static"
+     profiles="urn:mpeg:dash:profile:isoff-on-demand:2011"
+     mediaPresentationDuration="PT6S" minBufferTime="PT2S">
+ <Period id="0" duration="PT6S">
+  <AdaptationSet id="0" contentType="video">
+   <Representation id="720v" bandwidth="800000" codecs="avc1.64001f"
+                   mimeType="video/mp4" width="1280" height="720">
+    <BaseURL>picture.mp4</BaseURL>
+   </Representation>
+  </AdaptationSet>
+ </Period>
+</MPD>"#;
 
 fn rendered(state: &AppState) -> bool {
     !matches!(
@@ -25,6 +42,18 @@ fn rendered(state: &AppState) -> bool {
 fn assert_length(path: &Path, seconds: f64) {
     let (_, _, length) = facts(path);
     assert!((length - seconds).abs() < 0.15, "{length}, not {seconds}");
+}
+
+/// Whether a file has a sound track.
+fn has_sound(path: &Path) -> bool {
+    let output = std::process::Command::new("ffprobe")
+        .args(["-v", "error", "-select_streams", "a", "-of", "csv=p=0"])
+        .args(["-show_entries", "stream=index"])
+        .arg(path)
+        .output()
+        .unwrap();
+    assert!(output.status.success(), "{path:?}");
+    !String::from_utf8_lossy(&output.stdout).trim().is_empty()
 }
 
 #[test]
@@ -169,6 +198,7 @@ fn an_online_video_is_clipped_made_vertical_and_downloaded() {
     let whole = download(false);
     assert_eq!(facts(&whole).0, (1280, 720));
     assert_length(&whole, 40.0);
+    assert!(has_sound(&whole));
     let sound = download(true);
     assert!(sound.extension().is_some_and(|e| e == "m4a"), "{sound:?}");
     rig.shot("vod-downloaded");
@@ -234,6 +264,73 @@ fn an_online_video_is_clipped_made_vertical_and_downloaded() {
         assert_eq!(rig.value(&format!("Link {n}")), "");
     }
     rig.shot("vod-three-downloaded");
+    assert_eq!(rig.errors(), [] as [String; 0]);
+
+    // A site may send a video without its sound, as Instagram does some
+    // posts. Its sound alone is refused at once; the video is saved, and why
+    // it is silent is said, there and on Clip.
+    let picture = std::process::Command::new("ffmpeg")
+        .args(["-v", "error", "-i"])
+        .arg(&raw)
+        .args(["-an", "-t", "6", "-c", "copy", "-movflags", "+faststart"])
+        .arg(dir.path().join("picture.mp4"))
+        .status()
+        .unwrap();
+    assert!(picture.success());
+    std::fs::write(dir.path().join("reel.mpd"), SILENT_MANIFEST).unwrap();
+    let reel = format!("{}/watch/reel.mpd", server.address);
+    let shown = |part: &str| {
+        ElementQuery::from_root(rig.app.window())
+            .match_accessible_role(AccessibleRole::Text)
+            .find_all()
+            .iter()
+            .any(|e| e.accessible_label().is_some_and(|l| l.contains(part)))
+    };
+    rig.app.dispatch(Action::SetAudioOnly(true));
+    rig.pump(Duration::from_millis(80));
+    rig.fill("Link 1", &reel);
+    rig.click("Download link 1");
+    rig.wait("the check", |s| s.download_boxes[0].problem.is_some());
+    let refused = "The site sends this video without sound, so there is none to save";
+    assert_eq!(
+        rig.app
+            .with_state(|s| s.download_boxes[0].problem.clone())
+            .as_deref(),
+        Some(refused)
+    );
+    assert!(shown(refused));
+    assert_eq!(
+        rig.value("Link 1"),
+        reel,
+        "the link stays, to save the video"
+    );
+    rig.shot("vod-silent-sound-only");
+    rig.app.dispatch(Action::SetAudioOnly(false));
+    rig.pump(Duration::from_millis(80));
+    let before = rig.saved().len();
+    rig.click("Download link 1");
+    rig.wait("the check", AppState::downloading);
+    rig.wait("the download", |s| !s.downloading());
+    let last = rig.app.with_state(|s| s.downloads.last().cloned().unwrap());
+    let DownloadState::Finished { output } = &last.state else {
+        panic!("{last:?}")
+    };
+    assert!(last.silent);
+    assert_eq!(facts(output).0, (1280, 720));
+    assert!(!has_sound(output));
+    assert_eq!(rig.saved().len(), before + 1);
+    rig.pump(Duration::from_millis(200));
+    assert!(shown("Saved, but the site sends this video without sound"));
+    rig.shot("vod-silent-saved");
+    rig.tab("Clip");
+    rig.fill("Source URL", &format!("{reel}\n"));
+    rig.wait("the video", |s| {
+        matches!(&s.remote, RemoteStatus::Ready(source) if source.metadata.sound == Some(false))
+    });
+    rig.pump(Duration::from_millis(200));
+    // On one line.
+    assert!(shown("No\u{a0}sound"));
+    rig.shot("vod-silent-clip");
     assert_eq!(rig.errors(), [] as [String; 0]);
 
     // A preview that can't play says so, and offers to try again.

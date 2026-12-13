@@ -37,8 +37,8 @@ use crate::services::playback::{
 use crate::services::render::{RenderEvent, RenderService};
 use crate::services::settings::SettingsService;
 use crate::services::source::{
-    LiveClipRequest, OnlineClipRequest, OnlineOperationKind, OnlineTransferRequest, SourceError,
-    SourceEvent, SourceService,
+    LiveClipRequest, OnlineClipRequest, OnlineOperationKind, OnlineTransferRequest, SavedFile,
+    SourceError, SourceEvent, SourceService,
 };
 use crate::services::tools::{ToolAvailability, ToolKind, ToolService, ToolSource};
 
@@ -2152,7 +2152,7 @@ impl AppController {
                     self.state.recording_stopping = false;
                     self.state.recording_progress.clear();
                     self.state.recording = match result {
-                        Ok(output) => {
+                        Ok(SavedFile { path: output, .. }) => {
                             tracing::info!("Recording saved: {}", output.display());
                             self.saved_to_edit(std::slice::from_ref(&output));
                             RecordingState::Finished { output }
@@ -2171,12 +2171,15 @@ impl AppController {
                 let crate::services::operation::Operation::Transfer(id) = operation else {
                     return Update::Nothing;
                 };
-                let state = match result {
-                    Ok(output) => {
+                let (state, silent) = match result {
+                    Ok(SavedFile {
+                        path: output,
+                        silent,
+                    }) => {
                         tracing::info!("Online media saved: {}", output.display());
                         self.saved_to_edit(std::slice::from_ref(&output));
                         self.free_box(id, None);
-                        DownloadState::Finished { output }
+                        (DownloadState::Finished { output }, silent)
                     }
                     Err(error) => {
                         tracing::error!("Download failed: {error}");
@@ -2186,11 +2189,12 @@ impl AppController {
                             &error.to_string(),
                         );
                         self.free_box(id, Some(error.user_message()));
-                        DownloadState::Failed { error }
+                        (DownloadState::Failed { error }, false)
                     }
                 };
                 if let Some(download) = self.state.downloads.iter_mut().find(|d| d.id == id) {
                     download.state = state;
+                    download.silent = silent;
                 }
                 Update::Source
             }
@@ -2340,6 +2344,8 @@ impl AppController {
             state: DownloadState::Running {
                 progress: "Preparing source…".into(),
             },
+            // Known once its file is.
+            silent: false,
         });
         Ok(id)
     }
@@ -2710,6 +2716,7 @@ mod tests {
             state: DownloadState::Running {
                 progress: "Downloading… — 10%".into(),
             },
+            silent: false,
         }
     }
     use crate::domain::media::tests::bare_media;
@@ -3043,7 +3050,10 @@ mod tests {
         let stale = SourceEvent::TransferFinished {
             operation: Operation::Record(999),
             kind: OnlineOperationKind::Record,
-            result: Ok(PathBuf::from("old.mp4")),
+            result: Ok(SavedFile {
+                path: PathBuf::from("old.mp4"),
+                silent: false,
+            }),
         };
         assert_eq!(
             h.controller
@@ -3289,6 +3299,96 @@ mod tests {
             .is_some_and(|p| p.contains("Record")));
         assert_eq!(entry.text, "https://kick.com/someone");
         assert!(!entry.busy() && h.controller.state.downloads.is_empty());
+    }
+
+    /// Downloads `url` from box 0 with the backend's answers, to the end.
+    fn download_in_box(h: &mut Harness, url: &str) -> Download {
+        type_into_box(h, 0, url);
+        let inspected = next_source_event(h);
+        h.controller
+            .dispatch(Action::Service(ServiceEvent::Source(inspected)));
+        let downloaded = next_source_event(h);
+        h.controller
+            .dispatch(Action::Service(ServiceEvent::Source(downloaded)));
+        h.controller.state.downloads.last().cloned().unwrap()
+    }
+
+    #[test]
+    fn a_video_its_site_sends_without_sound_says_so() {
+        // As yt-dlp finds some Instagram posts: every format silent, and so
+        // is the file saved.
+        let mut info = sample_info();
+        info.extractor = Some("Instagram".into());
+        info.sound = Some(false);
+        let mut h = online_harness(FakeBackend {
+            silent: true,
+            ..FakeBackend::returning(Ok(info))
+        });
+        h.controller.dispatch(Action::SetMode(AppMode::Download));
+        let reel = "https://www.instagram.com/reel/Cx0Ab1Cd2Ef/";
+
+        // Only its sound: there is none, which the box says at once.
+        h.controller.dispatch(Action::SetAudioOnly(true));
+        type_into_box(&mut h, 0, reel);
+        let inspected = next_source_event(&mut h);
+        h.controller
+            .dispatch(Action::Service(ServiceEvent::Source(inspected)));
+        let entry = &h.controller.state.download_boxes[0];
+        assert_eq!(
+            entry.problem.as_deref(),
+            Some("Instagram sends this video without sound, so there is none to save")
+        );
+        assert_eq!(entry.text, reel, "the link stays, to save the video");
+        assert!(!entry.busy() && h.controller.state.downloads.is_empty());
+
+        // The video is saved, without sound, and that is said.
+        h.controller.dispatch(Action::SetAudioOnly(false));
+        h.controller.dispatch(Action::StartBox(0));
+        let inspected = next_source_event(&mut h);
+        h.controller
+            .dispatch(Action::Service(ServiceEvent::Source(inspected)));
+        assert_eq!(h.controller.state.download_boxes[0].problem, None);
+        let downloaded = next_source_event(&mut h);
+        h.controller
+            .dispatch(Action::Service(ServiceEvent::Source(downloaded)));
+        let [download] = h.controller.state.downloads.as_slice() else {
+            panic!("{:?}", h.controller.state.downloads)
+        };
+        assert!(download.silent);
+        assert!(matches!(download.state, DownloadState::Finished { .. }));
+        assert_eq!(h.controller.state.download_boxes[0].text, "");
+    }
+
+    #[test]
+    fn only_a_site_that_sends_no_sound_is_refused_for_sound_only() {
+        for sound in [Some(true), None] {
+            let mut info = sample_info();
+            info.sound = sound;
+            let mut h = online_harness(FakeBackend::returning(Ok(info)));
+            h.controller.dispatch(Action::SetAudioOnly(true));
+            let download = download_in_box(&mut h, "https://youtu.be/abc");
+            assert_eq!(h.controller.state.download_boxes[0].problem, None);
+            assert!(
+                matches!(download.state, DownloadState::Finished { .. }),
+                "{sound:?}: {download:?}"
+            );
+            assert!(!download.silent, "{sound:?}");
+        }
+    }
+
+    #[test]
+    fn what_is_said_of_a_saved_video_is_what_its_file_holds() {
+        // Marked silent, but the file has sound: nothing is said of it.
+        let mut info = sample_info();
+        info.sound = Some(false);
+        let mut h = online_harness(FakeBackend::returning(Ok(info)));
+        assert!(!download_in_box(&mut h, "https://youtu.be/abc").silent);
+        // Not marked, but the file has none: that is said.
+        let mut h = online_harness(FakeBackend {
+            silent: true,
+            ..FakeBackend::returning(Ok(sample_info()))
+        });
+        assert!(download_in_box(&mut h, "https://youtu.be/abc").silent);
     }
 
     #[test]

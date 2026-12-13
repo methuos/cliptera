@@ -742,12 +742,29 @@ fn download_dock(state: &AppState) -> Dock {
             return Dock::running(status, together);
         }
     }
-    match state.downloads.last().map(|d| &d.state) {
-        Some(DownloadState::Finished { output }) => Dock::saved(output, None),
-        Some(DownloadState::Failed { error }) => {
-            Dock::failed("Download failed", error.user_message())
-        }
-        _ => Dock::idle(String::new()),
+    let Some(last) = state.downloads.last() else {
+        return Dock::idle(String::new());
+    };
+    match &last.state {
+        DownloadState::Finished { output } => Dock {
+            status: saved_status(last, output),
+            output: Some(output.clone()),
+            ..Dock::default()
+        },
+        DownloadState::Failed { error } => Dock::failed("Download failed", error.user_message()),
+        DownloadState::Running { .. } => Dock::idle(String::new()),
+    }
+}
+
+/// What a saved download says: its file, or, when its site sent no sound,
+/// that, which a long file name would push out of sight.
+fn saved_status(download: &Download, output: &Path) -> String {
+    if !download.silent {
+        return format!("Saved {}", file_name_lossy(output));
+    }
+    match download.url.platform() {
+        SourcePlatform::Unknown => "Saved, but the site sends this video without sound".into(),
+        site => format!("Saved, but {} sends this video without sound", site.label()),
     }
 }
 
@@ -759,7 +776,7 @@ fn download_view(download: &Download) -> ui::DownloadView {
             String::new(),
         ),
         DownloadState::Finished { output } => (
-            i18n::tr(format!("Saved {}", file_name_lossy(output))),
+            i18n::tr(saved_status(download, output)),
             1.0,
             output.to_string_lossy().into_owned(),
         ),
@@ -1215,12 +1232,18 @@ fn remote_source_view(source: &RemoteMediaSource) -> ui::SourceView {
         .or(info.uploader.as_deref())
         .map(|name| i18n::translate(&format!("Channel: {name}")))
         .unwrap_or_default();
+    // Its clips and downloads will be silent too. Kept on one line: "No"
+    // alone at a line's end would say something else.
+    let sound = match info.sound {
+        Some(false) => i18n::translate("No sound").replace(' ', "\u{a0}"),
+        _ => String::new(),
+    };
     ui::SourceView {
         state: ui::SourceStateKind::Ready,
         is_local: false,
         platform: platform_kind(source.platform),
         title: MediaSource::Remote(source.clone()).title().into(),
-        meta: facts(&[&site, &resolution, &fps, &length]).into(),
+        meta: facts(&[&site, &resolution, &fps, &length, &sound]).into(),
         extra: who.into(),
         detail: info
             .webpage_url
@@ -1693,6 +1716,57 @@ mod tests {
             assert_eq!(view.meta, "YouTube • 1920×1080 • 01:32:14.000");
             assert_eq!(view.extra, "Channel: Creator");
             assert!(!view.live);
+        }
+
+        #[test]
+        fn a_video_sent_without_sound_says_so() {
+            let reel = "https://www.instagram.com/reel/Cx0Ab1Cd2Ef/";
+            let mut state = AppState::new(Settings::default());
+            state.remote = RemoteStatus::Ready(Box::new(remote(
+                reel,
+                RemoteMediaInfo {
+                    extractor: Some("Instagram".into()),
+                    duration: Some(Timecode::from_millis(125_700)),
+                    width: Some(1080),
+                    height: Some(1920),
+                    sound: Some(false),
+                    ..RemoteMediaInfo::default()
+                },
+            )));
+            assert_eq!(
+                source_view(&state).meta,
+                "Instagram • 1080×1920 • 00:02:05.700 • No\u{a0}sound"
+            );
+
+            // Saved: its line in Done and the bar below say why it is silent,
+            // before a long file name can hide it.
+            let saved = |url: &str, silent: bool| Download {
+                id: 1,
+                url: SourceUrl::parse(url).unwrap(),
+                title: "Video by someone".into(),
+                state: DownloadState::Finished {
+                    output: PathBuf::from("/v/Video by someone [Cx0Ab1Cd2Ef].mp4"),
+                },
+                silent,
+            };
+            state.mode = AppMode::Download;
+            state.downloads = vec![saved(reel, true)];
+            let said = "Saved, but Instagram sends this video without sound";
+            assert_eq!(finished_download_views(&state)[0].status, said);
+            let dock = dock_view(&state);
+            assert_eq!(dock.status, said);
+            assert_eq!(dock.output, "/v/Video by someone [Cx0Ab1Cd2Ef].mp4");
+            // A site Cliptera doesn't know by name.
+            state.downloads = vec![saved("https://example.com/v/1", true)];
+            assert_eq!(
+                dock_view(&state).status,
+                "Saved, but the site sends this video without sound"
+            );
+            // With sound, as ever.
+            state.downloads = vec![saved(reel, false)];
+            let said = "Saved Video by someone [Cx0Ab1Cd2Ef].mp4";
+            assert_eq!(finished_download_views(&state)[0].status, said);
+            assert_eq!(dock_view(&state).status, said);
         }
 
         #[test]

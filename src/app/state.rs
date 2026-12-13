@@ -248,6 +248,9 @@ pub struct Download {
     pub url: SourceUrl,
     pub title: String,
     pub state: DownloadState,
+    /// Saved without sound, as its site sent it: said, lest the sound look
+    /// lost by Cliptera.
+    pub silent: bool,
 }
 
 #[derive(Debug, Clone, PartialEq)]

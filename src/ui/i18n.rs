@@ -324,6 +324,20 @@ msgstr ""
             "صندوق داكن · حروف #FFE52C · Anton، Cairo"
         );
         assert_eq!(translate("Saved clip.mp4"), "حُفظ clip.mp4");
+        // A download its site sent without sound.
+        assert_eq!(
+            translate("Saved, but Instagram sends this video without sound"),
+            "حُفظ، لكن Instagram يرسل هذا الفيديو بلا صوت"
+        );
+        assert_eq!(
+            translate("Saved, but the site sends this video without sound"),
+            "حُفظ، لكن الموقع يرسل هذا الفيديو بلا صوت"
+        );
+        assert_eq!(
+            translate("Instagram sends this video without sound, so there is none to save"),
+            "يرسل Instagram هذا الفيديو بلا صوت، فلا صوت لحفظه"
+        );
+        assert_eq!(translate("No sound"), "بلا صوت");
         // A name stays as it is.
         assert_eq!(translate("my stream.mp4"), "my stream.mp4");
         set(Language::English);
@@ -431,6 +445,8 @@ msgstr ""
             [
                 "This is a live stream: record it on the Record page",
                 "This video is already downloading in box 2",
+                "Instagram sends this video without sound, so there is none to save",
+                "The site sends this video without sound, so there is none to save",
                 "Three downloads are running; wait for one to end",
                 "yt-dlp is required for online download and recording",
                 "FFmpeg and ffprobe are required",
