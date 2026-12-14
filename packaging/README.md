@@ -7,7 +7,7 @@ builds and validation. Media tools are downloaded automatically into the user's 
 For a Debian package, install dependencies with:
 
 ```sh
-sudo apt install ./cliptera_0.3.1_amd64.deb
+sudo apt install ./cliptera_0.3.2_amd64.deb
 cliptera
 ```
 

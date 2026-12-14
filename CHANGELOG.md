@@ -6,6 +6,10 @@ All notable changes to Cliptera are listed here. The format follows
 
 ## [Unreleased]
 
+## [0.3.2] - 2026-12-14
+
+Cliptera opens at once while its media tools update, and faster every day.
+
 ### Changed
 
 - **Cliptera opens faster.** Its loading screen stayed at least 1.5 seconds,
@@ -237,7 +241,8 @@ The first release of Cliptera, for Windows 10 and 11 (64-bit) and Linux.
   a `.deb` for Ubuntu, Debian and Linux Mint, and a `.tar.gz` for other Linux
   systems.
 
-[Unreleased]: https://github.com/methuos/cliptera/compare/v0.3.1...HEAD
+[Unreleased]: https://github.com/methuos/cliptera/compare/v0.3.2...HEAD
+[0.3.2]: https://github.com/methuos/cliptera/compare/v0.3.1...v0.3.2
 [0.3.1]: https://github.com/methuos/cliptera/compare/v0.3.0...v0.3.1
 [0.3.0]: https://github.com/methuos/cliptera/compare/v0.2.0...v0.3.0
 [0.2.0]: https://github.com/methuos/cliptera/compare/v0.1.0...v0.2.0
