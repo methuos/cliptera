@@ -152,10 +152,13 @@ see [Settings](#settings). Only these are kept between starts.
 ```
 
 - **Starting.** Cliptera opens on a loading screen while it checks the media
-  tools it works with. It stays at least about a second, so it doesn't just
-  flash by, and goes as soon as they have answered; the window then works as
-  usual. A tool that doesn't answer within 15 seconds is left to finish behind
-  the open window, and the status at the bottom of the sidebar says how it went.
+  tools it works with, and it goes as soon as they have answered, often in a
+  fraction of a second; the window works while it fades out. A tool that
+  doesn't answer within 15 seconds is left to finish behind the open window,
+  and the status at the bottom of the sidebar says how it went.
+  Opened while its media tools are being updated (at most once a day, after
+  Cliptera closes), it shows the loading screen at once, saying so, and opens
+  as soon as they are ready.
 
 - **Modes.** The sidebar navigation and the top tabs both show and set a
   single `mode` in `AppState`, so the two can't disagree.

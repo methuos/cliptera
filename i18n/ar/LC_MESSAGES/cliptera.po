@@ -2158,6 +2158,9 @@ msgstr "جارٍ تشغيل Cliptera…"
 msgid "Checking the media tools…"
 msgstr "جارٍ فحص أدوات الوسائط…"
 
+msgid "Updating the media tools…"
+msgstr "جارٍ تحديث أدوات الوسائط…"
+
 msgid "Unknown"
 msgstr "غير معروف"
 

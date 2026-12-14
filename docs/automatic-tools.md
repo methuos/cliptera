@@ -15,7 +15,7 @@ is ready at once.
 | Native application target | Managed packages |
 | --- | --- |
 | Linux x86_64 / aarch64 | conda-forge FFmpeg GPL build, yt-dlp, mpv/libmpv |
-| Windows x86_64 | yt-dlp, 7zip and the Vulkan loader (needed by libmpv) from conda-forge; BtbN FFmpeg GPL shared build; shinchiro libmpv development archive |
+| Windows x86_64 | yt-dlp, 7zip and the Vulkan loader (needed by libmpv) from conda-forge; FFmpeg-Builds (formerly BtbN) FFmpeg GPL shared build; shinchiro libmpv development archive |
 
 Windows ARM64 and 32-bit targets do not yet have automatic provisioning.
 Native GUI/system library requirements still apply. The cross-platform CI
@@ -30,11 +30,11 @@ The installer downloads micromamba from the official
 media packages exclusively from conda-forge, with its package integrity checks.
 The Windows shared library comes from `shinchiro/mpv-winbuild-cmake`, linked
 by mpv.io's installation page; player-only Windows archives omit libmpv.
-Windows FFmpeg comes from `BtbN/FFmpeg-Builds` (the newest release-branch
-`win64-gpl-shared` build), linked by ffmpeg.org: conda-forge's Windows FFmpeg
-is built without libass, which subtitles, Edit texts and Studio names need.
-Every installation checks that FFmpeg has the `ass` filter, and FFmpeg is
-downloaded again only when a newer build is published.
+Windows FFmpeg comes from `FFmpeg-Builds/FFmpeg-Builds`, which was
+`BtbN/FFmpeg-Builds` (the newest release-branch `win64-gpl-shared` build),
+linked by ffmpeg.org: conda-forge's Windows FFmpeg is built without libass,
+which subtitles, Edit texts and Studio names need. Every installation checks
+that FFmpeg has the `ass` filter.
 Bootstrap/release downloads must match the release asset's SHA-256 digest.
 Release lookups use GitHub's API, which allows 60 anonymous requests an hour
 per address; when `CLIPTERA_GITHUB_TOKEN` is set (CI does), it is sent to
@@ -52,6 +52,16 @@ Package/archive license files are retained in the installed runtime.
   process (`cliptera --background-tool-update`, log in
   `tools/background-update.log`). It skips itself if another instance is
   running. There is no system service.
+- Most days that check finds nothing to do and takes a second or two. It
+  asks conda-forge for its newest yt-dlp, the tool that has to keep up with
+  the sites, and updates the conda-forge packages (FFmpeg and mpv on Linux
+  too) only when there is a newer one. The Windows builds of FFmpeg and
+  libmpv, about 90 and 30 MB, come out nearly every day: the one installed
+  is kept for 30 days before a newer one is looked for, and downloaded only
+  if it differs. `--update-tools` looks for everything at once.
+- Cliptera opened while that update runs can't start with the tools until it
+  ends: it shows its loading screen at once, saying the media tools are being
+  updated, and opens as soon as they are ready.
 - "Latest" means the newest compatible version published by the selected
   source. conda-forge can lag upstream; Windows FFmpeg and libmpv use rolling
   builds.

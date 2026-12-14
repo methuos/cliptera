@@ -6,6 +6,34 @@ All notable changes to Cliptera are listed here. The format follows
 
 ## [Unreleased]
 
+### Changed
+
+- **Cliptera opens faster.** Its loading screen stayed at least 1.5 seconds,
+  and took no click or key until it had faded out. It now goes as soon as
+  the media tools have been checked, often in a fraction of a second, and
+  the window works while it fades out.
+- **The daily update of the media tools is quicker.** It took about ten
+  seconds even when there was nothing new, and on Windows it downloaded
+  libmpv every day and FFmpeg nearly every day, about 120 MB. Most days it
+  now finds nothing to do in a second or two: the packages are updated when
+  a newer yt-dlp is out, and on Windows FFmpeg and libmpv are kept for 30
+  days before a newer build is looked for. `--update-tools` still looks for
+  everything.
+
+### Fixed
+
+- **Opening Cliptera while its media tools update.** The tools update at most
+  once a day, after Cliptera closes. Cliptera opened again meanwhile showed
+  no window until the update was done, about ten seconds or longer, as if it
+  hadn't started. It now shows its loading screen at once, saying "Updating
+  the media tools…", and opens as soon as they are ready.
+- **Windows: the first setup's window stopped answering.** After it had set
+  up the media tools, what was left of it stopped answering Windows until
+  Cliptera closed, which could hold up signing out. It answers now.
+- **Windows: FFmpeg comes from the new address of its builds.** BtbN's
+  FFmpeg builds moved to `FFmpeg-Builds/FFmpeg-Builds`; Cliptera reached them
+  only through GitHub's redirect.
+
 ## [0.3.1] - 2026-12-13
 
 Downloads say when a site sends a video without sound.

@@ -18,7 +18,7 @@ use cliptera::infrastructure::desktop::SystemDesktop;
 use cliptera::infrastructure::editor::{Editor, LinkFolder};
 use cliptera::infrastructure::ffmpeg::FfmpegRenderer;
 use cliptera::infrastructure::ffprobe::FfprobeProbe;
-use cliptera::infrastructure::managed_tools::{self, ManagedTools};
+use cliptera::infrastructure::managed_tools::{self, ManagedTools, Started};
 use cliptera::infrastructure::mpv::MpvPlayer;
 use cliptera::infrastructure::session::{Places, Session};
 use cliptera::infrastructure::signals;
@@ -38,6 +38,7 @@ use cliptera::services::source::SourceService;
 use cliptera::services::tools::ToolService;
 use cliptera::services::update::{Pending, PendingInstall, UpdateService};
 use cliptera::ui::setup::Setup;
+use cliptera::ui::waiting::Waited;
 use cliptera::{ui, AppError, AppResult};
 
 fn main() -> ExitCode {
@@ -117,12 +118,22 @@ fn run() -> AppResult<()> {
         None
     } else {
         match prepare_tools(force, prepare_only)? {
-            Ok(tools) => {
+            Tools::Ready(tools) => {
                 tools.activate().map_err(AppError::ToolSetup)?;
                 Some(tools)
             }
-            Err(error) if prepare_only => return Err(AppError::ToolSetup(error)),
-            Err(error) => {
+            // Cliptera waited for them, and runs with them already. This
+            // process showed the loading screen meanwhile: what is left of
+            // its window keeps answering the system until Cliptera ends.
+            Tools::Started(tools, started) => {
+                let started = ui::waiting::idle_until(started, Started::ended);
+                let success = started.wait().map_err(AppError::ToolSetup)?;
+                let update_due = tools.update_due;
+                drop(tools);
+                return closed(update_due, success);
+            }
+            Tools::Missing(error) if prepare_only => return Err(AppError::ToolSetup(error)),
+            Tools::Missing(error) => {
                 tracing::warn!("Automatic tool setup failed; trying system tools: {error}");
                 None
             }
@@ -138,17 +149,7 @@ fn run() -> AppResult<()> {
             // was deferred at startup, run it now in the background.
             let update_due = tools.update_due;
             drop(_managed_tools);
-            // An installer replacing Cliptera needs its program file free.
-            if update_due && !app_update::installing() {
-                if let Err(error) = managed_tools::spawn_background_update() {
-                    tracing::warn!("Could not start the background tool update: {error}");
-                }
-            }
-            return if success {
-                Ok(())
-            } else {
-                Err(AppError::Runtime("Application subprocess failed".into()))
-            };
+            return closed(update_due, success);
         }
     }
 
@@ -234,6 +235,11 @@ fn run() -> AppResult<()> {
             app.dispatch(action);
         }
         app.dispatch(Action::CheckForUpdates { automatic: true });
+        // Started once the tools were updated: the loading screen shown
+        // meanwhile goes when this window is shown.
+        if let Some(tell) = managed_tools::shown_signal() {
+            app.when_shown(tell);
+        }
         signals::listen();
         app.run(signals::quit_asked)
     });
@@ -265,11 +271,50 @@ fn run() -> AppResult<()> {
     result
 }
 
+/// The Cliptera run with the media tools has ended, and they are no longer
+/// held: a daily update put off at its start runs now, in the background.
+fn closed(update_due: bool, success: bool) -> AppResult<()> {
+    // An installer replacing Cliptera needs its program file free.
+    if update_due && !app_update::installing() {
+        if let Err(error) = managed_tools::spawn_background_update() {
+            tracing::warn!("Could not start the background tool update: {error}");
+        }
+    }
+    if success {
+        Ok(())
+    } else {
+        Err(AppError::Runtime("Application subprocess failed".into()))
+    }
+}
+
+/// What became of the media tools.
+enum Tools {
+    /// Ready for Cliptera to start with.
+    Ready(ManagedTools),
+    /// Cliptera had to wait for them, and started with them meanwhile.
+    Started(ManagedTools, Started),
+    /// There are none: why.
+    Missing(String),
+}
+
+impl From<Result<ManagedTools, String>> for Tools {
+    fn from(prepared: Result<ManagedTools, String>) -> Self {
+        prepared.map_or_else(Self::Missing, Self::Ready)
+    }
+}
+
 /// Installs the media tools on the first start, showing that it does, and
-/// makes them available. The inner error is why there are none.
-fn prepare_tools(force: bool, prepare_only: bool) -> AppResult<Result<ManagedTools, String>> {
-    if prepare_only || managed_tools::installed() {
-        return Ok(managed_tools::prepare(force, !prepare_only));
+/// makes them available.
+fn prepare_tools(force: bool, prepare_only: bool) -> AppResult<Tools> {
+    if prepare_only {
+        return Ok(managed_tools::prepare(force, false).into());
+    }
+    if managed_tools::installed() {
+        return match managed_tools::prepare_unless_busy() {
+            Ok(Some(tools)) => Ok(Tools::Ready(tools)),
+            Ok(None) => wait_for_tools(),
+            Err(error) => Ok(Tools::Missing(error)),
+        };
     }
     // In the language chosen, when the tools have to be set up again.
     let language = settings_store()
@@ -284,16 +329,48 @@ fn prepare_tools(force: bool, prepare_only: bool) -> AppResult<Result<ManagedToo
             drop(tools);
             Err(restart())
         }
-        Ok(Setup::Without(error)) => Ok(Err(error)),
+        Ok(Setup::Without(error)) => Ok(Tools::Missing(error)),
         Ok(Setup::Cancelled) => std::process::exit(0),
         Err(error) => {
             tracing::warn!("{error}");
-            Ok(managed_tools::prepare(false, true))
+            Ok(managed_tools::prepare(false, true).into())
         }
     }
 }
 
-/// Replaces this process with a new one. Returns only if that fails.
+/// Opened while its media tools are being updated, most often by the
+/// Cliptera closed a moment ago, Cliptera can't start with them before that
+/// is done. Its loading screen comes at once and says so, until Cliptera has
+/// started with them and its window is shown.
+fn wait_for_tools() -> AppResult<Tools> {
+    tracing::info!("The media tools are being updated; Cliptera opens once they are ready");
+    let saved = settings_store().load().ok().flatten().unwrap_or_default();
+    let waited = ui::waiting::run(
+        saved.language,
+        saved.theme,
+        || managed_tools::prepare(false, true),
+        |tools: &ManagedTools| tools.start(true),
+        Started::shown,
+    );
+    match waited {
+        Ok(Waited::Opened(tools, started)) => Ok(Tools::Started(tools, started)),
+        Ok(Waited::Closed) => std::process::exit(0),
+        Ok(Waited::Failed(error)) => {
+            tracing::warn!("The media tools aren't ready: {error}");
+            // Continues as a process that has loaded nothing yet, which sets
+            // them up again if it has to.
+            Err(restart())
+        }
+        Err(error) => {
+            // Without a window, it waits all the same.
+            tracing::warn!("{error}");
+            Ok(managed_tools::prepare(false, true).into())
+        }
+    }
+}
+
+/// Replaces this process with a new one, after a window of its own was
+/// shown. Returns only if that fails.
 fn restart() -> AppError {
     let mut command = match std::env::current_exe() {
         Ok(executable) => std::process::Command::new(executable),
@@ -305,9 +382,17 @@ fn restart() -> AppError {
         use std::os::unix::process::CommandExt;
         AppError::Runtime(command.exec().to_string())
     }
+    // Windows can't replace a process: this one waits for the new one to
+    // end, as a terminal that started it expects. What is left of its window
+    // keeps answering Windows meanwhile, which asks it before signing out.
     #[cfg(not(unix))]
-    match command.status() {
-        Ok(status) => std::process::exit(status.code().unwrap_or(1)),
+    match command.spawn() {
+        Ok(started) => {
+            let mut started =
+                ui::waiting::idle_until(started, |started| !matches!(started.try_wait(), Ok(None)));
+            let code = started.wait().ok().and_then(|status| status.code());
+            std::process::exit(code.unwrap_or(1))
+        }
         Err(error) => AppError::Runtime(error.to_string()),
     }
 }

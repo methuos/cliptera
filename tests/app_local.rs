@@ -5,8 +5,10 @@
 #[path = "support/rig.rs"]
 mod rig;
 
+use std::cell::Cell;
 use std::path::Path;
-use std::time::Duration;
+use std::rc::Rc;
+use std::time::{Duration, Instant};
 
 use cliptera::app::state::{AppMode, LiveClipState, NoticeKind, RenderState};
 use cliptera::app::{Action, AppState};
@@ -41,6 +43,13 @@ fn local_files_are_clipped_made_vertical_and_cut() {
     let Some(rig) = Rig::open(None, |_, _| {}) else {
         return;
     };
+    // Started once its tools were updated, it tells the loading screen shown
+    // meanwhile when its window is shown, for that one to go.
+    let shown = Rc::new(Cell::new(false));
+    rig.app.when_shown({
+        let shown = shown.clone();
+        move || shown.set(true)
+    });
     // It opens behind its loading screen: neither a click nor a shortcut
     // reaches the window until the tools have been checked.
     rig.shot("loading");
@@ -50,6 +59,14 @@ fn local_files_are_clipped_made_vertical_and_cut() {
     assert!(rig.loading(), "still loading");
     rig.ready();
     rig.shot("loaded");
+    let deadline = Instant::now() + Duration::from_secs(5);
+    while !shown.get() {
+        assert!(
+            Instant::now() < deadline,
+            "the window never said it is shown"
+        );
+        rig.pump(Duration::from_millis(50));
+    }
 
     let source = rig.path("My stream, part 1.mp4");
     video(&source, "testsrc2=s=1280x720:r=60", 12);

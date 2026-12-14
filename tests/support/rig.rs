@@ -21,7 +21,7 @@ use cliptera::infrastructure::tool_locator::PathLocator;
 use cliptera::infrastructure::tool_verifier::ProcessToolVerifier;
 use cliptera::infrastructure::ytdlp::YtDlpBackend;
 use cliptera::services::auto_edit::AutoEditService;
-use cliptera::services::background::Background;
+use cliptera::services::background::{Background, BoxFuture};
 use cliptera::services::desktop::NoDesktop;
 use cliptera::services::editor::EditorService;
 use cliptera::services::media::MediaService;
@@ -29,7 +29,7 @@ use cliptera::services::playback::PlaybackBackend;
 use cliptera::services::render::RenderService;
 use cliptera::services::settings::{SettingsService, SettingsStore};
 use cliptera::services::source::SourceService;
-use cliptera::services::tools::{ToolKind, ToolService};
+use cliptera::services::tools::{ToolKind, ToolService, ToolVerifier};
 use cliptera::ui::{App, UiState};
 use i_slint_backend_testing::{
     AccessibleRole, ElementHandle, TestingBackend, TestingBackendOptions,
@@ -40,7 +40,25 @@ use slint::{ComponentHandle, LogicalPosition};
 pub struct Rig {
     pub app: App,
     pub dir: tempfile::TempDir,
+    /// Lets the tools be checked; see [`HeldChecks`].
+    checks: tokio::sync::watch::Sender<bool>,
     _runtime: tokio::runtime::Runtime,
+}
+
+/// Checks the tools only once [`Rig::ready`] lets it: the loading screen,
+/// which goes as soon as they are checked, stays until then.
+struct HeldChecks(tokio::sync::watch::Receiver<bool>);
+
+impl ToolVerifier for HeldChecks {
+    fn verify(&self, kind: ToolKind, path: &Path) -> BoxFuture<Result<String, String>> {
+        let check = ProcessToolVerifier.verify(kind, path);
+        let mut held = self.0.clone();
+        Box::pin(async move {
+            // An error only once the rig is gone.
+            let _ = held.wait_for(|let_go| *let_go).await;
+            check.await
+        })
+    }
 }
 
 /// Everything logged, as Cliptera prints it, and the errors not looked at yet.
@@ -177,11 +195,12 @@ impl Rig {
         .unwrap();
         let sink = background.sink();
         let background_sink = background.sink();
+        let (checks, held) = tokio::sync::watch::channel(false);
         let controller = AppController::new(
             SettingsService::new(Box::new(store)),
             ToolService::new(
                 Box::new(PathLocator::with_search_path(search)),
-                Arc::new(ProcessToolVerifier),
+                Arc::new(HeldChecks(held)),
                 background.clone(),
             ),
             MediaService::new(Arc::new(FfprobeProbe::default()), background.clone()),
@@ -216,6 +235,7 @@ impl Rig {
         let rig = Self {
             app,
             dir,
+            checks,
             _runtime: runtime,
         };
         assert!(rig.loading(), "Cliptera opens behind its loading screen");
@@ -225,6 +245,7 @@ impl Rig {
 
     /// Waits for the tools to be checked and the loading screen to go.
     pub fn ready(&self) {
+        self.checks.send_replace(true);
         self.wait("the tools to be checked", |s| {
             [ToolKind::Ffmpeg, ToolKind::Ffprobe, ToolKind::YtDlp]
                 .iter()

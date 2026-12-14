@@ -176,6 +176,8 @@ src/
               dialogs.rs    native file / folder dialogs
               setup.rs      the window of the first start
               loading.rs    the loading screen: when it goes, what it says
+              waiting.rs    the loading screen while the tools are updated,
+                            before Cliptera can start with them
   utils/      format.rs fs.rs
 
 ui/

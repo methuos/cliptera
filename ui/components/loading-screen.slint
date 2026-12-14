@@ -1,16 +1,22 @@
 // The screen Cliptera opens with, until it is ready (see LoadingView and
-// src/ui/loading.rs). It covers the window and takes every click and key,
-// so nothing can be started half ready, then fades out.
+// src/ui/loading.rs), and while its media tools are updated before it can
+// start (wait-window.slint). It covers the window and takes every click and
+// key, so nothing can be started half ready. Once it fades out, they reach
+// the window again.
 
 import { Theme } from "../theme.slint";
-import { UiState } from "../state.slint";
+import { LoadingView } from "../state.slint";
 import { LogoMark } from "sidebar.slint";
 
 export component LoadingScreen inherits Rectangle {
+    in property <LoadingView> view;
+    // Which Cliptera this is.
+    in property <string> version;
+
     background: Theme.backdrop;
-    opacity: UiState.loading.leaving ? 0 : 1;
+    opacity: root.view.leaving ? 0 : 1;
     // As long as FADE in src/ui/loading.rs.
-    animate opacity { duration: 300ms; easing: ease-in; }
+    animate opacity { duration: 200ms; easing: ease-out; }
 
     // The clip comes out of the C as the screen opens.
     property <float> cut: 0;
@@ -18,9 +24,11 @@ export component LoadingScreen inherits Rectangle {
     init => { self.cut = 1; }
 
     TouchArea {
+        enabled: !root.view.leaving;
         scroll-event(event) => { accept }
     }
     FocusScope {
+        enabled: !root.view.leaving;
         init => { self.focus(); }
         key-pressed(event) => { accept }
     }
@@ -57,33 +65,47 @@ export component LoadingScreen inherits Rectangle {
                 accessible-label: @tr("Loading Cliptera");
                 accessible-value-minimum: 0;
                 accessible-value-maximum: 100;
-                accessible-value: round(UiState.loading.progress * 100);
+                accessible-value: root.view.progress < 0 ? "" : round(root.view.progress * 100);
 
-                Rectangle {
+                if root.view.progress >= 0: Rectangle {
                     x: 0;
-                    width: parent.width * clamp(UiState.loading.progress, 0, 1);
+                    width: parent.width * clamp(root.view.progress, 0, 1);
                     border-radius: 2px;
                     background: Theme.accent;
                     // Between the updates, 50 ms apart.
                     animate width { duration: 50ms; }
                 }
+                // How long it takes isn't known: a piece runs along it.
+                if root.view.progress < 0: piece := Rectangle {
+                    property <float> phase;
+                    // Often enough to look smooth; an animation would redraw
+                    // the window all the time.
+                    Timer {
+                        interval: 50ms;
+                        running: true;
+                        triggered => { piece.phase = mod(piece.phase + 0.025, 1); }
+                    }
+                    width: parent.width * 0.3;
+                    x: (parent.width + self.width) * self.phase - self.width;
+                    border-radius: 2px;
+                    background: Theme.accent;
+                }
             }
         }
         Rectangle { height: 12px; }
         Text {
-            text: UiState.loading.step;
+            text: root.view.step;
             color: Theme.text-muted;
             font-size: Theme.font-xs;
             horizontal-alignment: center;
         }
     }
 
-    // Which Cliptera this is.
     Text {
         x: 0;
         y: parent.height - self.height - 18px;
         width: parent.width;
-        text: UiState.version;
+        text: root.version;
         color: Theme.text-faint;
         font-size: Theme.font-xs;
         horizontal-alignment: center;

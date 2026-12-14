@@ -16,6 +16,7 @@ mod dialogs;
 pub mod i18n;
 mod loading;
 pub mod setup;
+pub mod waiting;
 
 pub use bridge::App;
 pub use generated::{
@@ -25,7 +26,7 @@ pub use generated::{
     EditOverlayView, EditTextProps, EditTextView, EditUi, FontView, LoadingView, Metrics,
     NoticeView, QuitView, SettingsSection, SetupWindow, SourceStateKind, SourceView, StudioCamView,
     StudioDragView, StudioHitView, StudioRectView, SubtitleCheck, SubtitleLineView, Theme,
-    ThemeMode, UiState, UpdateStage, UpdateView,
+    ThemeMode, UiState, UpdateStage, UpdateView, WaitWindow,
 };
 
 /// The name Linux desktops know Cliptera's windows by (the Wayland app ID,

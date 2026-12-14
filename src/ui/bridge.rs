@@ -50,6 +50,15 @@ const QUIT_INTERVAL: Duration = Duration::from_millis(250);
 /// concluding that drag and drop is unavailable.
 const DROP_SUPPORT_ATTEMPTS: u32 = 50;
 
+/// For [`App::when_shown`]: after the window's first picture is drawn; after
+/// it opens, where drawing isn't told; and after it opens at the latest.
+const SHOWN_AFTER_DRAWING: Duration = Duration::from_millis(150);
+const SHOWN_WITHOUT_DRAWING: Duration = Duration::from_secs(1);
+const SHOWN_AT_THE_LATEST: Duration = Duration::from_secs(3);
+
+/// Done once, by whichever comes to it first.
+type Once = Rc<Cell<Option<Box<dyn FnOnce()>>>>;
+
 struct Bridge {
     window: slint::Weak<AppWindow>,
     controller: RefCell<AppController>,
@@ -102,6 +111,35 @@ impl App {
 
     pub fn window(&self) -> &AppWindow {
         &self.window
+    }
+
+    /// Calls `tell` once the window is on the screen: a moment after its
+    /// first picture is drawn, and at the latest a few seconds after it
+    /// opens, sooner where drawing isn't told.
+    pub fn when_shown(&self, tell: impl FnOnce() + 'static) {
+        let tell: Once = Rc::new(Cell::new(Some(Box::new(tell))));
+        let drawn = tell.clone();
+        let told = self
+            .window
+            .window()
+            .set_rendering_notifier(move |state, _| {
+                if matches!(state, slint::RenderingState::AfterRendering) {
+                    if let Some(tell) = drawn.take() {
+                        // On the screen once this picture is handed over, next.
+                        Timer::single_shot(SHOWN_AFTER_DRAWING, tell);
+                    }
+                }
+            });
+        let latest = if told.is_ok() {
+            SHOWN_AT_THE_LATEST
+        } else {
+            SHOWN_WITHOUT_DRAWING
+        };
+        Timer::single_shot(latest, move || {
+            if let Some(tell) = tell.take() {
+                tell();
+            }
+        });
     }
 
     /// Does what the user would have done in the window, such as opening a

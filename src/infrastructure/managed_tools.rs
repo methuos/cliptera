@@ -30,10 +30,18 @@ pub struct ManagedTools {
 }
 
 impl ManagedTools {
+    /// Runs Cliptera in a process of its own that has the tools, and waits
+    /// for it to end: whether it ended well. `None` in that process.
     pub fn launch_with_runtime(&self) -> Result<Option<bool>, String> {
         if std::env::var_os("CLIPTERA_MANAGED_CHILD").as_deref() == Some(self.library.as_os_str()) {
             return Ok(None);
         }
+        self.start(false)?.wait().map(Some)
+    }
+
+    /// Starts Cliptera in a process of its own that has the tools. With
+    /// `tell_shown`, [`Started::shown`] tells when its window is shown.
+    pub fn start(&self, tell_shown: bool) -> Result<Started, String> {
         // The loader must see the managed libraries before Slint/system GUI
         // dependencies are mapped. The parent keeps the runtime read-locked.
         let mut command =
@@ -41,12 +49,9 @@ impl ManagedTools {
         command.args(std::env::args_os().skip(1));
         runtime_environment(&mut command, &self.bin_dirs, &self.library)?;
         command.env("CLIPTERA_MANAGED_CHILD", &self.library);
-        let mut child = command.spawn().map_err(|e| e.to_string())?;
-        super::signals::forward_to(child.id());
-        child
-            .wait()
-            .map(|s| Some(s.success()))
-            .map_err(|e| e.to_string())
+        let started = spawn(&mut command, tell_shown)?;
+        super::signals::forward_to(started.child.id());
+        Ok(started)
     }
 
     /// Call before creating threads or loading libmpv.
@@ -64,6 +69,65 @@ impl ManagedTools {
     }
 }
 
+/// Names a file that the Cliptera [`ManagedTools::start`] started removes
+/// once its window is shown, for the window shown until then to go.
+const SHOWN_SIGNAL: &str = "CLIPTERA_SHOWN_SIGNAL";
+
+/// A Cliptera started with the media tools.
+pub struct Started {
+    child: std::process::Child,
+    /// There until its window is shown.
+    signal: Option<tempfile::TempPath>,
+}
+
+impl Started {
+    /// Whether its window is shown, or never will be: it has ended.
+    pub fn shown(&mut self) -> bool {
+        self.signal.as_ref().is_none_or(|file| !file.exists()) || self.ended()
+    }
+
+    /// Whether it has ended.
+    pub fn ended(&mut self) -> bool {
+        !matches!(self.child.try_wait(), Ok(None))
+    }
+
+    /// Waits for it to end: whether it ended well.
+    pub fn wait(mut self) -> Result<bool, String> {
+        self.child
+            .wait()
+            .map(|status| status.success())
+            .map_err(|e| e.to_string())
+    }
+}
+
+fn spawn(command: &mut std::process::Command, tell_shown: bool) -> Result<Started, String> {
+    let signal = if tell_shown {
+        let file = tempfile::Builder::new()
+            .prefix("cliptera-opening-")
+            .tempfile()
+            .map_err(|e| e.to_string())?
+            .into_temp_path();
+        command.env(SHOWN_SIGNAL, file.as_os_str());
+        Some(file)
+    } else {
+        command.env_remove(SHOWN_SIGNAL);
+        None
+    };
+    let child = command.spawn().map_err(|e| e.to_string())?;
+    Ok(Started { child, signal })
+}
+
+/// In a Cliptera that [`ManagedTools::start`] started to tell when its
+/// window is shown: what to call then.
+pub fn shown_signal() -> Option<impl FnOnce()> {
+    let file = std::env::var_os(SHOWN_SIGNAL)?;
+    Some(move || {
+        if let Err(error) = fs::remove_file(&file) {
+            tracing::warn!("Could not tell that the window is shown: {error}");
+        }
+    })
+}
+
 /// Whether the media tools have been installed, as far as can be told at once.
 pub fn installed() -> bool {
     tools_root().is_ok_and(|root| root.join("checked-at").is_file() && layout(&root).is_ok())
@@ -76,10 +140,31 @@ pub fn installed() -> bool {
 /// here when `defer_due_update` is set: solving and downloading packages is
 /// CPU and network heavy, and the app should open immediately. The caller
 /// then runs [`spawn_background_update`] after the app exits.
+///
+/// While another process installs or updates the tools, it waits for that
+/// to end; [`prepare_unless_busy`] doesn't.
 pub fn prepare(force: bool, defer_due_update: bool) -> Result<ManagedTools, String> {
+    prepare_in(&tools_root()?, force, defer_due_update, true)?
+        .ok_or_else(|| "The media tools are being updated".to_owned())
+}
+
+/// As [`prepare`] with a due update put off, but `None` at once where that
+/// would wait for another process installing or updating the tools: most
+/// often the Cliptera closed a moment ago, updating them.
+pub fn prepare_unless_busy() -> Result<Option<ManagedTools>, String> {
+    prepare_in(&tools_root()?, false, true, false)
+}
+
+/// [`prepare`] in `root`, waiting for another process installing or
+/// updating the tools only if `wait`; `None` where it would.
+fn prepare_in(
+    root: &Path,
+    force: bool,
+    defer_due_update: bool,
+    wait: bool,
+) -> Result<Option<ManagedTools>, String> {
     let platform = platform(std::env::consts::OS, std::env::consts::ARCH)?;
-    let root = tools_root()?;
-    fs::create_dir_all(&root).map_err(|e| e.to_string())?;
+    fs::create_dir_all(root).map_err(|e| e.to_string())?;
     let lock = OpenOptions::new()
         .read(true)
         .write(true)
@@ -89,9 +174,15 @@ pub fn prepare(force: bool, defer_due_update: bool) -> Result<ManagedTools, Stri
         .map_err(|e| e.to_string())?;
     let exclusive = match lock.try_lock_exclusive() {
         Ok(()) => true,
-        Err(e) if e.raw_os_error() == fs2::lock_contended_error().raw_os_error() => {
-            // A running instance uses these tools, or another installer is busy.
-            FileExt::lock_shared(&lock).map_err(|e| e.to_string())?;
+        Err(e) if contended(&e) => {
+            // A running instance uses these tools, or another process
+            // installs or updates them: that one holds them on its own.
+            match FileExt::try_lock_shared(&lock) {
+                Ok(()) => {}
+                Err(e) if !contended(&e) => return Err(e.to_string()),
+                Err(_) if !wait => return Ok(None),
+                Err(_) => FileExt::lock_shared(&lock).map_err(|e| e.to_string())?,
+            }
             false
         }
         Err(e) => return Err(e.to_string()),
@@ -101,32 +192,32 @@ pub fn prepare(force: bool, defer_due_update: bool) -> Result<ManagedTools, Stri
         let stamp = fs::read_to_string(root.join("checked-at"))
             .ok()
             .and_then(|s| s.parse().ok());
-        let installed = stamp.is_some() && layout(&root).is_ok();
+        let installed = stamp.is_some() && layout(root).is_ok();
         let due = update_due(stamp, now());
         if !force && installed && due && defer_due_update {
             tracing::info!("Media tool update check deferred until Cliptera closes");
             deferred = true;
-        } else if force || layout(&root).is_err() || due {
+        } else if force || layout(root).is_err() || due {
             tracing::info!(
                 "Preparing Cliptera's media tools; the first download may take several minutes"
             );
-            let had_runtime = stamp.is_some() && layout(&root).is_ok();
+            let had_runtime = stamp.is_some() && layout(root).is_ok();
             let env = root.join("env");
-            let result = install(&root, platform).or_else(|error| {
+            let result = install(root, platform, force || !had_runtime).or_else(|error| {
                 if had_runtime || !env.exists() {
                     return Err(error);
                 }
                 // What an interrupted setup left can't always be continued.
                 tracing::warn!("Starting the tool setup over: {error}");
                 fs::remove_dir_all(&env).map_err(|e| e.to_string())?;
-                install(&root, platform)
+                install(root, platform, true)
             });
             if let Err(error) = result {
                 if force || !had_runtime {
                     return Err(error);
                 }
                 // Never label a partially installed/broken runtime as usable.
-                verify_in_child(&root)?;
+                verify_in_child(root)?;
                 tracing::warn!("Tool update unavailable; keeping installed tools: {error}");
             }
             crate::utils::fs::atomic_write(&root.join("checked-at"), now().to_string().as_bytes())
@@ -137,13 +228,18 @@ pub fn prepare(force: bool, defer_due_update: bool) -> Result<ManagedTools, Stri
     } else if force {
         return Err("Close other Cliptera instances before updating tools".into());
     }
-    let (bin_dirs, library) = layout(&root)?;
-    Ok(ManagedTools {
+    let (bin_dirs, library) = layout(root)?;
+    Ok(Some(ManagedTools {
         _lock: lock,
         bin_dirs,
         library,
         update_due: deferred,
-    })
+    }))
+}
+
+/// Whether locking failed only because another process holds the lock.
+fn contended(error: &std::io::Error) -> bool {
+    error.raw_os_error() == fs2::lock_contended_error().raw_os_error()
 }
 
 pub(crate) fn tools_root() -> Result<PathBuf, String> {
@@ -217,7 +313,7 @@ pub fn run_background_update() -> Result<(), String> {
     if !update_due(stamp, now()) {
         return Ok(());
     }
-    match install(&root, platform) {
+    match install(&root, platform, layout(&root).is_err()) {
         Ok(()) => {}
         Err(error) => {
             // Keep the working runtime; only a verified one is ever used.
@@ -597,51 +693,64 @@ fn package_manager(client: &Client, root: &Path, platform: &str) -> Result<PathB
     Ok(manager)
 }
 
-fn install(root: &Path, platform: &str) -> Result<(), String> {
+/// Installs the media tools, or updates them. With `full`, as when they are
+/// set up, mended or updated on request, everything is fetched again where
+/// there is anything newer. Otherwise, in the daily update of tools that
+/// work, conda-forge's packages are updated only once there is a newer
+/// yt-dlp, the one that has to keep up with the sites, and the big Windows
+/// builds of FFmpeg and libmpv are kept for 30 days: most days there is
+/// nothing to do, which takes a second or two.
+fn install(root: &Path, platform: &str, full: bool) -> Result<(), String> {
     // Each step is logged: the Windows installer shows these lines while it
     // waits, and a terminal shows where a slow setup is.
     let client = https_client(Duration::from_secs(180))?;
-    tracing::info!("Media tools: getting the package manager");
-    let manager = package_manager(&client, root, platform)?;
     let env = root.join("env");
     let existing = env.join("conda-meta/history").exists();
-    tracing::info!(
-        "Media tools: {} {} from conda-forge (several minutes)",
-        if existing { "updating" } else { "installing" },
-        if cfg!(windows) {
-            "yt-dlp"
+    let mut changed = false;
+    if full || !existing || newer_yt_dlp(&client, &env) {
+        tracing::info!("Media tools: getting the package manager");
+        let manager = package_manager(&client, root, platform)?;
+        tracing::info!(
+            "Media tools: {} {} from conda-forge (several minutes)",
+            if existing { "updating" } else { "installing" },
+            if cfg!(windows) {
+                "yt-dlp"
+            } else {
+                "FFmpeg and yt-dlp"
+            }
+        );
+        let mut spec = ProcessSpec::new(&manager)
+            .args(["--no-rc", "--root-prefix"])
+            .arg(root.join("cache"))
+            .arg(if existing { "update" } else { "create" })
+            .args(["--yes", "--prefix"])
+            .arg(&env)
+            .args([
+                "--override-channels",
+                "--channel",
+                "conda-forge",
+                "--strict-channel-priority",
+                "yt-dlp",
+            ]);
+        // conda-forge's Windows FFmpeg has no libass; FFmpeg comes from
+        // `install_windows_ffmpeg` there. libmpv needs vulkan-1.dll, which
+        // only some graphics drivers install.
+        spec = if cfg!(windows) {
+            spec.args(["7zip", "libvulkan-loader"])
         } else {
-            "FFmpeg and yt-dlp"
-        }
-    );
-    let mut spec = ProcessSpec::new(&manager)
-        .args(["--no-rc", "--root-prefix"])
-        .arg(root.join("cache"))
-        .arg(if existing { "update" } else { "create" })
-        .args(["--yes", "--prefix"])
-        .arg(&env)
-        .args([
-            "--override-channels",
-            "--channel",
-            "conda-forge",
-            "--strict-channel-priority",
-            "yt-dlp",
-        ]);
-    // conda-forge's Windows FFmpeg has no libass; FFmpeg comes from
-    // `install_windows_ffmpeg` there. libmpv needs vulkan-1.dll, which only
-    // some graphics drivers install.
-    spec = if cfg!(windows) {
-        spec.args(["7zip", "libvulkan-loader"])
-    } else {
-        spec.args(["ffmpeg[build=gpl*]", "mpv"])
-    };
-    run(&spec, Duration::from_secs(15 * 60))?;
+            spec.args(["ffmpeg[build=gpl*]", "mpv"])
+        };
+        run(&spec, Duration::from_secs(15 * 60))?;
+        changed = true;
+    }
     #[cfg(windows)]
     {
-        tracing::info!("Media tools: downloading FFmpeg");
-        install_windows_ffmpeg(&client, root)?;
-        tracing::info!("Media tools: downloading the mpv player library");
-        install_windows_mpv(&client, root)?;
+        changed |= install_windows_ffmpeg(&client, root, full)?;
+        changed |= install_windows_mpv(&client, root, full)?;
+    }
+    if !changed && !full {
+        tracing::info!("Media tools: nothing to update");
+        return Ok(());
     }
     tracing::info!("Media tools: checking FFmpeg, ffprobe, yt-dlp and mpv");
     let (bins, library) = layout(root)?;
@@ -659,6 +768,61 @@ fn install(root: &Path, platform: &str) -> Result<(), String> {
     verify_in_child(root)?;
     tracing::info!("Cliptera media tools are installed and verified");
     Ok(())
+}
+
+/// Whether conda-forge may have a newer yt-dlp than the one in `env`. Asking
+/// takes a second; updating to find out took about ten.
+fn newer_yt_dlp(client: &Client, env: &Path) -> bool {
+    let Some(installed) = installed_version(env, "yt-dlp") else {
+        return true;
+    };
+    match newest_version(client, "yt-dlp") {
+        Ok(newest) if newest == installed => {
+            tracing::info!("Media tools: yt-dlp {installed} is the newest");
+            false
+        }
+        Ok(newest) => {
+            tracing::info!("Media tools: yt-dlp {newest} is out, {installed} is installed");
+            true
+        }
+        Err(error) => {
+            tracing::warn!("Could not ask conda-forge for the newest yt-dlp: {error}");
+            true
+        }
+    }
+}
+
+/// The version of `package` installed in `env`, as its record in
+/// `conda-meta` is named: `yt-dlp-2026.12.6-pyh5ded981_0.json`.
+fn installed_version(env: &Path, package: &str) -> Option<String> {
+    fs::read_dir(env.join("conda-meta"))
+        .ok()?
+        .filter_map(Result::ok)
+        .find_map(|entry| {
+            let name = entry.file_name().into_string().ok()?;
+            let rest = name.strip_prefix(package)?.strip_prefix('-')?;
+            let (version, _build) = rest.strip_suffix(".json")?.rsplit_once('-')?;
+            // Not another package named like it: yt-dlp-ejs-0.9.0-….
+            (!version.contains('-')).then(|| version.to_owned())
+        })
+}
+
+/// The newest version of `package` on conda-forge.
+fn newest_version(client: &Client, package: &str) -> Result<String, String> {
+    #[derive(Deserialize)]
+    struct Package {
+        latest_version: String,
+    }
+    client
+        .get(format!(
+            "https://api.anaconda.org/package/conda-forge/{package}"
+        ))
+        .timeout(Duration::from_secs(30))
+        .send()
+        .and_then(|response| response.error_for_status())
+        .and_then(|response| response.json::<Package>())
+        .map(|package| package.latest_version)
+        .map_err(|e| e.to_string())
 }
 
 /// Subtitles, Edit texts and Studio names are drawn by FFmpeg's `ass` filter.
@@ -693,6 +857,7 @@ fn has_filter(listing: &str, name: &str) -> bool {
 /// update. It then sets up the tools itself.
 pub(crate) fn without_runtime(command: &mut std::process::Command) {
     command.env_remove("CLIPTERA_MANAGED_CHILD");
+    command.env_remove(SHOWN_SIGNAL);
     let Ok(root) = tools_root() else {
         return;
     };
@@ -860,8 +1025,18 @@ fn layout(root: &Path) -> Result<(Vec<PathBuf>, PathBuf), String> {
     Ok((dirs, library))
 }
 
+/// libmpv, from the Windows builds linked by mpv.io; see [`kept_build`].
+/// Whether it changed.
 #[cfg(windows)]
-fn install_windows_mpv(client: &Client, root: &Path) -> Result<(), String> {
+fn install_windows_mpv(client: &Client, root: &Path, full: bool) -> Result<bool, String> {
+    let target = root.join("mpv");
+    let installed = match due_build(&target, &["libmpv-2.dll"], full, now()) {
+        Due::Keep => {
+            tracing::info!("Media tools: keeping the mpv player library for now");
+            return Ok(false);
+        }
+        Due::Look(installed) => installed,
+    };
     // The Windows player-only packages don't include libmpv. The dev build
     // linked by mpv.io includes the embeddable DLL and its license files.
     let release = release(client, "shinchiro/mpv-winbuild-cmake")?;
@@ -874,6 +1049,13 @@ fn install_windows_mpv(client: &Client, root: &Path) -> Result<(), String> {
                 && a.name.ends_with(".7z")
         })
         .ok_or("Missing Windows libmpv build")?;
+    let digest = asset.digest.clone().unwrap_or_default();
+    if installed.is_some_and(|build| build.digest == digest) {
+        tracing::info!("Media tools: the mpv player library is up to date");
+        write_build(&target, &digest, now())?;
+        return Ok(false);
+    }
+    tracing::info!("Media tools: downloading the mpv player library");
     let archive = root.join("mpv.7z");
     download(client, asset, &archive)?;
     let stage = tempfile::tempdir_in(root).map_err(|e| e.to_string())?;
@@ -881,24 +1063,34 @@ fn install_windows_mpv(client: &Client, root: &Path) -> Result<(), String> {
     if !stage.path().join("libmpv-2.dll").is_file() {
         return Err("Archive contains no libmpv-2.dll".into());
     }
-    replace_folder(stage.path(), &root.join("mpv"))?;
+    write_build(stage.path(), &digest, now())?;
+    replace_folder(stage.path(), &target)?;
     let _ = fs::remove_file(archive);
-    Ok(())
+    Ok(true)
 }
 
-/// FFmpeg with libass, from the Windows builds linked by ffmpeg.org. Not
-/// downloaded again while the installed build is the newest.
+/// FFmpeg with libass, from the Windows builds linked by ffmpeg.org; see
+/// [`kept_build`]. Whether it changed.
 #[cfg(windows)]
-fn install_windows_ffmpeg(client: &Client, root: &Path) -> Result<(), String> {
-    let release = release(client, "BtbN/FFmpeg-Builds")?;
+fn install_windows_ffmpeg(client: &Client, root: &Path, full: bool) -> Result<bool, String> {
+    let target = root.join("ffmpeg");
+    let programs = ["bin/ffmpeg.exe", "bin/ffprobe.exe"];
+    let installed = match due_build(&target, &programs, full, now()) {
+        Due::Keep => {
+            tracing::info!("Media tools: keeping FFmpeg for now");
+            return Ok(false);
+        }
+        Due::Look(installed) => installed,
+    };
+    let release = release(client, FFMPEG_BUILDS)?;
     let asset = windows_ffmpeg(&release.assets).ok_or("Missing Windows FFmpeg build")?;
     let digest = asset.digest.clone().unwrap_or_default();
-    let target = root.join("ffmpeg");
-    let current = fs::read_to_string(target.join("cliptera-build")).is_ok_and(|d| d == digest);
-    if current && target.join("bin/ffmpeg.exe").is_file() {
+    if installed.is_some_and(|build| build.digest == digest) {
         tracing::info!("Media tools: FFmpeg is up to date");
-        return Ok(());
+        write_build(&target, &digest, now())?;
+        return Ok(false);
     }
+    tracing::info!("Media tools: downloading FFmpeg");
     let archive = root.join("ffmpeg.zip");
     download(client, asset, &archive)?;
     let stage = tempfile::tempdir_in(root).map_err(|e| e.to_string())?;
@@ -908,12 +1100,75 @@ fn install_windows_ffmpeg(client: &Client, root: &Path) -> Result<(), String> {
         .map_err(|e| e.to_string())?
         .filter_map(Result::ok)
         .map(|entry| entry.path())
-        .find(|dir| dir.join("bin/ffmpeg.exe").is_file() && dir.join("bin/ffprobe.exe").is_file())
+        .find(|dir| programs.iter().all(|program| dir.join(program).is_file()))
         .ok_or("Archive contains no ffmpeg.exe")?;
-    fs::write(folder.join("cliptera-build"), &digest).map_err(|e| e.to_string())?;
+    write_build(&folder, &digest, now())?;
     replace_folder(&folder, &target)?;
     let _ = fs::remove_file(archive);
-    Ok(())
+    Ok(true)
+}
+
+/// Where the Windows builds of FFmpeg come from: BtbN's, which moved there.
+#[cfg(windows)]
+const FFMPEG_BUILDS: &str = "FFmpeg-Builds/FFmpeg-Builds";
+
+/// New builds of FFmpeg and libmpv for Windows come out nearly every day,
+/// and each is a big download, about 90 and 30 MB. The one installed is kept
+/// this long before a newer one is looked for: yt-dlp is what has to keep up
+/// with the sites.
+#[cfg(any(windows, test))]
+const KEEP_BUILD: u64 = 30 * DAY;
+
+/// Names, in the folder of a build downloaded for Windows, the archive it
+/// came from and when that was last found to be the newest.
+#[cfg(any(windows, test))]
+const BUILD_FILE: &str = "cliptera-build";
+
+/// A build downloaded for Windows, as its [`BUILD_FILE`] tells.
+#[cfg(any(windows, test))]
+#[derive(Debug, PartialEq)]
+struct Build {
+    /// The archive's digest, as GitHub gives it.
+    digest: String,
+    /// Seconds since 1970; 0 where it isn't known.
+    checked: u64,
+}
+
+#[cfg(any(windows, test))]
+fn read_build(folder: &Path) -> Option<Build> {
+    let text = fs::read_to_string(folder.join(BUILD_FILE)).ok()?;
+    let mut lines = text.lines();
+    let digest = lines.next().filter(|digest| !digest.is_empty())?.to_owned();
+    // Earlier versions wrote only the digest.
+    let checked = lines.next().and_then(|line| line.parse().ok()).unwrap_or(0);
+    Some(Build { digest, checked })
+}
+
+#[cfg(any(windows, test))]
+fn write_build(folder: &Path, digest: &str, checked: u64) -> Result<(), String> {
+    fs::write(folder.join(BUILD_FILE), format!("{digest}\n{checked}\n")).map_err(|e| e.to_string())
+}
+
+/// What to do about a build downloaded for Windows.
+#[cfg(any(windows, test))]
+#[derive(Debug, PartialEq)]
+enum Due {
+    /// Keep it, without looking for a newer one.
+    Keep,
+    /// Look for a newer one than this, if there is one that works.
+    Look(Option<Build>),
+}
+
+/// Whether to look for a newer build than the one `folder` holds, `now`: a
+/// working one is kept for [`KEEP_BUILD`], unless `full`.
+#[cfg(any(windows, test))]
+fn due_build(folder: &Path, files: &[&str], full: bool, now: u64) -> Due {
+    let build = read_build(folder).filter(|_| files.iter().all(|file| folder.join(file).is_file()));
+    match build {
+        // A clock put back counts as time to look.
+        Some(kept) if !full && now >= kept.checked && now - kept.checked < KEEP_BUILD => Due::Keep,
+        build => Due::Look(build),
+    }
 }
 
 /// The newest release build, as programs and their DLLs:
@@ -1062,6 +1317,89 @@ mod tests {
         );
         assert!(windows_ffmpeg(&dated[..3]).is_some_and(|a| a.name.contains("n8.1.4")));
     }
+
+    #[test]
+    fn a_big_windows_build_is_kept_for_a_month() {
+        let dir = tempfile::tempdir().unwrap();
+        let folder = dir.path().join("ffmpeg");
+        let programs = ["bin/ffmpeg.exe", "bin/ffprobe.exe"];
+        let now = 100 * DAY;
+        // Nothing there yet.
+        assert_eq!(due_build(&folder, &programs, false, now), Due::Look(None));
+        fs::create_dir_all(folder.join("bin")).unwrap();
+        for program in programs {
+            fs::write(folder.join(program), "").unwrap();
+        }
+        // As earlier versions left it: when it was got isn't known.
+        fs::write(folder.join(BUILD_FILE), "sha256:old").unwrap();
+        let old = Build {
+            digest: "sha256:old".into(),
+            checked: 0,
+        };
+        assert_eq!(read_build(&folder), Some(old));
+        assert!(matches!(
+            due_build(&folder, &programs, false, now),
+            Due::Look(Some(_))
+        ));
+
+        write_build(&folder, "sha256:new", now).unwrap();
+        let new = || Build {
+            digest: "sha256:new".into(),
+            checked: now,
+        };
+        assert_eq!(read_build(&folder), Some(new()));
+        assert_eq!(due_build(&folder, &programs, false, now + DAY), Due::Keep);
+        assert_eq!(
+            due_build(&folder, &programs, false, now + 29 * DAY),
+            Due::Keep
+        );
+        assert_eq!(
+            due_build(&folder, &programs, false, now + 30 * DAY),
+            Due::Look(Some(new()))
+        );
+        // Asked to update, or with a clock put back, it looks at once.
+        assert_eq!(
+            due_build(&folder, &programs, true, now + DAY),
+            Due::Look(Some(new()))
+        );
+        assert_eq!(
+            due_build(&folder, &programs, false, now - DAY),
+            Due::Look(Some(new()))
+        );
+        // One that lost a file is got again.
+        fs::remove_file(folder.join("bin/ffprobe.exe")).unwrap();
+        assert_eq!(
+            due_build(&folder, &programs, false, now + DAY),
+            Due::Look(None)
+        );
+    }
+
+    #[test]
+    fn the_installed_yt_dlp_is_read_from_its_record() {
+        let dir = tempfile::tempdir().unwrap();
+        let env = dir.path();
+        assert_eq!(installed_version(env, "yt-dlp"), None);
+        let records = env.join("conda-meta");
+        fs::create_dir_all(&records).unwrap();
+        for name in [
+            "yt-dlp-ejs-0.9.0-pyh5ded981_0.json",
+            "python-3.14.10-heae1dce_101_cp314.json",
+            "history",
+        ] {
+            fs::write(records.join(name), "{}").unwrap();
+        }
+        assert_eq!(installed_version(env, "yt-dlp"), None, "only yt-dlp-ejs");
+        fs::write(records.join("yt-dlp-2026.12.6-pyh5ded981_0.json"), "{}").unwrap();
+        assert_eq!(
+            installed_version(env, "yt-dlp").as_deref(),
+            Some("2026.12.6")
+        );
+        assert_eq!(
+            installed_version(env, "yt-dlp-ejs").as_deref(),
+            Some("0.9.0")
+        );
+    }
+
     #[test]
     fn subtitle_drawing_is_found_in_the_filter_list() {
         let listing = " T.. adelay   A->A   Delay one or more audio channels.\n \
@@ -1267,6 +1605,102 @@ mod tests {
         assert!(updater.try_lock_exclusive().is_err());
         FileExt::unlock(&app).unwrap();
         updater.try_lock_exclusive().unwrap();
+    }
+
+    /// The files [`layout`] looks for, checked a moment ago.
+    fn installed_tools(root: &Path) {
+        let (bins, library) = if cfg!(windows) {
+            (root.join("ffmpeg/bin"), root.join("mpv/libmpv-2.dll"))
+        } else {
+            (root.join("env/bin"), root.join("env/lib/libmpv.so.2"))
+        };
+        fs::create_dir_all(&bins).unwrap();
+        for name in ["ffmpeg", "ffprobe", "yt-dlp"] {
+            let file = bins.join(format!("{name}{}", std::env::consts::EXE_SUFFIX));
+            fs::write(file, "").unwrap();
+        }
+        fs::create_dir_all(library.parent().unwrap()).unwrap();
+        fs::write(&library, "").unwrap();
+        fs::write(root.join("checked-at"), now().to_string()).unwrap();
+        assert!(layout(root).is_ok());
+    }
+
+    #[test]
+    fn a_new_cliptera_is_told_when_it_would_wait_for_an_update() {
+        let dir = tempfile::tempdir().unwrap();
+        let root = dir.path();
+        installed_tools(root);
+        let ready = |wait| prepare_in(root, false, true, wait).unwrap();
+
+        // Another Cliptera using the tools doesn't keep a new one waiting.
+        let running = ready(false).expect("nothing else holds them");
+        assert!(!running.update_due);
+        let another = ready(false).expect("shared with the one running");
+        drop((running, another));
+
+        // While they are updated it would wait: it says so instead.
+        let updater = OpenOptions::new()
+            .read(true)
+            .write(true)
+            .open(root.join("runtime.lock"))
+            .unwrap();
+        // A process another test starts meanwhile holds what this one had
+        // open until it runs its program.
+        let deadline = std::time::Instant::now() + Duration::from_secs(5);
+        while updater.try_lock_exclusive().is_err() {
+            assert!(std::time::Instant::now() < deadline, "still held");
+            std::thread::sleep(Duration::from_millis(10));
+        }
+        assert!(ready(false).is_none());
+        // Or waits, and has them once the update is done.
+        let root_owned = root.to_owned();
+        let waiting = std::thread::spawn(move || prepare_in(&root_owned, false, true, true));
+        std::thread::sleep(Duration::from_millis(300));
+        assert!(!waiting.is_finished());
+        FileExt::unlock(&updater).unwrap();
+        let tools = waiting.join().unwrap().unwrap().expect("waited");
+        assert!(!tools.update_due);
+        // Holding them, it keeps an updater out.
+        assert!(updater.try_lock_exclusive().is_err());
+    }
+
+    #[cfg(unix)]
+    #[test]
+    fn a_started_cliptera_tells_when_its_window_is_shown() {
+        // It removes the file named to it once its window is shown.
+        let mut command = std::process::Command::new("sh");
+        command.args([
+            "-c",
+            &format!("sleep 0.3; rm \"${SHOWN_SIGNAL}\"; sleep 30"),
+        ]);
+        let mut started = spawn(&mut command, true).unwrap();
+        let file = started.signal.as_ref().unwrap().to_path_buf();
+        assert!(file.exists() && !started.shown());
+        let deadline = std::time::Instant::now() + Duration::from_secs(10);
+        while !started.shown() {
+            assert!(std::time::Instant::now() < deadline, "not told");
+            std::thread::sleep(Duration::from_millis(20));
+        }
+        started.child.kill().unwrap();
+        assert!(!started.wait().unwrap());
+
+        // One that ends without a window won't show one; nothing is left.
+        let mut started = spawn(&mut std::process::Command::new("true"), true).unwrap();
+        let file = started.signal.as_ref().unwrap().to_path_buf();
+        let deadline = std::time::Instant::now() + Duration::from_secs(10);
+        while !started.shown() {
+            assert!(std::time::Instant::now() < deadline, "not told");
+            std::thread::sleep(Duration::from_millis(20));
+        }
+        assert!(started.wait().unwrap());
+        assert!(!file.exists());
+
+        // Started as usual, it isn't asked, even if this process was.
+        let mut command = std::process::Command::new("sh");
+        command
+            .args(["-c", &format!("test -z \"${SHOWN_SIGNAL}\"")])
+            .env(SHOWN_SIGNAL, "/nonexistent");
+        assert!(spawn(&mut command, false).unwrap().wait().unwrap());
     }
 
     #[test]

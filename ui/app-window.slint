@@ -60,6 +60,7 @@ import { Backdrop } from "components/panel.slint";
 import { LoadingScreen } from "components/loading-screen.slint";
 
 export { SetupWindow } from "setup-window.slint";
+export { WaitWindow } from "wait-window.slint";
 export {
     Theme, ThemeMode, Metrics, UiState, RenderModeChoice, VideoQualityChoice, MediaStatusKind,
     MediaView, AppModeKind, PlatformKind, UrlStatusKind, SourceStateKind, StatusKind, SourceView, TimelineView,
@@ -544,11 +545,14 @@ export component AppWindow inherits Window {
     if UiState.loading.shown: loading := LoadingScreen {
         width: 100%;
         height: 100%;
+        view: UiState.loading;
+        version: UiState.version;
     }
-    property <bool> loading-shown: UiState.loading.shown;
-    changed loading-shown => {
+    // Fading out, it lets clicks and keys through.
+    property <bool> loading-in-the-way: UiState.loading.shown && !UiState.loading.leaving;
+    changed loading-in-the-way => {
         // It had the keyboard.
-        if (!self.loading-shown) {
+        if (!self.loading-in-the-way) {
             shortcuts.focus();
         }
     }

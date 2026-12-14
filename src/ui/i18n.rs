@@ -338,6 +338,15 @@ msgstr ""
             "يرسل Instagram هذا الفيديو بلا صوت، فلا صوت لحفظه"
         );
         assert_eq!(translate("No sound"), "بلا صوت");
+        // Cliptera opened while its media tools are updated.
+        assert_eq!(
+            translate(crate::ui::waiting::UPDATING),
+            "جارٍ تحديث أدوات الوسائط…"
+        );
+        assert_eq!(
+            translate(crate::ui::waiting::STARTING),
+            "جارٍ تشغيل Cliptera…"
+        );
         // A name stays as it is.
         assert_eq!(translate("my stream.mp4"), "my stream.mp4");
         set(Language::English);

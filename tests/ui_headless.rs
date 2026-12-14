@@ -894,15 +894,22 @@ fn loading_interactions(window: &AppWindow, modes: &RefCell<Vec<AppModeKind>>) {
     press_ctrl(window, "3");
     assert!(modes.borrow().is_empty(), "nothing reaches the page yet");
 
-    // Ready: it fades out, still in the way, until it is gone.
+    // Ready: while it fades out, clicks and keys reach the page already.
     ui.set_loading(LoadingView {
         shown: true,
         leaving: true,
         progress: 1.0,
         step: "Ready".into(),
     });
+    for _ in 0..3 {
+        slint::platform::update_timers_and_animations();
+    }
+    assert_eq!(screen(), 1, "still fading out");
     press_ctrl(window, "3");
-    assert!(modes.borrow().is_empty());
+    assert_eq!(modes.borrow_mut().split_off(0), vec![AppModeKind::Record]);
+    find_all(window, "Download", AccessibleRole::Tab)[0]
+        .mock_single_click(PointerEventButton::Left);
+    assert_eq!(modes.borrow_mut().split_off(0), vec![AppModeKind::Download]);
     ui.set_loading(LoadingView::default());
     for _ in 0..3 {
         slint::platform::update_timers_and_animations();
@@ -910,9 +917,6 @@ fn loading_interactions(window: &AppWindow, modes: &RefCell<Vec<AppModeKind>>) {
     assert_eq!(screen(), 0);
     press_ctrl(window, "3");
     assert_eq!(modes.borrow_mut().split_off(0), vec![AppModeKind::Record]);
-    find_all(window, "Download", AccessibleRole::Tab)[0]
-        .mock_single_click(PointerEventButton::Left);
-    assert_eq!(modes.borrow_mut().split_off(0), vec![AppModeKind::Download]);
 }
 
 /// Settings holds every theme, picked with one click; System is gone. Its

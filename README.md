@@ -129,7 +129,7 @@ cropped and combined for these pictures.</sub>
 - **Sets itself up.** On first start, Cliptera downloads the media tools it needs
   (FFmpeg, yt-dlp and the mpv player) by itself.
 - **Ready when it opens.** A short loading screen checks the media tools first,
-  so the window is ready to use as soon as it is gone.
+  so the window is ready to use as soon as it fades.
 - **Several jobs at once.** Record a stream on one page while you clip or cut a
   video on another.
 - **Recordings are not lost.** After a crash or a power cut, the footage is
