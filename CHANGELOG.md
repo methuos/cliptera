@@ -6,6 +6,10 @@ All notable changes to Cliptera are listed here. The format follows
 
 ## [Unreleased]
 
+## [0.3.3] - 2026-12-18
+
+Clip any part of a live stream, and a lighter Cliptera while a video plays.
+
 ### Added
 
 - **Clip any part of a live stream, from its start on, to the split second.**
@@ -272,7 +276,8 @@ The first release of Cliptera, for Windows 10 and 11 (64-bit) and Linux.
   a `.deb` for Ubuntu, Debian and Linux Mint, and a `.tar.gz` for other Linux
   systems.
 
-[Unreleased]: https://github.com/methuos/cliptera/compare/v0.3.2...HEAD
+[Unreleased]: https://github.com/methuos/cliptera/compare/v0.3.3...HEAD
+[0.3.3]: https://github.com/methuos/cliptera/compare/v0.3.2...v0.3.3
 [0.3.2]: https://github.com/methuos/cliptera/compare/v0.3.1...v0.3.2
 [0.3.1]: https://github.com/methuos/cliptera/compare/v0.3.0...v0.3.1
 [0.3.0]: https://github.com/methuos/cliptera/compare/v0.2.0...v0.3.0
