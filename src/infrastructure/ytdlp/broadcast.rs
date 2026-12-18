@@ -1148,10 +1148,14 @@ pub async fn clip(
     let length = Timecode::from_secs_f64((end - start).max(0.01)).map_err(|e| e.to_string())?;
     let mut tries = Tries::start(&ffmpeg).await;
     loop {
-        // By the stream's own times, not counted from its first sound.
+        // By the stream's own times, not counted from its first sound. The
+        // stream begins with the piece the part starts in, so it is read
+        // from there: sent to a moment inside that piece, FFmpeg 6 would go
+        // on to the next one and hold its first frame until then.
         let spec = processing_start(&ffmpeg)
-            .args(["-seek_timestamp", "1", "-ss", &format!("{start:.6}")])
-            .args(["-t", &format!("{:.6}", length.as_secs_f64()), "-i", &link]);
+            .args(["-copyts", "-i", &link])
+            .args(["-ss", &format!("{start:.6}")])
+            .args(["-t", &format!("{:.6}", length.as_secs_f64())]);
         let spec =
             video_options(spec, None, vertical, media.frame_rate(), tries.encoder()).arg(&path);
         // What a failed try left; FFmpeg never overwrites here.
