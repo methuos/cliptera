@@ -17,7 +17,7 @@ use crate::domain::clip::{suggest_output_name, validate_output_name};
 use crate::domain::media::file_name_lossy;
 use crate::domain::source::{RemoteMediaSource, SourcePlatform, SourceUrl, UrlError};
 use crate::domain::{
-    AutoEditSettings, CaptionStyle, ClipLayout, CutMode, Media, MediaSource, Playback,
+    AutoEditSettings, CaptionStyle, ClipLayout, CutMode, Media, MediaSource, Past, Playback,
     PlaybackStatus, Recent, RenderMode, SubtitleLanguage, ThemeMode, TimeRange, Timecode,
     VideoQuality,
 };
@@ -686,11 +686,15 @@ fn clip_dock(state: &AppState) -> Dock {
     let Some(source) = state.active_source() else {
         return Dock::default();
     };
-    if state.selection.is_some() || (!live && source.duration().is_none()) {
+    let chosen = match live {
+        true => state.broadcast.start.is_some(),
+        false => state.selection.is_some() || source.duration().is_none(),
+    };
+    if chosen {
         return Dock::default();
     }
     Dock::idle(match live {
-        true => "Type how many minutes to clip and press Enter",
+        true => "Choose a part of the stream, or type how many minutes to clip and press Enter",
         false => "Drag the range to choose what to clip, or press I and O while it plays",
     })
 }
@@ -1255,13 +1259,116 @@ fn remote_source_view(source: &RemoteMediaSource) -> ui::SourceView {
     }
 }
 
+/// The Clip Range of the live stream open on Clip: all of its broadcast.
+pub fn broadcast_view(state: &AppState) -> ui::TimelineView {
+    let broadcast = &state.broadcast;
+    let playback = &state.playback;
+    let reach = broadcast.reach(playback);
+    let (first, now) = reach.unwrap_or_default();
+    let span = now.as_secs_f64() - first.as_secs_f64();
+    let fraction = |time: Timecode| match span > 0.0 {
+        true => ((time.as_secs_f64() - first.as_secs_f64()) / span).clamp(0.0, 1.0) as f32,
+        false => 0.0,
+    };
+    let chosen = |time: Option<Timecode>| -> SharedString {
+        time.map(Timecode::to_hms_millis).unwrap_or_default().into()
+    };
+    let range = broadcast.range(playback);
+    let kept = match broadcast.past {
+        Past::Whole(_) => reach,
+        _ => playback.live_bounds(),
+    }
+    .and_then(|(start, end)| end.checked_sub(start))
+    .filter(|kept| *kept > Timecode::ZERO);
+    ui::TimelineView {
+        active: true,
+        has_duration: reach.is_some(),
+        selectable: reach.is_some(),
+        has_selection: range.is_some(),
+        live: true,
+        duration: range
+            .map_or_else(
+                || "LIVE".to_owned(),
+                |range| range.duration().to_hms_millis(),
+            )
+            .into(),
+        start: chosen(broadcast.start),
+        end: chosen(broadcast.end),
+        start_fraction: broadcast.start.map_or(0.0, fraction),
+        end_fraction: broadcast.end.map_or(1.0, fraction),
+        labels: ModelRc::default(),
+        note: match broadcast.past {
+            _ if broadcast.fetching => {
+                let wanted = broadcast.going_to.unwrap_or_default();
+                i18n::tr(format!("Loading {}…", hms(wanted)))
+            }
+            Past::Looking => i18n::tr("Finding the start of the stream…"),
+            _ if reach.is_none() => i18n::tr("Waiting for the live playback clock…"),
+            Past::Whole(info) if info.first > Timecode::ZERO => i18n::tr(format!(
+                "The site keeps it from {} on — click to see any moment. Drag the handles, or press I and O, to choose the clip",
+                hms(info.first)
+            )),
+            Past::Whole(_) => i18n::tr(
+                "The whole stream — click to see any moment. Drag the handles, or press I and O, to choose the clip",
+            ),
+            _ => i18n::tr("This site keeps no past — the stream since you opened it"),
+        },
+        available: kept
+            .map(crate::app::controller::clock)
+            .unwrap_or_default()
+            .into(),
+        playhead: match (reach, broadcast.shown(playback)) {
+            (Some(_), Some(shown)) => fraction(shown),
+            _ => -1.0,
+        },
+        now: Timecode::from_micros(now.as_micros() / 1_000_000 * 1_000_000)
+            .to_hms_millis()
+            .into(),
+    }
+}
+
+/// On a live stream's broadcast the player's controls show its time.
+pub fn show_broadcast_time(view: &mut ui::PlaybackView, state: &AppState) {
+    let timeline = broadcast_view(state);
+    if let (Some((_, now)), Some(shown)) = (
+        state.broadcast.reach(&state.playback),
+        state.broadcast.shown(&state.playback),
+    ) {
+        view.position = timeline.playhead.max(0.0);
+        view.time_text = format!("{shown} / {now}").into();
+    }
+}
+
+/// The time at `fraction` of the Clip Range's track, as finely as a pixel of
+/// it can tell.
+pub fn timeline_time(state: &AppState, fraction: f32) -> String {
+    let reach = match state.active_source() {
+        _ if state.live_range() => state.broadcast.reach(&state.playback),
+        Some(source) if source.is_live() => state.playback.live_bounds(),
+        Some(source) => source.duration().map(|end| (Timecode::ZERO, end)),
+        None => None,
+    };
+    let Some((first, end)) = reach else {
+        return String::new();
+    };
+    let span = end.as_secs_f64() - first.as_secs_f64();
+    let at = first.as_secs_f64() + span * f64::from(fraction.clamp(0.0, 1.0));
+    let Ok(at) = Timecode::from_secs_f64(at) else {
+        return String::new();
+    };
+    match span < 600.0 {
+        true => at.to_hms_millis(),
+        false => hms(at),
+    }
+}
+
 /// The clip range for the active source. Fixed media maps the track to the
 /// full duration. Live media maps it to a rolling five-minute window ending
 /// at the current playhead so creators can grab a recent event quickly.
 pub fn timeline_view(
     source: Option<&MediaSource>,
     selection: Option<TimeRange>,
-    _playback_position: Timecode,
+    position: Timecode,
     live_bounds: Option<(Timecode, Timecode)>,
 ) -> ui::TimelineView {
     const EMPTY_TIME: &str = "00:00:00.000";
@@ -1283,6 +1390,8 @@ pub fn timeline_view(
             has_selection: false,
             live: false,
             available: Default::default(),
+            playhead: -1.0,
+            now: Default::default(),
             duration: EMPTY_TIME.into(),
             start: EMPTY_TIME.into(),
             end: EMPTY_TIME.into(),
@@ -1352,7 +1461,9 @@ pub fn timeline_view(
                     shown_end.to_hms_millis()
                 )
                 .into(),
-                None if selectable => i18n::tr("Drag a handle, or press Start here and End here"),
+                None if selectable => {
+                    i18n::tr("Drag the handles, or press I and O, to choose the clip")
+                }
                 None => i18n::tr("Waiting for the live playback clock…"),
             },
             available: if selectable {
@@ -1360,6 +1471,8 @@ pub fn timeline_view(
             } else {
                 SharedString::new()
             },
+            playhead: -1.0,
+            now: Default::default(),
         };
     }
 
@@ -1371,6 +1484,8 @@ pub fn timeline_view(
             has_selection: false,
             live: false,
             available: Default::default(),
+            playhead: -1.0,
+            now: Default::default(),
             duration: i18n::tr("Unknown"),
             start: EMPTY_TIME.into(),
             end: "--:--:--.---".into(),
@@ -1400,17 +1515,17 @@ pub fn timeline_view(
         has_selection: selection.is_some(),
         live: false,
         available: Default::default(),
+        playhead: fraction(position).clamp(0.0, 1.0),
+        now: Default::default(),
         duration: range.duration().to_hms_millis().into(),
         start: range.start().to_hms_millis().into(),
         end: range.end().to_hms_millis().into(),
         start_fraction: fraction(range.start()),
         end_fraction: fraction(range.end()),
         labels: labels([tick(0), tick(1), tick(2), tick(3), tick(4)]),
-        note: if selection.is_some() {
-            i18n::tr("Drag either handle for frame-fast trimming")
-        } else {
-            i18n::tr("Click or drag anywhere — the nearest handle follows")
-        },
+        note: i18n::tr(
+            "Click to see any moment. Drag the handles, or press I and O, to choose the clip",
+        ),
     }
 }
 
@@ -1854,6 +1969,19 @@ mod tests {
         }
 
         #[test]
+        fn the_track_tells_the_time_under_the_pointer() {
+            let mut state = AppState::new(Settings::default());
+            assert_eq!(timeline_time(&state, 0.5), "");
+            state.media = MediaStatus::Ready(bare_media("/v/a.mkv", 20_000));
+            assert_eq!(timeline_time(&state, 0.5), "00:00:10.000");
+            state.media = MediaStatus::Ready(bare_media("/v/a.mkv", 7_200_000));
+            assert_eq!(timeline_time(&state, 0.75), "01:30:00");
+            let local = MediaSource::Local(bare_media("/v/a.mkv", 20_000));
+            let view = timeline_view(Some(&local), None, Timecode::from_millis(5_000), None);
+            assert_eq!(view.playhead, 0.25);
+        }
+
+        #[test]
         fn timeline_for_live_and_unknown_duration() {
             let live = MediaSource::Remote(remote(
                 "https://twitch.tv/someone",
@@ -1872,7 +2000,10 @@ mod tests {
             assert!(!view.has_selection);
             assert_eq!(view.duration, "00:00:30.000");
             assert_eq!(view.end, "00:01:30.000");
-            assert_eq!(view.note, "Drag a handle, or press Start here and End here");
+            assert_eq!(
+                view.note,
+                "Drag the handles, or press I and O, to choose the clip"
+            );
             assert_eq!(view.available, "0:30");
             let waiting = timeline_view(Some(&live), None, Timecode::ZERO, None);
             assert!(!waiting.selectable);

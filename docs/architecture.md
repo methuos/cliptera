@@ -102,6 +102,17 @@ yt-dlp --ignore-config --dump-single-json --skip-download --no-playlist
   onto the video's clock. Playback starts 10 pieces from the newest. If the relay
   can't be set up, the stream is played as YouTube gives it and the log says
   why.
+- The whole of a broadcast that is still live comes from `ytdlp/broadcast.rs`.
+  Twitch (`--live-from-start`) and Kick (the newest of the channel's videos) give
+  a playlist of every piece; YouTube gives numbered pieces (`&sq=`), each with its
+  time in the broadcast. Any part is served on 127.0.0.1 as an HLS stream of its
+  own, the timestamps in its pieces moved (`ytdlp/stamps.rs`) to count from that
+  part's first piece; mpv plays it and FFmpeg cuts it. The live preview on Clip
+  keeps the stream's own timestamps (`rebase-start-time=no`), which are the
+  recording's too, so a position is a moment of the broadcast
+  (`domain::Anchor`). A cut starts at the time of its first frame: between two
+  frames FFmpeg would show the first one twice. A piece that can't be had fails
+  the clip rather than leaving a hole in it.
 - `--` ensures the URL is never read as an option.
 - Nothing is downloaded.
 - The inspection is killed after 90 s.
@@ -172,6 +183,7 @@ src/
   ui/         bridge.rs     callbacks ↔ actions, event pump, drag and drop;
                             bridge/: edit.rs, studio.rs (9:16's boxes) and
                             sections.rs (Settings' sections)
+              frame_textures.rs  a video's frames, in textures filled again
               convert.rs    AppState → view structs (unit tested)
               dialogs.rs    native file / folder dialogs
               setup.rs      the window of the first start

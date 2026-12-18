@@ -9,7 +9,7 @@ use cliptera::{
     infrastructure::{
         job_process, output,
         process::ProcessSpec,
-        ytdlp::{export_cached, record},
+        ytdlp::{export_cached, record, Shape},
     },
     services::{
         background::{Background, ServiceEvent},
@@ -172,11 +172,10 @@ fn studio_draws_every_webcam_where_it_is_placed_with_its_corners() {
                 Path::new("ffprobe"),
                 input.clone(),
                 dir.join("studio.mp4"),
-                Some(StudioComposition {
+                Shape::Studio(StudioComposition {
                     layout: layout.clone(),
                     corners,
                 }),
-                true,
                 &control,
             ))
             .unwrap();
@@ -289,8 +288,7 @@ fn a_snapped_webcam_exports_without_gameplay_at_its_edges() {
             Path::new("ffprobe"),
             input.clone(),
             dir.path().join("studio.mp4"),
-            Some(one_cam(crop)),
-            true,
+            Shape::Studio(one_cam(crop)),
             &control,
         ))
         .unwrap();
@@ -354,8 +352,11 @@ fn a_longer_cached_copy_is_cut_to_the_exact_selection() {
             Path::new("ffprobe"),
             input.clone(),
             dir.path().join("clip.mp4"),
-            studio.then(StudioComposition::default),
-            true,
+            if studio {
+                Shape::Studio(StudioComposition::default())
+            } else {
+                Shape::Vertical
+            },
             control,
         ))
     };
@@ -415,8 +416,7 @@ fn studio_exports_verified_audio_video_without_replacing_existing_output() {
             Path::new("ffprobe"),
             input.clone(),
             target.clone(),
-            Some(StudioComposition::default()),
-            true,
+            Shape::Studio(StudioComposition::default()),
             &control,
         ))
         .unwrap();
@@ -507,8 +507,7 @@ fn broken_cache_never_publishes_and_cleans_job_directory() {
             Path::new("ffprobe"),
             input.clone(),
             target.clone(),
-            None,
-            false,
+            Shape::Copied,
             &control
         ))
         .is_err());
@@ -688,8 +687,7 @@ fn cancelling_studio_cleans_unpublished_work() {
             Path::new("ffprobe"),
             source,
             output,
-            Some(StudioComposition::default()),
-            true,
+            Shape::Studio(StudioComposition::default()),
             &control,
         )
         .await

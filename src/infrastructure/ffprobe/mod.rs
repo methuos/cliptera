@@ -47,6 +47,15 @@ impl Ffprobe {
     pub fn inspect_command(&self, media: &Path) -> ProcessSpec {
         let mut input = OsString::from("file:");
         input.push(media.as_os_str());
+        self.inspect_input(input)
+    }
+
+    /// The same for what Cliptera itself serves at `link`.
+    pub fn inspect_link(&self, link: &str) -> ProcessSpec {
+        self.inspect_input(link.into())
+    }
+
+    fn inspect_input(&self, input: OsString) -> ProcessSpec {
         ProcessSpec::new(&self.binary)
             .args([
                 "-hide_banner",

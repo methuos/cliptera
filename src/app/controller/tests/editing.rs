@@ -146,6 +146,7 @@ fn live_clips_and_auto_cuts_move_to_edit() {
         studio: None,
         vertical: true,
         expected: Timecode::from_millis(1_000),
+        exact: false,
         cut: None,
     };
     h.controller.sources.process_live_clip(request);

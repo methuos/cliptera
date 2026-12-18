@@ -15,6 +15,7 @@ export component RecordPage inherits VerticalLayout {
 
     SourceHeader {
         vertical-stretch: 0;
+        cache-rendering-hint: true;
         title: @tr("Record Live Stream");
         subtitle: @tr("Records from now until you stop, reconnects by itself, and saves without re-encoding.");
         show-local-file: false;

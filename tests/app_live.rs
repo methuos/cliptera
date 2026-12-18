@@ -78,12 +78,17 @@ fn a_live_stream_is_clipped_recorded_and_made_vertical() {
     rig.wait("the cache", |s| buffered(s) > 8.0);
     rig.shot("live-clip");
 
-    // No range to set and no terminal: how many minutes, typed, and Enter.
+    // This site keeps nothing of the past, so the range is what has played.
+    rig.wait("the past to be looked for", |s| {
+        s.broadcast.past == cliptera::domain::Past::SinceOpened
+    });
+    for there in ["Start time", "End time"] {
+        rig.find(there, AccessibleRole::TextInput);
+    }
+
+    // How many minutes, typed, and Enter.
     // The stream has played for less than the minute asked, so what was
     // kept is saved, and the box says so.
-    for gone in ["Clip start", "Clip end"] {
-        assert!(rig.find_all(gone, AccessibleRole::TextInput).is_empty());
-    }
     assert!(rig
         .find_all("Save Live Clip", AccessibleRole::Button)
         .is_empty());

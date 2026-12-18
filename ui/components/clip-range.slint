@@ -1,11 +1,12 @@
-// Fast creator clip selection on a file or a VOD: the track is the whole
-// video. A live stream is clipped from the minutes box instead
-// (live-clip.slint).
+// Fast creator clip selection: the track is the whole video, or a live
+// stream from its start to now, where the start and the end can also be typed
+// and moved by a tenth of a second.
 
 import { Theme, Metrics } from "../theme.slint";
 import { UiState } from "../state.slint";
 import { Icons } from "icons.slint";
-import { ButtonStyle, IconButton, ToneButton } from "controls.slint";
+import { Tip } from "tip.slint";
+import { ButtonStyle, IconButton, InputField, ToneButton } from "controls.slint";
 
 component Handle inherits Rectangle {
     in property <color> tone;
@@ -75,25 +76,165 @@ component LegendItem inherits HorizontalLayout {
     }
 }
 
-// What the I, O and P keys do.
+// A time of a live stream, typed to the millisecond with digits alone.
+component TimeField inherits InputField {
+    in property <string> value;
+    // Whether what was typed was taken.
+    callback typed(string) -> bool;
+
+    field-height: 30px;
+    // Room for a stream that has gone on for days.
+    width: 140px;
+    mono: true;
+    digits: true;
+    longest: UiState.timeline.now;
+    accessible-role: text-input;
+
+    // Typed in, and not taken yet.
+    property <bool> typing: false;
+    // Gives the keys back to the page.
+    callback focus-keys();
+
+    // Takes what was typed. Refused, it stays to be corrected.
+    public function take() {
+        if (self.typing && root.typed(self.text)) {
+            self.show();
+        }
+    }
+    public function show() {
+        self.typing = false;
+        self.text = self.value;
+    }
+
+    init => { self.text = self.value; }
+    changed value => { self.show(); }
+    edited => { self.typing = true; }
+    accepted => {
+        self.typing = true;
+        self.take();
+        if (!self.typing) {
+            root.focus-keys();
+        }
+    }
+    // Entered, a new time can be typed at once. Left, it shows again what it
+    // was if that was refused.
+    changed has-focus => {
+        if (self.has-focus) {
+            self.select-all();
+        } else {
+            self.take();
+            self.show();
+        }
+    }
+}
+
+// A live stream's start or end: to type, or to move a little.
+component LiveEdge inherits HorizontalLayout {
+    in property <string> label;
+    in property <string> field-label;
+    in property <string> placeholder;
+    in property <string> value;
+    in property <color> tone;
+    in property <string> earlier-label;
+    in property <string> later-label;
+    in property <bool> enabled: true;
+    callback typed(string) -> bool;
+    callback nudged(float);
+    callback focus-keys();
+
+    function nudge(seconds: float) {
+        field.take();
+        root.nudged(seconds);
+        field.show();
+        root.focus-keys();
+    }
+
+    // Its label stays beside its field, however wide the window is.
+    horizontal-stretch: 0;
+    alignment: start;
+    spacing: 4px;
+
+    Text {
+        text: root.label;
+        color: root.tone;
+        font-size: Theme.font-xs;
+        font-weight: 800;
+        letter-spacing: 0.5px;
+        vertical-alignment: center;
+    }
+    IconButton {
+        icon: Icons.minus;
+        label: root.earlier-label;
+        size: 28px;
+        enabled: root.enabled;
+        clicked => { root.nudge(-0.1); }
+    }
+    field := TimeField {
+        value: root.value;
+        placeholder: root.placeholder;
+        enabled: root.enabled;
+        accessible-label: root.field-label;
+        typed(text) => { return root.typed(text); }
+        focus-keys => { root.focus-keys(); }
+    }
+    IconButton {
+        icon: Icons.plus;
+        label: root.later-label;
+        size: 28px;
+        enabled: root.enabled;
+        clicked => { root.nudge(0.1); }
+    }
+}
+
+component StartEdge inherits LiveEdge {
+    label: @tr("START");
+    field-label: @tr("Start time");
+    placeholder: "00:00:00.000";
+    value: UiState.timeline.start;
+    tone: Theme.range-start;
+    earlier-label: @tr("Start a tenth of a second earlier");
+    later-label: @tr("Start a tenth of a second later");
+    enabled: UiState.timeline.selectable;
+    typed(text) => { return UiState.type-selection-start(text); }
+    nudged(seconds) => { UiState.nudge-selection-start(seconds); }
+}
+
+component EndEdge inherits LiveEdge {
+    label: @tr("END");
+    field-label: @tr("End time");
+    // Up to now, which goes on.
+    placeholder: UiState.timeline.now;
+    value: UiState.timeline.end;
+    tone: Theme.range-end;
+    earlier-label: @tr("End a tenth of a second earlier");
+    later-label: @tr("End a tenth of a second later");
+    enabled: UiState.timeline.selectable;
+    typed(text) => { return UiState.type-selection-end(text); }
+    nudged(seconds) => { UiState.nudge-selection-end(seconds); }
+}
+
+// A button of the range, with its key if it has one.
 component RangeTool inherits HorizontalLayout {
+    property <string> name: root.key == "" ? root.text : root.text + " (" + root.key + ")";
+    // Its words, where there is room.
+    property <bool> words: Metrics.wide;
     in property <image> icon;
     in property <string> text;
     in property <string> key;
     in property <bool> enabled: true;
     callback clicked();
-    if Metrics.wide: ToneButton {
+    if root.words: ToneButton {
         text: root.text;
         icon: root.icon;
-        accessible-label: root.text + " (" + root.key + ")";
+        accessible-label: root.name;
         button-style: ButtonStyle.outline;
         button-height: 28px;
         enabled: root.enabled;
         clicked => { root.clicked(); }
     }
-    if !Metrics.wide: IconButton {
+    if !root.words: IconButton {
         icon: root.icon;
-        label: root.text + " (" + root.key + ")";
+        label: root.name;
         size: 28px;
         enabled: root.enabled;
         clicked => { root.clicked(); }
@@ -101,9 +242,14 @@ component RangeTool inherits HorizontalLayout {
 }
 
 export component ClipRange inherits Rectangle {
+    // Gives the keys back to the page.
+    callback focus-keys();
     property <bool> active: UiState.timeline.active;
     property <length> pad: 12px;
+    // What the pointer holds: 1 the start, 2 the end, 3 the picture's mark.
     property <int> dragging: 0;
+    // A live stream has no part chosen until its start is.
+    property <bool> lit: self.active && (!UiState.timeline.live || UiState.timeline.has-selection);
 
     background: Theme.card;
     border-radius: Theme.radius;
@@ -133,7 +279,7 @@ export component ClipRange inherits Rectangle {
             }
             Text {
                 text: UiState.timeline.note != "" ? UiState.timeline.note
-                    : @tr("Click or drag anywhere — the nearest handle follows.");
+                    : @tr("Click to see any moment. Drag the handles, or press I and O, to choose the clip");
                 color: Theme.text-faint;
                 font-size: Theme.font-xs;
                 vertical-alignment: center;
@@ -141,21 +287,17 @@ export component ClipRange inherits Rectangle {
                 min-width: 0px;
                 overflow: elide;
             }
-            RangeTool {
-                icon: Icons.mark-start;
-                text: @tr("Start here");
-                key: "I";
-                enabled: UiState.timeline.selectable && UiState.playback.loaded;
-                clicked => { UiState.mark-selection-start(); }
+            // Live, the newest is what is gone back to; P plays the part chosen.
+            if UiState.timeline.live: RangeTool {
+                icon: Icons.to-live;
+                text: @tr("Go to live");
+                enabled: UiState.playback.loaded;
+                clicked => {
+                    UiState.go-to-live();
+                    root.focus-keys();
+                }
             }
-            RangeTool {
-                icon: Icons.mark-end;
-                text: @tr("End here");
-                key: "O";
-                enabled: UiState.timeline.selectable && UiState.playback.loaded;
-                clicked => { UiState.mark-selection-end(); }
-            }
-            RangeTool {
+            if !UiState.timeline.live: RangeTool {
                 icon: Icons.play;
                 text: @tr("Play clip");
                 key: "P";
@@ -176,7 +318,7 @@ export component ClipRange inherits Rectangle {
         HorizontalLayout {
             spacing: 8px;
 
-            LegendItem {
+            if !UiState.timeline.live: LegendItem {
                 horizontal-stretch: 0;
                 label: @tr("START");
                 time: UiState.timeline.start;
@@ -189,6 +331,7 @@ export component ClipRange inherits Rectangle {
                 property <length> span: self.width - 2 * root.pad;
                 property <length> start-x: root.pad + span * UiState.timeline.start-fraction;
                 property <length> end-x: root.pad + span * UiState.timeline.end-fraction;
+                property <float> mark: root.dragging == 3 ? drag.fraction : UiState.timeline.playhead;
 
                 for i in 41: Rectangle {
                     x: root.pad + track-area.span * i / 40 - 0.5px;
@@ -221,7 +364,27 @@ export component ClipRange inherits Rectangle {
                         Theme.range-mid 50%,
                         Theme.range-end 100%
                     );
-                    opacity: root.active ? 1.0 : 0.25;
+                    opacity: root.lit ? 1.0 : 0.25;
+                }
+
+                // Where the picture is, or is being taken.
+                if track-area.mark >= 0: Rectangle {
+                    x: root.pad + track-area.span * track-area.mark - 5px;
+                    width: 10px;
+                    height: parent.height;
+                    Rectangle {
+                        width: 2px;
+                        height: parent.height - 2px;
+                        y: 1px;
+                        background: Theme.text;
+                    }
+                    Rectangle {
+                        y: 0px;
+                        width: 10px;
+                        height: 6px;
+                        border-radius: 2px;
+                        background: Theme.text;
+                    }
                 }
 
                 Handle {
@@ -229,7 +392,7 @@ export component ClipRange inherits Rectangle {
                     y: (track-area.height - self.height) / 2;
                     tone: Theme.range-start;
                     active: root.active && root.dragging == 1;
-                    opacity: root.active ? 1.0 : 0.4;
+                    opacity: root.lit ? 1.0 : 0.4;
                     accessible-role: slider;
                     accessible-label: @tr("Clip start");
                     accessible-value: UiState.timeline.start;
@@ -240,57 +403,131 @@ export component ClipRange inherits Rectangle {
                     y: (track-area.height - self.height) / 2;
                     tone: Theme.range-end;
                     active: root.active && root.dragging == 2;
-                    opacity: root.active ? 1.0 : 0.4;
+                    opacity: root.lit ? 1.0 : 0.4;
                     accessible-role: slider;
                     accessible-label: @tr("Clip end");
                     accessible-value: UiState.timeline.end;
                 }
 
-                // Wider than the track: a handle at its end is covered too.
+                // Pressed, it shows that moment; only a handle that is dragged
+                // changes the clip. Wider than the track: a handle at its end
+                // is covered too.
                 drag := TouchArea {
                     x: root.pad - 12px;
                     width: track-area.span + 24px;
                     height: parent.height;
-                    mouse-cursor: root.active ? pointer : default;
                     enabled: root.active && UiState.timeline.selectable;
+                    mouse-cursor: !self.enabled ? default
+                        : root.dragging == 1 || root.dragging == 2 || (root.dragging == 0 && self.handle != 0) ? ew-resize
+                        : pointer;
 
                     property <length> along: self.mouse-x + self.x;
-                    property <float> fraction: clamp((self.along - root.pad) / max(track-area.span, 1px), 0, 1);
+                    property <length> from-start: abs(self.along - track-area.start-x);
+                    property <length> from-end: abs(self.along - track-area.end-x);
+                    // The handle under the pointer.
+                    property <int> handle: min(self.from-start, self.from-end) > 12px ? 0
+                        : self.from-start <= self.from-end ? 1 : 2;
+                    // A handle is held where it was taken: it doesn't jump.
+                    property <length> held-at;
+                    property <length> pressed-along;
+                    property <bool> dragged: false;
+                    property <float> fraction: clamp((self.along - self.held-at - root.pad) / max(track-area.span, 1px), 0, 1);
 
-                    pointer-event(event) => {
-                        if (event.kind == PointerEventKind.down && event.button == PointerEventButton.left) {
-                            root.dragging = abs(self.along - track-area.start-x)
-                                <= abs(self.along - track-area.end-x)
-                                ? 1
-                                : 2;
-
-                            if (root.dragging == 1) {
-                                UiState.set-selection-start(self.fraction);
-                            } else {
-                                UiState.set-selection-end(self.fraction);
-                            }
-                        } else if (event.kind == PointerEventKind.up && event.button == PointerEventButton.left) {
-                            UiState.seek-timeline(self.fraction);
-                            root.dragging = 0;
-                        }
-                    }
-
-                    moved => {
+                    function move-handle() {
                         if (root.dragging == 1) {
                             UiState.set-selection-start(self.fraction);
                         } else if (root.dragging == 2) {
                             UiState.set-selection-end(self.fraction);
                         }
                     }
+
+                    pointer-event(event) => {
+                        if (event.kind == PointerEventKind.cancel) {
+                            root.dragging = 0;
+                            self.held-at = 0px;
+                            return;
+                        }
+                        if (event.button != PointerEventButton.left) {
+                            return;
+                        }
+                        if (event.kind == PointerEventKind.down) {
+                            self.dragged = false;
+                            self.pressed-along = self.along;
+                            root.dragging = self.handle == 0 ? 3 : self.handle;
+                            self.held-at = root.dragging == 1 ? self.along - track-area.start-x
+                                : root.dragging == 2 ? self.along - track-area.end-x : 0px;
+                            if (root.dragging == 3) {
+                                UiState.seek-timeline(self.fraction);
+                            }
+                        } else if (event.kind == PointerEventKind.up) {
+                            if (root.dragging == 3) {
+                                if (self.dragged) {
+                                    UiState.seek-timeline(self.fraction);
+                                }
+                            } else if (root.dragging != 0 && !self.dragged) {
+                                // Pressed on a handle: the moment there.
+                                self.held-at = 0px;
+                                UiState.seek-timeline(self.fraction);
+                            } else if (root.dragging == 1) {
+                                // The picture at the new start or end.
+                                UiState.show-selection-start();
+                            } else if (root.dragging == 2) {
+                                UiState.show-selection-end();
+                            }
+                            root.dragging = 0;
+                            self.held-at = 0px;
+                        }
+                    }
+
+                    moved => {
+                        if (abs(self.along - self.pressed-along) >= 3px) {
+                            self.dragged = true;
+                        }
+                        if (self.dragged) {
+                            self.move-handle();
+                        }
+                    }
+                }
+
+                // The time under the pointer, or of the handle it holds.
+                if drag.enabled && (drag.has-hover || root.dragging != 0): Tip {
+                    text: UiState.timeline-time(drag.fraction);
+                    width: self.preferred-width;
+                    height: self.preferred-height;
+                    x: clamp(root.pad + track-area.span * drag.fraction - self.width / 2, 0px, parent.width - self.width);
+                    y: -self.height - 2px;
                 }
             }
 
-            LegendItem {
+            if !UiState.timeline.live: LegendItem {
                 horizontal-stretch: 0;
                 label: @tr("END");
                 time: UiState.timeline.end;
                 tone: Theme.range-end;
                 reverse: true;
+            }
+        }
+
+        if UiState.timeline.live && Metrics.broad: HorizontalLayout {
+            spacing: 10px;
+            height: 30px;
+
+            StartEdge { focus-keys => { root.focus-keys(); } }
+            Rectangle { horizontal-stretch: 1; }
+            EndEdge { focus-keys => { root.focus-keys(); } }
+        }
+        if UiState.timeline.live && !Metrics.broad: VerticalLayout {
+            spacing: 4px;
+
+            HorizontalLayout {
+                alignment: start;
+                height: 30px;
+                StartEdge { focus-keys => { root.focus-keys(); } }
+            }
+            HorizontalLayout {
+                alignment: start;
+                height: 30px;
+                EndEdge { focus-keys => { root.focus-keys(); } }
             }
         }
     }

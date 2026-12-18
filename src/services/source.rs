@@ -12,6 +12,7 @@ use std::fmt;
 use std::path::{Path, PathBuf};
 use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::Arc;
+use std::time::Duration;
 
 use super::operation::{CachedCut, Operation, OperationControl};
 use thiserror::Error;
@@ -20,7 +21,15 @@ use tokio::task::AbortHandle;
 
 use super::background::{Background, BoxFuture, ServiceEvent};
 use crate::domain::source::{RemoteMediaInfo, SourceUrl, UrlError};
-use crate::domain::{JobId, StudioComposition, TimeRange, VideoQuality};
+use crate::domain::{
+    Anchor, BroadcastInfo, JobId, StudioComposition, TimeRange, Timecode, VideoQuality,
+};
+
+/// How often a broadcast that is followed is looked at again.
+const FOLLOW: Duration = Duration::from_secs(10);
+/// Links to it stop working after some hours: after this many looks in a row
+/// that failed it is looked for anew.
+const LOST_AFTER: u32 = 6;
 
 /// Inspects an online video without downloading it.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -72,8 +81,21 @@ pub struct LiveClipRequest {
     pub output: PathBuf,
     pub studio: Option<StudioComposition>,
     pub vertical: bool,
+    /// Starts and ends at the very frames selected, which takes encoding it;
+    /// otherwise its footage is copied as it is, from keyframe to keyframe.
+    pub exact: bool,
     pub expected: crate::domain::Timecode,
     pub cut: Option<CachedCut>,
+}
+
+/// A part of a live stream's broadcast to save, in the broadcast's own time.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct BroadcastClipRequest {
+    pub range: TimeRange,
+    pub output: PathBuf,
+    pub vertical: bool,
+    pub ffmpeg: PathBuf,
+    pub ffprobe: PathBuf,
 }
 
 pub trait OnlineSourceBackend: Send + Sync {
@@ -89,6 +111,40 @@ pub trait OnlineSourceBackend: Send + Sync {
                 "Preview extraction unavailable".into(),
             ))
         })
+    }
+
+    /// Finds the whole broadcast behind a live link, where its site keeps it.
+    fn find_broadcast(
+        &self,
+        _tool: &Path,
+        _url: &SourceUrl,
+        _quality: VideoQuality,
+    ) -> BoxFuture<Result<BroadcastInfo, SourceError>> {
+        Box::pin(async { Err(SourceError::Unsupported("No broadcasts here".into())) })
+    }
+
+    /// What is kept by now of the broadcast found as `id`.
+    fn refresh_broadcast(&self, _id: u64) -> BoxFuture<Result<BroadcastInfo, SourceError>> {
+        Box::pin(async { Err(SourceError::Unsupported("No broadcasts here".into())) })
+    }
+
+    /// The broadcast from `at` on, to play, and where its clock stands.
+    fn watch_broadcast(
+        &self,
+        _id: u64,
+        _at: Timecode,
+    ) -> BoxFuture<Result<(super::playback::PreviewMedia, Anchor), SourceError>> {
+        Box::pin(async { Err(SourceError::Unsupported("No broadcasts here".into())) })
+    }
+
+    /// Saves exactly the asked part of the broadcast.
+    fn clip_broadcast(
+        &self,
+        _id: u64,
+        _request: BroadcastClipRequest,
+        _control: OperationControl,
+    ) -> BoxFuture<Result<PathBuf, SourceError>> {
+        Box::pin(async { Err(SourceError::Unsupported("No broadcasts here".into())) })
     }
 
     /// Runs the extractor at `tool` against `url`. Must not block; the
@@ -128,12 +184,14 @@ pub trait OnlineSourceBackend: Send + Sync {
         _control: OperationControl,
     ) -> BoxFuture<Result<PathBuf, SourceError>>;
 
+    /// `exact`: from the first frame selected to the last.
     fn finalize_live_clip(
         &self,
         ffmpeg: &Path,
         ffprobe: &Path,
         input: PathBuf,
         output: PathBuf,
+        exact: bool,
         control: OperationControl,
     ) -> BoxFuture<Result<PathBuf, SourceError>>;
 
@@ -307,6 +365,16 @@ pub enum SourceEvent {
         operation: Operation,
         result: Result<PathBuf, SourceError>,
     },
+    /// The broadcast of the live stream followed was found, or has grown.
+    Broadcast {
+        request: SourceRequestId,
+        result: Result<BroadcastInfo, SourceError>,
+    },
+    /// An earlier part of it is ready to play.
+    BroadcastReady {
+        request: SourceRequestId,
+        result: Result<(super::playback::PreviewMedia, Anchor), SourceError>,
+    },
     /// Recordings interrupted in an earlier run were saved.
     Recovered { outputs: Vec<PathBuf> },
 }
@@ -326,6 +394,7 @@ pub struct SourceService {
     live_clip_process: Option<AbortHandle>,
     clip_id: Option<Operation>,
     live_id: Option<Operation>,
+    followed: Option<(SourceRequestId, AbortHandle)>,
     record: Option<AbortHandle>,
     record_id: Option<Operation>,
     stop_recording: Option<watch::Sender<bool>>,
@@ -347,6 +416,7 @@ impl SourceService {
             live_clip_process: None,
             clip_id: None,
             live_id: None,
+            followed: None,
             record: None,
             record_id: None,
             stop_recording: None,
@@ -453,6 +523,105 @@ impl SourceService {
         }
     }
 
+    /// Looks for the broadcast behind a live link, then goes on telling how
+    /// far it is kept.
+    pub fn follow_broadcast(&mut self, url: SourceUrl, tool: PathBuf, quality: VideoQuality) {
+        self.leave_broadcast();
+        self.next_request += 1;
+        let request = SourceRequestId(self.next_request);
+        let backend = self.backend.clone();
+        let sink = self.background.sink();
+        let tell = move |result| {
+            sink.send(ServiceEvent::Source(SourceEvent::Broadcast {
+                request,
+                result,
+            }));
+        };
+        let task = self.background.spawn(async move {
+            let found = backend.find_broadcast(&tool, &url, quality).await;
+            let mut last = found.as_ref().ok().copied();
+            tell(found);
+            let mut failed = 0;
+            while let Some(known) = last {
+                tokio::time::sleep(FOLLOW).await;
+                let mut looked = backend.refresh_broadcast(known.id).await;
+                if looked.is_err() {
+                    failed += 1;
+                    if failed % LOST_AFTER == 0 {
+                        looked = backend.find_broadcast(&tool, &url, quality).await;
+                    }
+                }
+                if let Ok(info) = looked {
+                    failed = 0;
+                    if last != Some(info) {
+                        last = Some(info);
+                        tell(Ok(info));
+                    }
+                }
+            }
+        });
+        self.followed = Some((request, task));
+    }
+
+    pub fn follows(&self, request: SourceRequestId) -> bool {
+        self.followed.as_ref().is_some_and(|(id, _)| *id == request)
+    }
+
+    pub fn leave_broadcast(&mut self) {
+        if let Some((_, task)) = self.followed.take() {
+            task.abort();
+        }
+    }
+
+    /// Gets an earlier part of the broadcast to play, in place of any
+    /// preview being looked up.
+    pub fn watch_broadcast(&mut self, id: u64, at: Timecode) {
+        self.cancel_preview();
+        self.next_request += 1;
+        let request = SourceRequestId(self.next_request);
+        self.preview_id = Some(request);
+        let task = self.backend.watch_broadcast(id, at);
+        let sink = self.background.sink();
+        self.preview = Some(self.background.spawn(async move {
+            let result = task.await;
+            sink.send(ServiceEvent::Source(SourceEvent::BroadcastReady {
+                request,
+                result,
+            }));
+        }));
+    }
+
+    /// Saves a part of the broadcast, as [`Self::process_live_clip`] does a
+    /// clip of cached footage.
+    pub fn clip_broadcast(&mut self, id: u64, request: BroadcastClipRequest) {
+        let (operation, control) = self.live_operation();
+        let task = self.backend.clip_broadcast(id, request, control);
+        self.make_live_clip(operation, task);
+    }
+
+    fn live_operation(&mut self) -> (Operation, OperationControl) {
+        self.cancel_live_clip();
+        self.next_request += 1;
+        let operation = Operation::Live(self.next_request);
+        self.live_id = Some(operation);
+        (operation, self.control(operation))
+    }
+
+    fn make_live_clip(
+        &mut self,
+        operation: Operation,
+        task: BoxFuture<Result<PathBuf, SourceError>>,
+    ) {
+        let sink = self.background.sink();
+        self.live_clip_process = Some(self.background.spawn(async move {
+            let result = task.await;
+            sink.send(ServiceEvent::Source(SourceEvent::LiveClipProcessed {
+                operation,
+                result,
+            }));
+        }));
+    }
+
     fn control(&mut self, operation: Operation) -> OperationControl {
         let (stop, control) = OperationControl::new(operation, self.background.sink());
         if matches!(operation, Operation::Record(_)) {
@@ -533,14 +702,11 @@ impl SourceService {
             output,
             studio,
             vertical,
+            exact,
             expected,
             cut,
         } = request;
-        self.cancel_live_clip();
-        self.next_request += 1;
-        let operation = Operation::Live(self.next_request);
-        self.live_id = Some(operation);
-        let mut control = self.control(operation);
+        let (operation, mut control) = self.live_operation();
         control.expected_duration = Some(expected);
         control.cut = cut;
         let task = if let Some(studio) = studio {
@@ -551,16 +717,9 @@ impl SourceService {
                 .verticalize_live_clip(&ffmpeg, &ffprobe, input, output, control)
         } else {
             self.backend
-                .finalize_live_clip(&ffmpeg, &ffprobe, input, output, control)
+                .finalize_live_clip(&ffmpeg, &ffprobe, input, output, exact, control)
         };
-        let sink = self.background.sink();
-        self.live_clip_process = Some(self.background.spawn(async move {
-            let result = task.await;
-            sink.send(ServiceEvent::Source(SourceEvent::LiveClipProcessed {
-                operation,
-                result,
-            }));
-        }));
+        self.make_live_clip(operation, task);
     }
     pub fn live_processing(&self) -> bool {
         self.live_id.is_some()
@@ -668,6 +827,9 @@ pub(crate) mod tests {
         pub left: Vec<PathBuf>,
         /// Its downloads come without sound.
         pub silent: bool,
+        /// The site keeps this of a live stream.
+        pub broadcast: Option<BroadcastInfo>,
+        pub broadcast_clips: Arc<std::sync::Mutex<Vec<BroadcastClipRequest>>>,
     }
 
     impl FakeBackend {
@@ -678,6 +840,8 @@ pub(crate) mod tests {
                 calls: Arc::new(AtomicUsize::new(0)),
                 left: Vec::new(),
                 silent: false,
+                broadcast: None,
+                broadcast_clips: Arc::default(),
             }
         }
 
@@ -690,6 +854,51 @@ pub(crate) mod tests {
     }
 
     impl OnlineSourceBackend for FakeBackend {
+        fn find_broadcast(
+            &self,
+            _tool: &Path,
+            _url: &SourceUrl,
+            _quality: VideoQuality,
+        ) -> BoxFuture<Result<BroadcastInfo, SourceError>> {
+            let found = self.broadcast;
+            Box::pin(async move { found.ok_or(SourceError::Unsupported("none kept".into())) })
+        }
+
+        /// Served from the whole ten seconds before `at`, its first picture
+        /// ten seconds in.
+        fn watch_broadcast(
+            &self,
+            id: u64,
+            at: Timecode,
+        ) -> BoxFuture<Result<(super::super::playback::PreviewMedia, Anchor), SourceError>>
+        {
+            let media = super::super::playback::PreviewMedia {
+                video_url: format!("window {id}"),
+                audio_url: None,
+                headers: Vec::new(),
+                live: true,
+                whole_playlist: false,
+                from_start: true,
+                own_clock: true,
+            };
+            let anchor = Anchor {
+                player: Timecode::from_millis(10_000),
+                broadcast: Timecode::from_millis(at.as_micros() / 10_000_000 * 10_000),
+            };
+            Box::pin(async move { Ok((media, anchor)) })
+        }
+
+        fn clip_broadcast(
+            &self,
+            _id: u64,
+            request: BroadcastClipRequest,
+            _control: OperationControl,
+        ) -> BoxFuture<Result<PathBuf, SourceError>> {
+            let output = request.output.clone();
+            self.broadcast_clips.lock().unwrap().push(request);
+            Box::pin(async move { Ok(output) })
+        }
+
         fn recover(
             &self,
             _ffmpeg: &Path,
@@ -760,6 +969,7 @@ pub(crate) mod tests {
             _ffprobe: &Path,
             _input: PathBuf,
             output: PathBuf,
+            _exact: bool,
             _control: OperationControl,
         ) -> BoxFuture<Result<PathBuf, SourceError>> {
             Box::pin(async move { Ok(output) })
@@ -870,6 +1080,7 @@ pub(crate) mod tests {
             output: output.clone(),
             studio: None,
             vertical: true,
+            exact: false,
             expected: crate::domain::Timecode::from_millis(1_000),
             cut: None,
         });

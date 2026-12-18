@@ -1,8 +1,10 @@
 //! yt-dlp integration: inspects online video URLs without downloading.
 
+mod broadcast;
 mod json;
 mod preview;
 pub mod record;
+mod stamps;
 mod tiktok;
 mod youtube_live;
 
@@ -18,13 +20,13 @@ use super::{
 };
 use crate::domain::media::Rational;
 use crate::domain::source::{RemoteMediaInfo, SourceUrl};
-use crate::domain::{StudioComposition, Timecode};
+use crate::domain::{Anchor, BroadcastInfo, StudioComposition, Timecode};
 use crate::infrastructure::process::{self, ProcessError, ProcessSpec};
 use crate::services::background::BoxFuture;
 use crate::services::operation::{CachedCut, OperationControl};
 use crate::services::source::{
-    OnlineClipRequest, OnlineOperationKind, OnlineSourceBackend, OnlineTransferRequest, SavedFile,
-    SourceError,
+    BroadcastClipRequest, OnlineClipRequest, OnlineOperationKind, OnlineSourceBackend,
+    OnlineTransferRequest, SavedFile, SourceError,
 };
 
 /// How long an inspection may take before yt-dlp is killed. It needs the
@@ -271,6 +273,45 @@ impl OnlineSourceBackend for YtDlpBackend {
         })
     }
 
+    fn find_broadcast(
+        &self,
+        tool: &Path,
+        url: &SourceUrl,
+        quality: crate::domain::VideoQuality,
+    ) -> BoxFuture<Result<BroadcastInfo, SourceError>> {
+        Box::pin(broadcast::find(
+            tool.to_owned(),
+            url.clone(),
+            quality,
+            self.timeout,
+        ))
+    }
+
+    fn refresh_broadcast(&self, id: u64) -> BoxFuture<Result<BroadcastInfo, SourceError>> {
+        Box::pin(broadcast::refresh(id))
+    }
+
+    fn watch_broadcast(
+        &self,
+        id: u64,
+        at: Timecode,
+    ) -> BoxFuture<Result<(crate::services::playback::PreviewMedia, Anchor), SourceError>> {
+        Box::pin(broadcast::watch(id, at))
+    }
+
+    fn clip_broadcast(
+        &self,
+        id: u64,
+        request: BroadcastClipRequest,
+        control: OperationControl,
+    ) -> BoxFuture<Result<PathBuf, SourceError>> {
+        Box::pin(async move {
+            broadcast::clip(id, request, &control)
+                .await
+                .map_err(SourceError::Transfer)
+        })
+    }
+
     fn inspect(
         &self,
         tool: &Path,
@@ -354,8 +395,7 @@ impl OnlineSourceBackend for YtDlpBackend {
                     &request.ffprobe,
                     request.output,
                     target,
-                    Some(studio),
-                    true,
+                    Shape::Studio(studio),
                     &control,
                 )
                 .await
@@ -371,11 +411,13 @@ impl OnlineSourceBackend for YtDlpBackend {
         ffprobe: &Path,
         input: PathBuf,
         output: PathBuf,
+        exact: bool,
         control: OperationControl,
     ) -> BoxFuture<Result<PathBuf, SourceError>> {
         let (ffmpeg, ffprobe) = (ffmpeg.to_owned(), ffprobe.to_owned());
+        let shape = if exact { Shape::Exact } else { Shape::Copied };
         Box::pin(async move {
-            export_cached(&ffmpeg, &ffprobe, input, output, None, false, &control)
+            export_cached(&ffmpeg, &ffprobe, input, output, shape, &control)
                 .await
                 .map_err(SourceError::Transfer)
         })
@@ -390,7 +432,7 @@ impl OnlineSourceBackend for YtDlpBackend {
     ) -> BoxFuture<Result<PathBuf, SourceError>> {
         let (ffmpeg, ffprobe) = (ffmpeg.to_owned(), ffprobe.to_owned());
         Box::pin(async move {
-            export_cached(&ffmpeg, &ffprobe, input, output, None, true, &control)
+            export_cached(&ffmpeg, &ffprobe, input, output, Shape::Vertical, &control)
                 .await
                 .map_err(SourceError::Transfer)
         })
@@ -411,8 +453,7 @@ impl OnlineSourceBackend for YtDlpBackend {
                 &ffprobe,
                 input,
                 output,
-                Some(studio),
-                true,
+                Shape::Studio(studio),
                 &control,
             )
             .await
@@ -523,7 +564,14 @@ fn processing_start(ffmpeg: &Path) -> ProcessSpec {
         "pipe:1",
     ])
 }
-/// Where the selection starts in a copied cache file, in seconds. `None` when
+/// A cut begins this long before its first frame, whose time is rounded on
+/// its way to FFmpeg.
+const BEFORE_FRAME: f64 = 0.001;
+/// The slowest video's frames are shown no longer than this.
+const LONGEST_FRAME: f64 = 0.25;
+
+/// Where the selection starts in a copied cache file and how long it is, in
+/// seconds. `None` when
 /// the copy already is the selection or its start is unknown.
 async fn exact_cut(
     ffprobe: &Path,
@@ -531,7 +579,7 @@ async fn exact_cut(
     copied: Timecode,
     expected: Timecode,
     cut: Option<CachedCut>,
-) -> Option<f64> {
+) -> Option<(f64, f64)> {
     let copied = copied.as_secs_f64();
     let expected = expected.as_secs_f64();
     let unknown = |why: &str| {
@@ -544,25 +592,56 @@ async fn exact_cut(
         return unknown("the player did not report where its copy starts");
     };
     if cut.of_file {
-        return Some(cut.lead.as_secs_f64());
+        return Some((cut.lead.as_secs_f64(), expected));
     }
     // mpv announces the last frame's time, a little before the real end. More
     // than that and it copied something else than it announced.
     if (copied - cut.copied.as_secs_f64()).abs() > 1.0 {
         return unknown("the copy differs from what the player announced");
     }
-    let Some(first_frame) = video_start(ffprobe, input).await else {
+    let Some(video) = video_start(ffprobe, input).await else {
         return unknown("the copy's first frame could not be read");
     };
-    let start = first_frame + cut.lead.as_secs_f64();
+    let start = video + cut.lead.as_secs_f64();
     if start + expected > copied + 0.5 {
         return unknown("the copy ends before the selection");
     }
-    Some(start)
+    // On a frame, if one starts there as it should.
+    let on_frame = async {
+        let (_, file) = start_times(ffprobe, input).await?;
+        let frame = first_frame(ffprobe, input.as_os_str(), start + file).await? - file;
+        // Its end stays where it was chosen.
+        let length = expected - (frame - start);
+        (frame - start < LONGEST_FRAME && length > 0.0)
+            .then_some(((frame - BEFORE_FRAME).max(0.0), length))
+    };
+    Some(on_frame.await.unwrap_or((start, expected)))
+}
+
+/// When the first frame at or after `from` is shown, by `input`'s own times:
+/// cut between two frames, FFmpeg would show the first one twice. `input` is
+/// read whole, so it is a short file or a piece of a stream.
+async fn first_frame(ffprobe: &Path, input: &std::ffi::OsStr, from: f64) -> Option<f64> {
+    let spec = ProcessSpec::new(ffprobe)
+        .args(["-v", "error", "-select_streams", "v:0", "-of", "csv=p=0"])
+        .args(["-show_entries", "packet=pts_time", "-i"])
+        .arg(input);
+    let output = process::run(&spec, Duration::from_secs(90)).await.ok()?;
+    String::from_utf8_lossy(&output.stdout)
+        .lines()
+        .filter_map(|line| line.trim_end_matches(',').parse::<f64>().ok())
+        .filter(|time| *time >= from - BEFORE_FRAME)
+        .min_by(f64::total_cmp)
 }
 
 /// Seconds from the start of a file to its first video frame.
 async fn video_start(ffprobe: &Path, input: &Path) -> Option<f64> {
+    let (video, file) = start_times(ffprobe, input).await?;
+    Some((video - file).max(0.0))
+}
+
+/// When a file's video starts, and the file itself.
+async fn start_times(ffprobe: &Path, input: &Path) -> Option<(f64, f64)> {
     let spec = ProcessSpec::new(ffprobe)
         .args(["-v", "error", "-select_streams", "v:0", "-of", "json"])
         .args(["-show_entries", "stream=start_time:format=start_time", "-i"])
@@ -570,7 +649,7 @@ async fn video_start(ffprobe: &Path, input: &Path) -> Option<f64> {
     let output = process::run(&spec, Duration::from_secs(30)).await.ok()?;
     let json: serde_json::Value = serde_json::from_slice(&output.stdout).ok()?;
     let time = |value: &serde_json::Value| value["start_time"].as_str()?.parse::<f64>().ok();
-    Some((time(&json["streams"][0])? - time(&json["format"])?).max(0.0))
+    Some((time(&json["streams"][0])?, time(&json["format"])?))
 }
 
 /// `studio` lays out the 9:16 frame: webcams and gameplay.
@@ -604,15 +683,32 @@ fn video_options(
         .args(encoder.codec_args())
         .args(["-c:a", "aac", "-b:a", "192k", "-movflags", "+faststart"])
 }
+/// What becomes of footage copied from the player.
+#[derive(Debug, Clone, PartialEq)]
+pub enum Shape {
+    /// As it is, from keyframe to keyframe.
+    Copied,
+    /// Cut at the frames selected, which takes encoding it, as the rest do.
+    Exact,
+    /// Its middle, in 9:16.
+    Vertical,
+    /// 9:16 as laid out: webcams and gameplay.
+    Studio(StudioComposition),
+}
 pub async fn export_cached(
     ffmpeg: &Path,
     ffprobe: &Path,
     input: PathBuf,
     target: PathBuf,
-    studio: Option<StudioComposition>,
-    vertical: bool,
+    shape: Shape,
     control: &OperationControl,
 ) -> Result<PathBuf, String> {
+    let encoded = shape != Shape::Copied;
+    let vertical = matches!(shape, Shape::Vertical | Shape::Studio(_));
+    let studio = match &shape {
+        Shape::Studio(studio) => Some(studio),
+        _ => None,
+    };
     let work = OutputWorkspace::new(target.parent().unwrap_or(Path::new(".")))?;
     control.report("Verifying cached clip…", None);
     let media = output::verify(ffprobe, &input, None, false).await?;
@@ -627,9 +723,9 @@ pub async fn export_cached(
         }
     }
     let trim = match control.expected_duration {
-        Some(expected) if vertical => exact_cut(ffprobe, &input, copied, expected, control.cut)
+        Some(expected) if encoded => exact_cut(ffprobe, &input, copied, expected, control.cut)
             .await
-            .map(|start| (start, expected)),
+            .and_then(|(start, length)| Some((start, Timecode::from_secs_f64(length).ok()?))),
         _ => None,
     };
     let result = trim.map_or(media.duration, |(_, expected)| Some(expected));
@@ -641,7 +737,7 @@ pub async fn export_cached(
             .unwrap_or("clip.mp4"),
     );
     let process = async |encoder: &VideoEncoder| {
-        let spec = if vertical {
+        let spec = if encoded {
             let spec = match trim {
                 // Before the input: FFmpeg then decodes up to the exact frame.
                 Some((start, length)) => processing_start(ffmpeg).args([
@@ -653,7 +749,7 @@ pub async fn export_cached(
                 None => processing_start(ffmpeg),
             };
             let spec = spec.arg("-i").arg(&input);
-            video_options(spec, studio.as_ref(), true, media.frame_rate(), encoder)
+            video_options(spec, studio, vertical, media.frame_rate(), encoder)
         } else {
             processing_command(ffmpeg, &input)
                 .args(["-map", "0:v:0?", "-map", "0:a:0?", "-c", "copy"])
@@ -671,7 +767,7 @@ pub async fn export_cached(
         .await
     };
     control.report("Processing video…", None);
-    if vertical {
+    if encoded {
         let mut tries = Tries::start(ffmpeg).await;
         loop {
             let made = process(tries.encoder()).await;

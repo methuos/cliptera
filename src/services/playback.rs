@@ -81,6 +81,12 @@ pub struct PreviewMedia {
     /// A live playlist that lists the whole stream so far in short pieces
     /// (YouTube's): each refresh of it takes seconds.
     pub whole_playlist: bool,
+    /// Played from its first piece, not from the newest: an earlier part of
+    /// a broadcast.
+    pub from_start: bool,
+    /// Positions are the stream's own timestamps, not counted from where it
+    /// was joined, so that they can be found again in its broadcast.
+    pub own_clock: bool,
 }
 
 /// A stretch of a file, played as part of a sequence.

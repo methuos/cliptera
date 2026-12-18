@@ -87,11 +87,7 @@ pub(super) fn layer_sinks(window: slint::Weak<AppWindow>) -> crate::app::control
                 let Some(frame) = latest.lock().unwrap_or_else(|p| p.into_inner()).take() else {
                     return;
                 };
-                let image = Image::from_rgba8(SharedPixelBuffer::<Rgba8Pixel>::clone_from_slice(
-                    &frame.rgba,
-                    frame.width,
-                    frame.height,
-                ));
+                let image = frame_textures::plain(&frame);
                 LAYER_FRAMES.with(|frames| frames.borrow_mut().insert(id, image.clone()));
                 let shown = window.global::<EditUi>().get_on_top();
                 for row in 0..shown.row_count() {
@@ -354,13 +350,7 @@ impl Bridge {
         let mut image = |frame: &Arc<VideoFrame>| -> Image {
             let key = Arc::as_ptr(frame) as usize;
             let old = self.edit.images.borrow().get(&key).map(|(_, i)| i.clone());
-            let image = old.unwrap_or_else(|| {
-                Image::from_rgba8(SharedPixelBuffer::<Rgba8Pixel>::clone_from_slice(
-                    &frame.rgba,
-                    frame.width,
-                    frame.height,
-                ))
-            });
+            let image = old.unwrap_or_else(|| frame_textures::plain(frame));
             images.insert(key, (frame.clone(), image.clone()));
             image
         };
@@ -713,13 +703,7 @@ impl Bridge {
                             .position(|f| std::ptr::eq(f, frame))?;
                         let key = (Arc::as_ptr(pictures) as usize, index);
                         let (_, image) = cache.entry(key).or_insert_with(|| {
-                            let image = Image::from_rgba8(
-                                SharedPixelBuffer::<Rgba8Pixel>::clone_from_slice(
-                                    &frame.rgba,
-                                    frame.width,
-                                    frame.height,
-                                ),
-                            );
+                            let image = frame_textures::plain(frame);
                             (pictures.clone(), image)
                         });
                         Some(image.clone())

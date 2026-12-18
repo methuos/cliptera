@@ -941,7 +941,12 @@ fn layout_fits_any_window_size() {
         .iter()
         .filter_map(|e| e.accessible_label().map(|l| l.to_string()))
         .collect();
-    for name in ["Clip Range", "Start here", "End here", "Play clip"] {
+    for name in [
+        "Clip Range",
+        "Start the clip here",
+        "End the clip here",
+        "Play clip",
+    ] {
         assert!(listed.iter().any(|l| l == name), "{name}: {listed:?}");
     }
     for old in [
@@ -1354,5 +1359,125 @@ fn layout_fits_any_window_size() {
             }
         }
     }
+    // A live stream's Clip Range, days into its broadcast and with an earlier
+    // part shown: its fields and buttons stay in the window beside each other,
+    // and on a desktop's window the page needs no scrolling.
+    ui.set_source(SourceView {
+        state: SourceStateKind::Ready,
+        title: "A stream".into(),
+        meta: "Live".into(),
+        live: true,
+        ..Default::default()
+    });
+    let mut playback = ui.get_playback();
+    playback.loaded = true;
+    playback.time_text = "2010:00:47.566 / 2010:14:54.733".into();
+    ui.set_playback(playback);
+    let no_range = ui.get_timeline();
+    let mut range = no_range.clone();
+    range.active = true;
+    range.has_duration = true;
+    range.selectable = true;
+    range.has_selection = true;
+    range.live = true;
+    range.duration = "00:13:20.316".into();
+    range.start = "2009:58:09.566".into();
+    range.end = "2010:11:29.882".into();
+    range.start_fraction = 0.3;
+    range.end_fraction = 0.7;
+    range.available = "168:12:04".into();
+    range.playhead = 0.5;
+    range.now = "168:12:04.000".into();
+    ui.set_timeline(range);
+    for (language, code, controls) in [
+        (
+            1,
+            "ar",
+            [
+                ("وقت البداية", AccessibleRole::TextInput),
+                ("تأخير البداية عُشر ثانية", AccessibleRole::Button),
+                ("إلى البث المباشر", AccessibleRole::Button),
+                ("تقديم النهاية عُشر ثانية", AccessibleRole::Button),
+                ("وقت النهاية", AccessibleRole::TextInput),
+                ("تأخير النهاية عُشر ثانية", AccessibleRole::Button),
+            ],
+        ),
+        (
+            0,
+            "",
+            [
+                ("Start time", AccessibleRole::TextInput),
+                ("Start a tenth of a second later", AccessibleRole::Button),
+                ("Go to live", AccessibleRole::Button),
+                ("End a tenth of a second earlier", AccessibleRole::Button),
+                ("End time", AccessibleRole::TextInput),
+                ("End a tenth of a second later", AccessibleRole::Button),
+            ],
+        ),
+    ] {
+        slint::select_bundled_translation(code).unwrap();
+        ui.set_language(language);
+        for (width, height) in [
+            (480, 1000),
+            (700, 1000),
+            (780, 1000),
+            (968, 1050),
+            (1020, 800),
+            (1100, 660),
+            (1280, 760),
+            (1920, 1080),
+        ] {
+            window
+                .window()
+                .set_size(slint::LogicalSize::new(width as f32, height as f32));
+            capture(
+                &window.window().take_snapshot().unwrap(),
+                &format!("live-range{code}-{width}"),
+            );
+            let mut boxes = Vec::new();
+            for (label, role) in &controls {
+                fits(&window, label, *role, (width, height));
+                let found = ElementHandle::find_by_accessible_label(&window, label)
+                    .find(|e| e.accessible_role() == Some(*role))
+                    .unwrap();
+                boxes.push((*label, found.absolute_position(), found.size()));
+            }
+            for (i, (a, at, size)) in boxes.iter().enumerate() {
+                for (b, from, extent) in &boxes[i + 1..] {
+                    assert!(
+                        at.x + size.width <= from.x + 0.5
+                            || from.x + extent.width <= at.x + 0.5
+                            || at.y + size.height <= from.y + 0.5
+                            || from.y + extent.height <= at.y + 0.5,
+                        "{a} and {b} overlap at {width}x{height}"
+                    );
+                }
+            }
+            // START and END stay beside what they name, also in a wide window.
+            if code.is_empty() {
+                for (name, button) in [
+                    ("START", "Start a tenth of a second earlier"),
+                    ("END", "End a tenth of a second earlier"),
+                ] {
+                    let at = |label: &str, role| {
+                        let found = ElementHandle::find_by_accessible_label(&window, label)
+                            .find(|e| e.accessible_role() == Some(role))
+                            .unwrap_or_else(|| panic!("no {label} at {width}"));
+                        (found.absolute_position().x, found.size().width)
+                    };
+                    let (x, wide) = at(name, AccessibleRole::Text);
+                    let gap = at(button, AccessibleRole::Button).0 - x;
+                    assert!(gap < 60.0, "{name} ({wide}) is {gap} away at {width}");
+                }
+            }
+            let height_of = |id: &str| {
+                let element = ElementHandle::find_by_element_id(&window, id).next();
+                element.unwrap().size().height
+            };
+            let (page, room) = (height_of("AppWindow::page"), height_of("AppWindow::scroll"));
+            assert!(page <= room + 0.5, "{width}x{height}: {page} in {room}");
+        }
+    }
+    ui.set_timeline(no_range);
     ui.set_source(SourceView::default());
 }

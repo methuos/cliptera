@@ -65,6 +65,8 @@ pub(super) fn parse(bytes: &[u8]) -> Result<PreviewMedia, SourceError> {
     Ok(PreviewMedia {
         live,
         whole_playlist: youtube_live,
+        from_start: false,
+        own_clock: false,
         video_url,
         audio_url: audio.map(media_url).transpose()?,
         headers: headers

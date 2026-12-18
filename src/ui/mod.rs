@@ -13,6 +13,7 @@ mod generated {
 mod bridge;
 mod convert;
 mod dialogs;
+mod frame_textures;
 pub mod i18n;
 mod loading;
 pub mod setup;

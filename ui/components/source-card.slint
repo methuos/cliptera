@@ -19,7 +19,11 @@ component PreviewTile inherits Rectangle {
     border-radius: Theme.radius-sm + 1px;
     border-width: 1px;
     border-color: Theme.border;
-    clip: true;
+    // Cutting round corners draws every frame twice. With bars beside or
+    // above the picture, it doesn't reach the corners.
+    property <length> bars: max((self.width - self.height * UiState.video-aspect) / 2,
+        (self.height - self.width / max(UiState.video-aspect, 0.01)) / 2);
+    clip: self.bars < self.border-radius;
 
     if root.showing-video: picture := Image {
         width: parent.width;
@@ -150,14 +154,15 @@ export component Transport inherits HorizontalLayout {
             }
         }
     }
-    if UiState.source.live: VerticalLayout {
+    // Clip has it on its Clip Range.
+    if UiState.source.live && UiState.mode != AppModeKind.clip: VerticalLayout {
         alignment: center;
         IconButton {
             size: 24px;
-            icon: Icons.reset;
-            label: @tr("Refresh live stream");
+            icon: Icons.to-live;
+            label: @tr("Go to live");
             clicked => {
-                UiState.refresh-live();
+                UiState.go-to-live();
             }
         }
     }
@@ -527,7 +532,8 @@ component Card inherits Rectangle {
     border-radius: Theme.radius;
     border-width: 1px;
     border-color: UiState.source.state == SourceStateKind.failed ? Theme.danger.transparentize(0.5) : Theme.border;
-    clip: true;
+    // Not cut to its round corners: all of it, the video too, would be drawn
+    // twice for every frame. What could be too long is cut by itself.
     // Not from the content, whose size follows the card's.
     min-width: 300px;
     preferred-width: 600px;
@@ -542,9 +548,15 @@ export component SourceCard inherits Card {
         PreviewTile {
             width: Metrics.tall ? 256px : 160px;
         }
-        SourceInfo {
+        Rectangle {
             horizontal-stretch: 1;
-            rows: Metrics.tall ? 4 : 2;
+            min-width: 0px;
+            clip: true;
+            SourceInfo {
+                width: 100%;
+                height: 100%;
+                rows: Metrics.tall ? 4 : 2;
+            }
         }
     }
 }
@@ -580,24 +592,32 @@ export component ClipCard inherits Card {
         x: 9px;
         y: 9px + root.picture-height + 6px;
         width: root.picture-width;
+        cache-rendering-hint: true;
     }
     // What is beside the picture: the source, and under it what the page
     // puts there.
-    VerticalLayout {
+    Rectangle {
         x: 9px + root.picture-width + 14px;
         y: 9px;
         width: root.width - self.x - 12px;
         height: root.height - 18px;
-        spacing: 10px;
-        info := SourceInfo {
-            vertical-stretch: 1;
-            options: root.options;
-            transport: false;
-            // From the card's size, not the column's own: its lines follow it.
-            narrow: root.width - root.picture-width - 35px < 300px;
-            wrap-lines: root.height - 28px - root.below >= 180px;
-            rows: max(2, floor((root.height - 18px - 30px - root.below) / 26px));
+        clip: true;
+        // Kept as drawn while the video beside it plays.
+        cache-rendering-hint: true;
+        VerticalLayout {
+            width: 100%;
+            height: 100%;
+            spacing: 10px;
+            info := SourceInfo {
+                vertical-stretch: 1;
+                options: root.options;
+                transport: false;
+                // From the card's size, not the column's own: its lines follow it.
+                narrow: root.width - root.picture-width - 35px < 300px;
+                wrap-lines: root.height - 28px - root.below >= 180px;
+                rows: max(2, floor((root.height - 18px - 30px - root.below) / 26px));
+            }
+            @children
         }
-        @children
     }
 }

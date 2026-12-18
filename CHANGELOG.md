@@ -6,6 +6,37 @@ All notable changes to Cliptera are listed here. The format follows
 
 ## [Unreleased]
 
+### Added
+
+- **Clip any part of a live stream, from its start on, to the split second.**
+  On Clip a live stream now has the Clip Range too, and it is the whole
+  broadcast, not only what has played since the link was opened; it goes on
+  with the stream. Drag it, press I and O, or type the start and the end to
+  the millisecond, with digits alone; − and + move them by a tenth of a
+  second, the picture there is shown, and the clip has exactly the frames
+  chosen. It works with Twitch, Kick and YouTube; where a site keeps nothing of
+  a live stream, the range is what has played since it was opened.
+- The bar under a live picture on Clip and the arrow keys move through the
+  whole broadcast, and **Go to live** returns to the newest picture.
+
+### Changed
+
+- **Clicking the Clip Range's track shows that moment**, with its time over the
+  pointer and a mark where the picture is. It used to move the nearest
+  handle, and the clip with it; the handles now move only when dragged.
+- The Clip Range no longer has the Start here and End here buttons. The keys I
+  and O still do that.
+- On a live stream **Go to live** takes the place of the button that loaded the
+  stream again: it goes straight to the newest picture.
+- The minutes box also takes what came before the link was opened, where the
+  site keeps it.
+- **Lighter while a video plays.** The window draws only what changed, not all
+  of it for every frame, frames are put into the same place on the graphics
+  card again and again, and shrinking them for the preview costs half as much.
+  The preview is also a little larger inside: 640×360 instead of 512×288.
+  Edit's preview prepares its picture in a far lighter way too, most of all
+  with the blurred background; exported videos are made as before.
+
 ## [0.3.2] - 2026-12-14
 
 Cliptera opens at once while its media tools update, and faster every day.

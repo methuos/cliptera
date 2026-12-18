@@ -13,7 +13,7 @@ use cliptera::domain::{
 };
 use cliptera::infrastructure::ffmpeg::FfmpegRenderer;
 use cliptera::infrastructure::output::{self, OutputWorkspace};
-use cliptera::infrastructure::ytdlp::{export_cached, record};
+use cliptera::infrastructure::ytdlp::{export_cached, record, Shape};
 use cliptera::infrastructure::{auto_edit, editor};
 use cliptera::services::auto_edit::{AutoEditReporter, EditRequest, Subtitles};
 use cliptera::services::background::{Background, ServiceEvent};
@@ -151,17 +151,18 @@ fn exports(rate: &str) {
                 ffprobe,
                 mkv.clone(),
                 dir.path().join("live.mp4"),
-                studio.then(|| {
+                if studio {
                     // Two webcams with rounded corners: the corners' mask is
                     // one picture, which must not change the frame rate.
                     let mut layout = StudioLayout::default();
                     layout.add_cam();
-                    StudioComposition {
+                    Shape::Studio(StudioComposition {
                         layout,
                         corners: CamCorners::Rounded,
-                    }
-                }),
-                true,
+                    })
+                } else {
+                    Shape::Vertical
+                },
                 &control,
             ))
             .unwrap();
@@ -180,8 +181,7 @@ fn exports(rate: &str) {
                 ffprobe,
                 input.clone(),
                 dir.path().join("part_9x16.mp4"),
-                Some(StudioComposition::default()),
-                true,
+                Shape::Studio(StudioComposition::default()),
                 &control,
             ))
             .unwrap();

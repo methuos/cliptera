@@ -58,7 +58,7 @@ pub enum Action {
     /// Download's live link, taken to Record.
     RecordLink,
     /// Reconnects an already validated live source at the current live edge.
-    RefreshLive,
+    GoToLive,
     /// Downloads the link of every free box on Download that has one.
     StartDownload,
     /// What is typed into Download's box `slot`.
@@ -129,11 +129,21 @@ pub enum Action {
     SetSelectionEndFraction(f32),
     /// Loads an online preview again that failed.
     RetryPreview,
-    /// Start here (keyboard `I`): the Clip Range starts at the playhead. A
-    /// live stream has no Clip Range.
+    /// Keyboard `I`: the Clip Range starts at the playhead.
     MarkSelectionStart,
-    /// End here (keyboard `O`): the Clip Range ends at the playhead.
+    /// Keyboard `O`: the Clip Range ends at the playhead.
     MarkSelectionEnd,
+    /// A time typed as the start or the end of a live stream's Clip Range,
+    /// e.g. `1:02:03.250`; empty for none.
+    TypeSelectionStart(String),
+    TypeSelectionEnd(String),
+    /// Moves the start or the end of a live stream's Clip Range by so many
+    /// seconds and shows the frame there.
+    NudgeSelectionStart(f64),
+    NudgeSelectionEnd(f64),
+    /// Shows the picture at the Clip Range's start or end.
+    ShowSelectionStart,
+    ShowSelectionEnd,
     /// Select the trailing N seconds ending at the current playhead. This is
     /// optimized for creator workflows where an event just happened.
     SelectRecent(u32),
@@ -147,7 +157,8 @@ pub enum Action {
     PlaySelection,
     /// Saves the selected recent interval from an online live stream.
     SaveLiveClip,
-    /// Creates the selected clip from a local file or validated online VOD.
+    /// Creates the selected clip from a local file, an online VOD or a live
+    /// stream's broadcast.
     StartClip,
     /// Cancels the running render, if any.
     CancelClip,

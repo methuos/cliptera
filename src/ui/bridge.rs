@@ -25,11 +25,13 @@ use std::time::{Duration, Instant};
 
 use slint::winit_030::{winit, EventResult, WinitWindowAccessor};
 use slint::{
-    CloseRequestResponse, ComponentHandle, Image, Model, ModelRc, Rgba8Pixel, SharedPixelBuffer,
-    Timer, TimerMode, VecModel,
+    CloseRequestResponse, ComponentHandle, Image, Model, ModelRc, Timer, TimerMode, VecModel,
 };
 
-use super::generated::{AppModeKind, AppWindow, EditUi, SubtitleLineView, Theme, UiState};
+use super::frame_textures::{self, Video};
+use super::generated::{
+    AppModeKind, AppWindow, EditUi, SubtitleLineView, Theme, TypedTime, UiState,
+};
 use super::loading::Loading;
 use super::{convert, dialogs, i18n};
 use crate::app::state::{RemoteStatus, STUDIO_RANGE_SECONDS};
@@ -43,6 +45,11 @@ use crate::services::playback::VideoFrame;
 /// screen moves on. Draining an empty channel is a non-blocking check, so
 /// this is cheap.
 const PUMP_INTERVAL: Duration = Duration::from_millis(50);
+
+/// While a video's frames come at least this often, background results are
+/// taken with them: the time and its picture are drawn at once, not the
+/// window once more for each.
+const FRAMES_FLOW: Duration = Duration::from_millis(90);
 
 const QUIT_INTERVAL: Duration = Duration::from_millis(250);
 
@@ -62,6 +69,10 @@ type Once = Rc<Cell<Option<Box<dyn FnOnce()>>>>;
 struct Bridge {
     window: slint::Weak<AppWindow>,
     controller: RefCell<AppController>,
+    /// What the background work reports.
+    events: ServiceEvents,
+    /// When a frame of a video was last shown.
+    frame_shown: Cell<Option<Instant>>,
     /// The loading screen, while it covers the window.
     loading: RefCell<Option<Loading>>,
     /// Convey's subtitle lines, changed row by row so the line being
@@ -87,6 +98,10 @@ pub struct App {
     bridge: Rc<Bridge>,
     /// Moves background results into the UI for as long as the app lives.
     _pump: Timer,
+    /// Called once the window has been drawn.
+    drawn: Rc<RefCell<Option<Once>>>,
+    /// Whether drawing is told at all.
+    drawing_told: bool,
 }
 
 impl App {
@@ -118,19 +133,8 @@ impl App {
     /// opens, sooner where drawing isn't told.
     pub fn when_shown(&self, tell: impl FnOnce() + 'static) {
         let tell: Once = Rc::new(Cell::new(Some(Box::new(tell))));
-        let drawn = tell.clone();
-        let told = self
-            .window
-            .window()
-            .set_rendering_notifier(move |state, _| {
-                if matches!(state, slint::RenderingState::AfterRendering) {
-                    if let Some(tell) = drawn.take() {
-                        // On the screen once this picture is handed over, next.
-                        Timer::single_shot(SHOWN_AFTER_DRAWING, tell);
-                    }
-                }
-            });
-        let latest = if told.is_ok() {
+        *self.drawn.borrow_mut() = Some(tell.clone());
+        let latest = if self.drawing_told {
             SHOWN_AT_THE_LATEST
         } else {
             SHOWN_WITHOUT_DRAWING
@@ -167,13 +171,15 @@ impl App {
     pub fn new(controller: AppController, events: ServiceEvents) -> AppResult<Self> {
         let window = AppWindow::new().map_err(|err| AppError::Ui(err.to_string()))?;
         super::name_windows();
-        let bridge = connect(&window, controller);
+        let drawn: Rc<RefCell<Option<Once>>> = Rc::default();
+        let drawing_told = follow_drawing(&window, drawn.clone());
+        let bridge = connect(&window, controller, events);
         let pump = Timer::default();
         pump.start(TimerMode::Repeated, PUMP_INTERVAL, {
             let bridge = bridge.clone();
             move || {
-                for event in events.drain() {
-                    bridge.dispatch(Action::Service(event));
+                if !bridge.frames_flow() {
+                    bridge.take_events();
                 }
                 bridge.sync_loading();
             }
@@ -182,14 +188,40 @@ impl App {
             window,
             bridge,
             _pump: pump,
+            drawn,
+            drawing_told,
         })
     }
 }
 
-fn connect(window: &AppWindow, controller: AppController) -> Rc<Bridge> {
+/// Puts the videos' frames on the graphics card as the window is drawn, and
+/// calls `drawn` once it has been. `false` if drawing isn't told.
+fn follow_drawing(window: &AppWindow, drawn: Rc<RefCell<Option<Once>>>) -> bool {
+    use slint::RenderingState;
+    let told = window
+        .window()
+        .set_rendering_notifier(move |state, api| match state {
+            RenderingState::RenderingSetup => frame_textures::set_up(api),
+            RenderingState::BeforeRendering => frame_textures::fill(),
+            RenderingState::RenderingTeardown => frame_textures::tear_down(),
+            RenderingState::AfterRendering => {
+                let tell = drawn.borrow_mut().take().and_then(|tell| tell.take());
+                if let Some(tell) = tell {
+                    // On the screen once this picture is handed over, next.
+                    Timer::single_shot(SHOWN_AFTER_DRAWING, tell);
+                }
+            }
+            _ => {}
+        });
+    told.is_ok()
+}
+
+fn connect(window: &AppWindow, controller: AppController, events: ServiceEvents) -> Rc<Bridge> {
     let bridge = Rc::new(Bridge {
         window: window.as_weak(),
         controller: RefCell::new(controller),
+        events,
+        frame_shown: Cell::new(None),
         loading: RefCell::new(Some(Loading::new(Instant::now()))),
         subtitle_lines: Rc::new(VecModel::default()),
         edit: edit::EditModels::default(),
@@ -218,6 +250,7 @@ fn connect(window: &AppWindow, controller: AppController) -> Rc<Bridge> {
     bridge.connect_file_drops(window);
     bridge.controller.borrow_mut().set_frame_sink(frame_sink(
         window.as_weak(),
+        Video::Source,
         |window, image, aspect| {
             let ui = window.global::<UiState>();
             ui.set_video_frame(image);
@@ -236,12 +269,16 @@ fn connect(window: &AppWindow, controller: AppController) -> Rc<Bridge> {
     bridge
         .controller
         .borrow_mut()
-        .set_edit_frame_sink(frame_sink(window.as_weak(), |window, image, _| {
-            let ui = window.global::<EditUi>();
-            ui.set_frame(image);
-            // A late frame of a timeline just emptied stays hidden.
-            ui.set_has_frame(ui.get_total() > 0.0 && ui.get_preview_text().is_empty());
-        }));
+        .set_edit_frame_sink(frame_sink(
+            window.as_weak(),
+            Video::Edit,
+            |window, image, _| {
+                let ui = window.global::<EditUi>();
+                ui.set_frame(image);
+                // A late frame of a timeline just emptied stays hidden.
+                ui.set_has_frame(ui.get_total() > 0.0 && ui.get_preview_text().is_empty());
+            },
+        ));
     bridge
 }
 
@@ -249,6 +286,7 @@ fn connect(window: &AppWindow, controller: AppController) -> Rc<Bridge> {
 /// newest frame is kept; frames the UI had no time to show are dropped.
 fn frame_sink(
     window: slint::Weak<AppWindow>,
+    video: Video,
     show: fn(&AppWindow, Image, f32),
 ) -> crate::services::playback::FrameSink {
     let latest: Arc<Mutex<Option<VideoFrame>>> = Arc::default();
@@ -264,20 +302,36 @@ fn frame_sink(
             let Some(frame) = latest.lock().unwrap_or_else(|p| p.into_inner()).take() else {
                 return;
             };
-            let buffer = SharedPixelBuffer::<Rgba8Pixel>::clone_from_slice(
-                &frame.rgba,
-                frame.width,
-                frame.height,
-            );
             let aspect = frame.width as f32 / frame.height.max(1) as f32;
-            show(&window, Image::from_rgba8(buffer), aspect);
+            show(&window, frame_textures::picture(video, frame), aspect);
+            window.global::<UiState>().invoke_frame_came();
         });
     })
 }
 
 impl Bridge {
+    fn take_events(&self) {
+        for event in self.events.drain() {
+            self.dispatch(Action::Service(event));
+        }
+    }
+
+    fn frames_flow(&self) -> bool {
+        let shown = self.frame_shown.get();
+        shown.is_some_and(|shown| shown.elapsed() < FRAMES_FLOW)
+    }
+
+    /// A frame was shown: what was reported meanwhile is drawn with it.
+    fn frame_came(&self) {
+        self.frame_shown.set(Some(Instant::now()));
+        self.take_events();
+    }
+
     fn connect_callbacks(self: &Rc<Self>, window: &AppWindow) {
         let state = window.global::<UiState>();
+
+        let bridge = self.clone();
+        state.on_frame_came(move || bridge.frame_came());
 
         let bridge = self.clone();
         state.on_stop_recording(move || bridge.dispatch(Action::StopRecording));
@@ -345,7 +399,18 @@ impl Bridge {
         state.on_record_link(move || bridge.dispatch(Action::RecordLink));
 
         let bridge = self.clone();
-        state.on_refresh_live(move || bridge.dispatch(Action::RefreshLive));
+        state.on_go_to_live(move || bridge.dispatch(Action::GoToLive));
+        state.on_time_key_writes(|key| crate::domain::time::writes(&key));
+        state.on_time_key_refused(|key| crate::domain::time::refused(&key));
+        state.on_time_pasted(|text, like| crate::domain::time::pasted(&text, &like).into());
+        state.on_time_after_key(|text, like, from, to, key| {
+            let at = |offset: i32| usize::try_from(offset).unwrap_or(0);
+            let (text, cursor) = crate::domain::time::pressed(&text, &like, at(from)..at(to), &key);
+            TypedTime {
+                text: text.into(),
+                cursor: i32::try_from(cursor).unwrap_or(0),
+            }
+        });
 
         let bridge = self.clone();
         state.on_start_download(move || bridge.dispatch(Action::StartDownload));
@@ -450,6 +515,9 @@ impl Bridge {
                 if let Ok(position) = Timecode::from_secs_f64(seconds) {
                     bridge.dispatch(Action::SeekTo(position));
                 }
+            } else {
+                // A live stream's bar is its broadcast, where it is known.
+                bridge.dispatch(Action::SeekFraction(fraction));
             }
         });
 
@@ -461,6 +529,22 @@ impl Bridge {
 
         let bridge = self.clone();
         state.on_seek_timeline(move |fraction| bridge.dispatch(Action::SeekFraction(fraction)));
+
+        let bridge = self.clone();
+        state.on_timeline_time(move |fraction| {
+            // Only read: it may be asked for while the window is drawn.
+            let controller = bridge.controller.try_borrow();
+            controller.map_or_else(
+                |_| Default::default(),
+                |controller| convert::timeline_time(controller.state(), fraction).into(),
+            )
+        });
+
+        let bridge = self.clone();
+        state.on_show_selection_start(move || bridge.dispatch(Action::ShowSelectionStart));
+
+        let bridge = self.clone();
+        state.on_show_selection_end(move || bridge.dispatch(Action::ShowSelectionEnd));
 
         let bridge = self.clone();
         state.on_set_selection_start(move |fraction| {
@@ -495,6 +579,26 @@ impl Bridge {
 
         let bridge = self.clone();
         state.on_clip_last(move |text| bridge.dispatch(Action::ClipLast(text.to_string())));
+
+        let bridge = self.clone();
+        state.on_type_selection_start(move |text| {
+            bridge.type_edge(Action::TypeSelectionStart(text.to_string()))
+        });
+
+        let bridge = self.clone();
+        state.on_type_selection_end(move |text| {
+            bridge.type_edge(Action::TypeSelectionEnd(text.to_string()))
+        });
+
+        let bridge = self.clone();
+        state.on_nudge_selection_start(move |seconds| {
+            bridge.dispatch(Action::NudgeSelectionStart(f64::from(seconds)));
+        });
+
+        let bridge = self.clone();
+        state.on_nudge_selection_end(move |seconds| {
+            bridge.dispatch(Action::NudgeSelectionEnd(f64::from(seconds)));
+        });
 
         let bridge = self.clone();
         state.on_play_selection(move || bridge.dispatch(Action::PlaySelection));
@@ -790,13 +894,7 @@ impl Bridge {
                 if !ui.get_has_frame() || ui.get_mode() != AppModeKind::Studio {
                     return;
                 }
-                ui.set_crop_still(Image::from_rgba8(
-                    SharedPixelBuffer::<Rgba8Pixel>::clone_from_slice(
-                        &frame.rgba,
-                        frame.width,
-                        frame.height,
-                    ),
-                ));
+                ui.set_crop_still(frame_textures::plain(&frame));
                 ui.set_crop_still_width(frame.width as f32);
                 ui.set_crop_still_height(frame.height as f32);
                 ui.set_crop_editor_open(true);
@@ -1111,7 +1209,11 @@ impl Bridge {
         let controller = self.controller.borrow();
         let state = controller.state();
         let ui = window.global::<UiState>();
-        ui.set_playback(convert::playback_view(&state.playback));
+        let mut playback = convert::playback_view(&state.playback);
+        if state.live_range() {
+            convert::show_broadcast_time(&mut playback, state);
+        }
+        ui.set_playback(playback);
         ui.set_preview_text(convert::preview_text(state));
 
         ui.set_preview_error(i18n::tr(state.preview_error.clone().unwrap_or_default()));
@@ -1180,18 +1282,27 @@ impl Bridge {
         );
     }
 
+    /// A typed start or end; whether it was taken.
+    fn type_edge(&self, typed: Action) -> bool {
+        self.dispatch(typed);
+        self.controller.borrow().state().selection_notice.is_none()
+    }
+
     fn sync_timeline(&self, window: &AppWindow) {
         let controller = self.controller.borrow();
         let state = controller.state();
         let source = state.active_source();
         let ui = window.global::<UiState>();
         ui.set_selection_notice(i18n::tr(state.selection_notice.clone().unwrap_or_default()));
-        ui.set_timeline(convert::timeline_view(
-            source.as_ref(),
-            state.selection,
-            state.playback.position,
-            state.playback.live_bounds(),
-        ));
+        ui.set_timeline(match state.live_range() {
+            true => convert::broadcast_view(state),
+            false => convert::timeline_view(
+                source.as_ref(),
+                state.selection,
+                state.playback.position,
+                state.playback.live_bounds(),
+            ),
+        });
     }
 
     fn sync_render(&self, window: &AppWindow) {

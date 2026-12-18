@@ -175,6 +175,169 @@ impl FromStr for Timecode {
     }
 }
 
+/// A time as people type it: [`Timecode`]'s forms, with an Arabic keyboard's
+/// digits too, and 75 minutes for an hour and a quarter.
+pub fn typed(text: &str) -> Option<Timecode> {
+    let plain: String = text.chars().map(|c| time_char(c).unwrap_or(c)).collect();
+    match plain.parse() {
+        Ok(time) => Some(time),
+        Err(TimecodeError::FieldOverflow { .. }) => {
+            let (before, seconds) = plain.rsplit_once(':')?;
+            let minutes = before.split(':').try_fold(0u64, |sum, part| {
+                sum.checked_mul(60)?.checked_add(part.trim().parse().ok()?)
+            })?;
+            let seconds: Timecode = seconds.parse().ok()?;
+            let micros = minutes.checked_mul(MICROS_PER_MINUTE)?;
+            Some(Timecode::from_micros(
+                micros.checked_add(seconds.as_micros())?,
+            ))
+        }
+        Err(_) => None,
+    }
+}
+
+/// What `c` is in a time: a digit, the colon or the point.
+fn time_char(c: char) -> Option<char> {
+    match c {
+        '0'..='9' | ':' | '.' => Some(c),
+        '\u{660}'..='\u{669}' => Some(char::from(b'0' + (c as u32 - 0x660) as u8)),
+        ',' | '\u{66B}' => Some('.'),
+        _ => None,
+    }
+}
+
+fn digit(c: char) -> Option<char> {
+    time_char(c).filter(char::is_ascii_digit)
+}
+
+/// What a key does in a field for a time, where only digits can be typed: the
+/// colons and the point are always there, and digits go between them.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+enum TimeKey {
+    Digit(char),
+    Back,
+    Forward,
+}
+
+impl TimeKey {
+    fn of(key: &str) -> Option<Self> {
+        let mut chars = key.chars();
+        match (chars.next()?, chars.next()) {
+            ('\u{8}', None) => Some(Self::Back),
+            ('\u{7f}', None) => Some(Self::Forward),
+            (c, None) => digit(c).map(Self::Digit),
+            _ => None,
+        }
+    }
+}
+
+/// Whether `key` changes a field for a time.
+pub fn writes(key: &str) -> bool {
+    TimeKey::of(key).is_some()
+}
+
+/// Whether `key` writes something that isn't a digit. Keys that write nothing
+/// (Enter, the arrows) are not refused.
+pub fn refused(key: &str) -> bool {
+    key.chars().any(|c| {
+        let writes = !c.is_control() && !('\u{E000}'..='\u{F8FF}').contains(&c);
+        writes && digit(c).is_none()
+    })
+}
+
+/// `00:00:00.000`, with as many digits for the hours as `like` has.
+fn blank(like: &str) -> String {
+    let hours = like.find(':').unwrap_or(2).max(2);
+    format!("{}:00:00.000", "0".repeat(hours))
+}
+
+/// `key` pressed in a field for a time with `text`, of which `selected` is
+/// selected or where the cursor is: what the field has then, and where the
+/// cursor is. `like` is the longest time there is.
+pub fn pressed(
+    text: &str,
+    like: &str,
+    selected: std::ops::Range<usize>,
+    key: &str,
+) -> (String, usize) {
+    let Some(key) = TimeKey::of(key) else {
+        return (text.to_owned(), selected.end);
+    };
+    let blank = blank(like);
+    let all = selected.start == 0 && selected.end >= text.len();
+    if all && !matches!(key, TimeKey::Digit(_)) {
+        return (String::new(), 0);
+    }
+    // A shorter time has fewer digits for its hours.
+    let before = blank.len().saturating_sub(text.len());
+    let known = !text.is_empty() && blank[before.min(blank.len())..].len() == text.len();
+    let (mut now, from, to) = match known && !all {
+        true => (
+            format!("{}{text}", &blank[..before]).into_bytes(),
+            before + selected.start,
+            before + selected.end,
+        ),
+        false => (blank.clone().into_bytes(), 0, 0),
+    };
+    let last = now.len();
+    let (from, to) = (from.min(last), to.min(last));
+    let zero = |now: &mut Vec<u8>, at: usize| {
+        if now[at].is_ascii_digit() {
+            now[at] = b'0';
+        }
+    };
+    (from..to).for_each(|at| zero(&mut now, at));
+    let next = |now: &[u8], at: usize| (at..last).find(|at| now[*at].is_ascii_digit());
+    // Past the colon or the point that comes after it.
+    let after = |now: &[u8], at: usize| next(now, at + 1).unwrap_or(last);
+    let cursor = match key {
+        TimeKey::Digit(digit) => match next(&now, from) {
+            Some(at) => {
+                now[at] = digit as u8;
+                after(&now, at)
+            }
+            None => last,
+        },
+        _ if to > from => from,
+        TimeKey::Back => match (0..from).rev().find(|at| now[*at].is_ascii_digit()) {
+            Some(at) => {
+                now[at] = b'0';
+                at
+            }
+            None => 0,
+        },
+        TimeKey::Forward => match next(&now, from) {
+            Some(at) => {
+                now[at] = b'0';
+                after(&now, at)
+            }
+            None => last,
+        },
+    };
+    (String::from_utf8(now).unwrap_or(blank), cursor)
+}
+
+/// What was pasted or cut, as a field for a time shows it.
+pub fn pasted(text: &str, like: &str) -> String {
+    let plain: String = text.chars().filter_map(time_char).collect();
+    if !plain.contains(|c: char| c.is_ascii_digit()) {
+        return String::new();
+    }
+    let mut blank = blank(like);
+    if let Some(time) = typed(&plain) {
+        let time = time.to_hms_millis();
+        let before = blank.len().saturating_sub(time.len());
+        return format!("{}{time}", &blank[..before]);
+    }
+    let mut cursor = 0;
+    for digit in plain.chars().filter(char::is_ascii_digit) {
+        let mut key = [0; 4];
+        let selected = cursor..cursor;
+        (blank, cursor) = pressed(&blank, like, selected, digit.encode_utf8(&mut key));
+    }
+    blank
+}
+
 /// A validated, non-empty `[start, end)` span of a media timeline.
 ///
 /// The invariant `start < end` is enforced at construction, so any
@@ -269,6 +432,19 @@ mod tests {
 
     fn tc(s: &str) -> Timecode {
         s.parse().unwrap()
+    }
+
+    #[test]
+    fn times_are_read_as_they_are_typed() {
+        let ms = |text: &str| typed(text).map(|t| t.as_micros() / 1000);
+        assert_eq!(ms(" 1:02:03.250 "), Some(3_723_250));
+        assert_eq!(ms("2:03,5"), Some(123_500));
+        assert_eq!(ms("١:٠٢٫٥"), Some(62_500));
+        assert_eq!(ms("75"), Some(75_000));
+        assert_eq!(ms("1:75"), Some(135_000));
+        for wrong in ["", "soon", "1:", "-3", "1:2:3:4"] {
+            assert_eq!(typed(wrong), None, "{wrong}");
+        }
     }
 
     #[test]
@@ -369,5 +545,77 @@ mod tests {
         let ok: TimeRange = serde_json::from_str(r#"{"start":0,"end":5}"#).unwrap();
         assert_eq!(ok.end(), Timecode::from_micros(5));
         assert!(serde_json::from_str::<TimeRange>(r#"{"start":5,"end":5}"#).is_err());
+    }
+
+    #[test]
+    fn a_time_field_takes_only_digits() {
+        for key in ["a", " ", "-", ":", ".", ",", "\u{647}", "é"] {
+            assert!(refused(key) && !writes(key), "{key:?}");
+        }
+        for key in ["7", "\u{665}", "\u{8}", "\u{7f}"] {
+            assert!(writes(key) && !refused(key), "{key:?}");
+        }
+        // Enter and an arrow key.
+        for key in ["\n", "\u{F702}", ""] {
+            assert!(!writes(key) && !refused(key), "{key:?}");
+        }
+    }
+
+    #[test]
+    fn digits_go_between_the_colons_and_the_point() {
+        let typing = |text: &str, like: &str, cursor: usize, keys: &str| {
+            keys.chars()
+                .fold((text.to_owned(), cursor), |(text, cursor), key| {
+                    pressed(&text, like, cursor..cursor, &key.to_string())
+                })
+        };
+        let short = "02:10:00.000";
+        let is = |got: (String, usize), text: &str, cursor: usize| {
+            assert_eq!((got.0.as_str(), got.1), (text, cursor));
+        };
+        is(typing("", short, 0, "0"), "00:00:00.000", 1);
+        is(typing("", short, 0, "010203250"), "01:02:03.250", 12);
+        is(typing("", short, 0, "\u{661}\u{662}3"), "12:30:00.000", 4);
+        // There is no more room.
+        is(typing("01:02:03.250", short, 12, "9"), "01:02:03.250", 12);
+        // In the middle, over what is there, past a colon.
+        is(typing("01:02:03.250", short, 2, "45"), "01:45:03.250", 6);
+        is(typing("01:02:03.250", short, 6, "\u{8}"), "01:00:03.250", 4);
+        is(
+            typing("01:02:03.250", short, 4, "\u{7f}"),
+            "01:00:03.250",
+            6,
+        );
+        is(typing("01:02:03.250", short, 0, "\u{8}"), "01:02:03.250", 0);
+        // A stream that has gone on for days.
+        let long = "168:12:04.000";
+        is(typing("", long, 0, "1671"), "167:10:00.000", 5);
+        is(typing("01:02:03.250", long, 0, "5"), "051:02:03.250", 2);
+
+        // Selected, it goes first.
+        let select = |range, key| pressed("01:02:03.250", short, range, key);
+        is(select(0..12, "5"), "50:00:00.000", 1);
+        is(select(0..12, "\u{8}"), "", 0);
+        is(select(3..8, "4"), "01:40:00.250", 4);
+        is(select(3..8, "\u{7f}"), "01:00:00.250", 3);
+        is(select(0..0, "\n"), "01:02:03.250", 0);
+    }
+
+    #[test]
+    fn what_is_pasted_becomes_a_time() {
+        let like = "02:10:00.000";
+        for (text, want) in [
+            ("1:02:03.25", "01:02:03.250"),
+            ("at 1:30!", "00:01:30.000"),
+            ("\u{661}:\u{660}\u{662},5", "00:01:02.500"),
+            ("01:02:03.250", "01:02:03.250"),
+            ("01::03.250", "01:03:25.000"),
+            ("now", ""),
+            (":.", ""),
+        ] {
+            assert_eq!(pasted(text, like), want, "{text}");
+        }
+        let carried = |text: &str| typed(text).unwrap().to_hms_millis();
+        assert_eq!(carried("00:75:80.500"), "01:16:20.500");
     }
 }

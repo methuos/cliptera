@@ -96,11 +96,21 @@ impl LiveServer {
                     }
                     let request = String::from_utf8_lossy(&request).into_owned();
                     let path = request.split_whitespace().nth(1).unwrap_or("/");
+                    let sent = 15 + elapsed.as_secs();
+                    let end = sent.min(u64::from(seconds) - 1);
                     let body = if refuse.load(Ordering::Relaxed) {
                         None
+                    } else if path.starts_with("/whole.m3u8") {
+                        // Every piece since the start, as Twitch keeps them.
+                        let mut list = "#EXTM3U\n#EXT-X-VERSION:3\n#EXT-X-TARGETDURATION:2\n\
+                             #EXT-X-MEDIA-SEQUENCE:0\n#EXT-X-PLAYLIST-TYPE:EVENT\n"
+                            .to_owned();
+                        // It comes some seconds after the live one.
+                        for n in 0..end - 3 {
+                            list.push_str(&format!("#EXTINF:1.0,\nseg{n:03}.ts\n"));
+                        }
+                        Some(("application/vnd.apple.mpegurl", list.into_bytes()))
                     } else if path.starts_with("/live.m3u8") {
-                        let sent = 15 + elapsed.as_secs();
-                        let end = sent.min(u64::from(seconds) - 1);
                         let first = end.saturating_sub(10);
                         let mut list = format!(
                             "#EXTM3U\n#EXT-X-VERSION:3\n#EXT-X-TARGETDURATION:2\n\
@@ -155,12 +165,15 @@ impl LiveServer {
             .expect("yt-dlp");
         let script = format!(
             r#"#!/bin/sh
-for a in "$@"; do last="$a"; [ "$a" = "--version" ] && {{ echo 2026.01.01; exit 0; }}; done
+live=live
+for a in "$@"; do last="$a"; [ "$a" = "--live-from-start" ] && live=whole; [ "$a" = "--version" ] && {{ echo 2026.01.01; exit 0; }}; done
 case "$last" in
 *twitch.tv/offline*) echo "ERROR: [twitch:stream] offline: The channel is not currently live" >&2; exit 1;;
 *twitch.tv/gone*) echo "ERROR: [generic] Unable to download webpage: HTTP Error 404: Not Found (caused by <HTTPError 404: Not Found>)" >&2; exit 1;;
-*twitch.tv/*) sleep 0.3; cat <<'JSON'
-{{"_type":"video","id":"4242","title":"Ranked all night | !discord","extractor_key":"TwitchStream","live_status":"is_live","is_live":true,"channel":"TestStreamer","webpage_url":"https://www.twitch.tv/teststreamer","width":1280,"height":720,"fps":60,"url":"{address}/live.m3u8","vcodec":"h264","acodec":"aac","http_headers":{{}},"formats":[{{"format_id":"best"}}]}}
+*twitch.tv/*) sleep 0.3
+case "$last" in *whole*) ;; *) live=live;; esac
+cat <<JSON
+{{"_type":"video","id":"4242","title":"Ranked all night | !discord","extractor_key":"TwitchStream","live_status":"is_live","is_live":true,"channel":"TestStreamer","webpage_url":"https://www.twitch.tv/teststreamer","width":1280,"height":720,"fps":60,"url":"{address}/$live.m3u8","vcodec":"h264","acodec":"aac","http_headers":{{}},"formats":[{{"format_id":"best"}}]}}
 JSON
 ;;
 *) exec "{real}" "$@";;

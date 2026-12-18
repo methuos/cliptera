@@ -116,7 +116,7 @@ component UrlRow inherits HorizontalLayout {
             }
         }
 
-        if root.show-local-file && Metrics.wide: ToneButton {
+        if root.show-local-file && Metrics.broad: ToneButton {
             text: @tr("Open local file");
             icon: Icons.folder;
             button-style: ButtonStyle.outline;
@@ -126,7 +126,7 @@ component UrlRow inherits HorizontalLayout {
                 UiState.open-media();
             }
         }
-        if root.show-local-file && !Metrics.wide: IconButton {
+        if root.show-local-file && !Metrics.broad: IconButton {
             icon: Icons.folder;
             label: @tr("Open local file");
             size: 36px;

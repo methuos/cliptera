@@ -109,6 +109,7 @@ export component AppWindow inherits Window {
     function update-width() {
         Metrics.tab-labels = self.width - self.sidebar-width >= 660px;
         Metrics.wide = self.width - self.sidebar-width >= 700px;
+        Metrics.broad = self.width - self.sidebar-width >= 780px;
         // The 9:16 preview beside it is as tall as the picture and what is
         // under it.
         self.studio-preview-width = clamp((self.width - self.sidebar-width - 132px) / 1.32, 240px, 1600px);
@@ -160,9 +161,10 @@ export component AppWindow inherits Window {
             || UiState.mode == AppModeKind.settings) {
             return false;
         }
-        // The Clip Range's keys, where there is one: a live stream has none.
-        if ((UiState.mode == AppModeKind.clip || UiState.mode == AppModeKind.studio)
-            && !UiState.timeline.live) {
+        // The Clip Range's keys, where there is one: a live stream's is only
+        // on Clip.
+        if (UiState.mode == AppModeKind.clip
+            || (UiState.mode == AppModeKind.studio && !UiState.timeline.live)) {
             if (root.letter(event.text) == "i") {
                 UiState.mark-selection-start();
                 return true;
@@ -368,11 +370,13 @@ export component AppWindow inherits Window {
                 width: root.sidebar-width;
                 visible: Metrics.sidebar-open;
                 clip: true;
+                // Kept as drawn while a video plays, as everything still is.
+                cache-rendering-hint: true;
             }
 
             VerticalLayout {
                 horizontal-stretch: 1;
-                ModeTabs { }
+                ModeTabs { cache-rendering-hint: true; }
                 scroll := ScrollView {
                     horizontal-stretch: 1;
                     vertical-stretch: 1;
@@ -384,7 +388,9 @@ export component AppWindow inherits Window {
                     page := VerticalLayout {
                         width: scroll.content-width;
                         height: scroll.content-height;
-                        if UiState.mode == AppModeKind.clip: ClipPage { }
+                        if UiState.mode == AppModeKind.clip: ClipPage {
+                            focus-keys => { shortcuts.focus(); }
+                        }
                         if UiState.mode == AppModeKind.download: DownloadPage { }
                         if UiState.mode == AppModeKind.record: RecordPage { }
                         if UiState.mode == AppModeKind.auto: AutoPage { }
@@ -399,7 +405,9 @@ export component AppWindow inherits Window {
                     }
                 }
                 // Edit has its buttons on the page, Settings has none.
-                if UiState.mode != AppModeKind.edit && UiState.mode != AppModeKind.settings: ActionDock { }
+                if UiState.mode != AppModeKind.edit && UiState.mode != AppModeKind.settings: ActionDock {
+                    cache-rendering-hint: true;
+                }
             }
         }
     }

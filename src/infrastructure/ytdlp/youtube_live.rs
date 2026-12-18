@@ -12,11 +12,13 @@
 //! here at the stream's pace: YouTube's playlists are read once.
 
 use std::collections::HashMap;
-use std::io::{BufRead, BufReader, Write};
-use std::net::{SocketAddr, TcpListener, TcpStream};
+use std::net::SocketAddr;
 use std::sync::atomic::{AtomicU64, Ordering};
-use std::sync::{Mutex, MutexGuard};
+use std::sync::{Mutex, MutexGuard, OnceLock};
 use std::time::{Duration, Instant};
+
+use super::stamps::{picture_time, WRAP};
+use crate::infrastructure::local_http::{self, Reply};
 
 /// Pieces in a playlist given to the player.
 const LISTED: u64 = 40;
@@ -24,8 +26,6 @@ const LISTED: u64 = 40;
 const FORGOTTEN_AFTER: Duration = Duration::from_secs(600);
 /// How long a piece that isn't out yet is waited for.
 const PIECE_WAIT: Duration = Duration::from_secs(12);
-/// MPEG timestamps have 33 bits.
-const WRAP: u64 = 1 << 33;
 /// Owner of the ID3 frame that says when a piece of HLS sound starts.
 const SOUND_TIME: &[u8] = b"com.apple.streaming.transportStreamTimestamp\0";
 
@@ -86,35 +86,6 @@ fn listing(text: &str) -> Option<Listing> {
 fn number_in(link: &str) -> Option<u64> {
     let rest = &link[link.find("/sq/")? + "/sq/".len()..];
     rest.split('/').next()?.parse().ok()
-}
-
-/// When the first picture of an MPEG-TS piece is shown, in 90 kHz ticks.
-fn picture_time(piece: &[u8]) -> Option<u64> {
-    piece
-        .as_chunks::<188>()
-        .0
-        .iter()
-        .filter(|packet| packet[0] == 0x47 && packet[1] & 0x40 != 0 && packet[3] & 0x10 != 0)
-        .find_map(|packet| {
-            let start = if packet[3] & 0x20 != 0 {
-                5 + usize::from(packet[4])
-            } else {
-                4
-            };
-            let pes = packet.get(start..)?;
-            let shown = pes.len() >= 14
-                && pes[..3] == [0, 0, 1]
-                && (0xE0..=0xEF).contains(&pes[3])
-                && pes[7] & 0x80 != 0;
-            shown.then(|| {
-                let t = &pes[9..14];
-                (u64::from(t[0] >> 1 & 0x07) << 30)
-                    | (u64::from(t[1]) << 22)
-                    | (u64::from(t[2] >> 1) << 15)
-                    | (u64::from(t[3]) << 7)
-                    | u64::from(t[4] >> 1)
-            })
-        })
 }
 
 /// Where the 8-byte start time of a piece of sound is, in its leading ID3 tag.
@@ -204,79 +175,34 @@ impl Relay {
         if let Some(relay) = *slot {
             return Ok(relay);
         }
-        let listener = TcpListener::bind(("127.0.0.1", 0)).map_err(|e| e.to_string())?;
-        let relay: &'static Relay = Box::leak(Box::new(Relay {
-            address: listener.local_addr().map_err(|e| e.to_string())?,
+        static STARTED: OnceLock<Relay> = OnceLock::new();
+        let http: OnceLock<Option<reqwest::blocking::Client>> = OnceLock::new();
+        let address = local_http::serve("youtube-live", move |path| {
+            // Made on a thread of the relay's: never on an async one.
+            let http = http.get_or_init(client).as_ref()?;
+            STARTED.get()?.answer(http, path)
+        })?;
+        let relay = STARTED.get_or_init(|| Relay {
+            address,
             streams: Mutex::default(),
             next: AtomicU64::new(1),
-        }));
-        std::thread::Builder::new()
-            .name("youtube-live".into())
-            .spawn(move || relay.serve(listener))
-            .map_err(|e| e.to_string())?;
+        });
         *slot = Some(relay);
         Ok(relay)
     }
 
-    fn serve(&'static self, listener: TcpListener) {
-        let http = match reqwest::blocking::Client::builder()
-            .timeout(Duration::from_secs(15))
-            .build()
-        {
-            Ok(http) => http,
-            Err(error) => {
-                tracing::error!("YouTube live relay can't reach YouTube: {error}");
-                return;
-            }
-        };
-        for connection in listener.incoming().flatten() {
-            let http = http.clone();
-            let _ = std::thread::Builder::new()
-                .name("youtube-live-piece".into())
-                .spawn(move || {
-                    if let Err(error) = self.answer(&http, connection) {
-                        tracing::debug!("YouTube live relay: {error}");
-                    }
-                });
-        }
-    }
-
-    fn answer(
-        &self,
-        http: &reqwest::blocking::Client,
-        mut connection: TcpStream,
-    ) -> std::io::Result<()> {
-        connection.set_read_timeout(Some(Duration::from_secs(10)))?;
-        let mut reader = BufReader::new(connection.try_clone()?);
-        let mut request = String::new();
-        reader.read_line(&mut request)?;
-        // Nothing else in the request matters.
-        let mut line = String::new();
-        while reader.read_line(&mut line)? > 2 {
-            line.clear();
-        }
-        let path = request.split_whitespace().nth(1).unwrap_or_default();
-        let (status, kind, body) = match self.route(path, Instant::now()) {
-            Answer::Text(text) => ("200 OK", "application/vnd.apple.mpegurl", text.into_bytes()),
-            Answer::Piece { link, sound } => match fetch(http, &link) {
-                Some(mut piece) => {
-                    if let Some(offset) = sound {
-                        retime(&mut piece, offset);
-                    }
-                    ("200 OK", "application/octet-stream", piece)
+    fn answer(&self, http: &reqwest::blocking::Client, path: &str) -> Reply {
+        match self.route(path, Instant::now()) {
+            Answer::Text(text) => Some((local_http::PLAYLIST, text.into_bytes())),
+            Answer::Piece { link, sound } => {
+                let mut piece = fetch(http, &link)?;
+                if let Some(offset) = sound {
+                    retime(&mut piece, offset);
                 }
-                None => ("404 Not Found", "text/plain", Vec::new()),
-            },
-            Answer::Missing => ("404 Not Found", "text/plain", Vec::new()),
-        };
-        write!(
-            connection,
-            "HTTP/1.1 {status}\r\nContent-Type: {kind}\r\nContent-Length: {}\r\n\
-             Cache-Control: no-cache\r\nConnection: close\r\n\r\n",
-            body.len()
-        )?;
-        connection.write_all(&body)?;
-        connection.flush()
+                Some((local_http::PIECE, piece))
+            }
+            Answer::Missing => None,
+        }
     }
 
     /// `/<stream>/video.m3u8`, `/<stream>/audio.m3u8`,
@@ -325,6 +251,14 @@ impl Relay {
             _ => Answer::Missing,
         }
     }
+}
+
+fn client() -> Option<reqwest::blocking::Client> {
+    reqwest::blocking::Client::builder()
+        .timeout(Duration::from_secs(15))
+        .build()
+        .inspect_err(|error| tracing::error!("YouTube live relay can't reach YouTube: {error}"))
+        .ok()
 }
 
 /// A piece not out yet is asked for again until it is.
@@ -432,23 +366,11 @@ pub async fn relay(video: &str, audio: Option<&str>) -> Result<(String, Option<S
 
 #[cfg(test)]
 mod tests {
-    use super::*;
+    use std::io::{BufRead, BufReader, Write};
+    use std::net::TcpListener;
 
-    fn ts_piece(time: u64) -> Vec<u8> {
-        let mut packet = vec![0x47, 0x41, 0x00, 0x10, 0, 0, 1, 0xE0, 0, 0, 0x80, 0x80, 5];
-        packet.extend([
-            0x21 | ((time >> 29) & 0x0E) as u8,
-            (time >> 22) as u8,
-            ((time >> 14) & 0xFE) as u8 | 1,
-            (time >> 7) as u8,
-            ((time << 1) & 0xFE) as u8 | 1,
-        ]);
-        packet.resize(188, 0xFF);
-        let mut piece = vec![0x47, 0x40, 0x00, 0x10];
-        piece.resize(188, 0xFF);
-        piece.extend(packet);
-        piece
-    }
+    use super::super::stamps::tests::ts_piece;
+    use super::*;
 
     fn sound_piece(time: u64) -> Vec<u8> {
         let mut piece = b"ID3\x03\x00\x00\x00\x00\x00\x3fPRIV\x00\x00\x00\x35\x00\x00".to_vec();
@@ -528,10 +450,6 @@ mod tests {
 
     #[test]
     fn sound_is_moved_onto_the_pictures_clock() {
-        assert_eq!(picture_time(&ts_piece(506_565_000)), Some(506_565_000));
-        assert_eq!(picture_time(&ts_piece(WRAP - 1)), Some(WRAP - 1));
-        assert_eq!(picture_time(&[0x47; 100]), None);
-
         let mut piece = sound_piece(1_978_767);
         assert_eq!(sound_time(&piece), Some(1_978_767));
         assert!(retime(&mut piece, 504_586_233));

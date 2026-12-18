@@ -265,13 +265,12 @@ export component ShortcutsDialog inherits Backdrop {
                         { keys: ["M"], what: @tr("Mute") },
                     ];
                 }
-                // As the Clip Range's buttons are named.
                 Shortcuts {
                     title: @tr("Clip Range");
-                    note: @tr("On Clip and 9:16, for a video or a file. A live stream has no Clip Range.");
+                    note: @tr("On Clip, and on 9:16 for a video or a file.");
                     items: [
-                        { keys: ["I"], what: @tr("Start here") },
-                        { keys: ["O"], what: @tr("End here") },
+                        { keys: ["I"], what: @tr("Start the clip here") },
+                        { keys: ["O"], what: @tr("End the clip here") },
                         { keys: ["P"], what: @tr("Play clip") },
                     ];
                 }

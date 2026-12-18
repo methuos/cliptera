@@ -5,6 +5,7 @@
 import { Theme } from "../theme.slint";
 import { Icon, Icons } from "icons.slint";
 import { Tip } from "tip.slint";
+import { UiState } from "../state.slint";
 
 export enum ButtonStyle { filled, soft, outline }
 
@@ -115,10 +116,18 @@ export component InputField inherits Rectangle {
     in property <bool> read-only: false;
     in property <bool> invalid: false;
     in property <bool> mono: false;
+    // For a time: only digits are typed, around the colons and the point that
+    // are always there. `longest` has as many digits as there can be.
+    in property <bool> digits: false;
+    in property <string> longest;
     in property <length> field-height: 34px;
     out property <bool> has-focus: input.has-focus;
     callback edited(string);
     callback accepted(string);
+
+    public function select-all() {
+        input.select-all();
+    }
 
     // Replaces what is there with the clipboard's text.
     public function paste-over() {
@@ -201,7 +210,30 @@ export component InputField inherits Rectangle {
                         self.computed-x = parent.width - position.x - self.text-cursor-width;
                     }
                 }
+                key-pressed(event) => {
+                    if (!root.digits || event.modifiers.control || event.modifiers.alt || event.modifiers.meta) {
+                        return reject;
+                    }
+                    if (UiState.time-key-writes(event.text)) {
+                        let after = UiState.time-after-key(
+                            self.text,
+                            root.longest,
+                            min(self.anchor-position-byte-offset, self.cursor-position-byte-offset),
+                            max(self.anchor-position-byte-offset, self.cursor-position-byte-offset),
+                            event.text
+                        );
+                        self.text = after.text;
+                        self.set-selection-offsets(after.cursor, after.cursor);
+                        root.edited(self.text);
+                        return accept;
+                    }
+                    return UiState.time-key-refused(event.text) ? accept : reject;
+                }
                 edited => {
+                    // Pasted or cut.
+                    if (root.digits) {
+                        self.text = UiState.time-pasted(self.text, root.longest);
+                    }
                     root.edited(self.text);
                 }
                 accepted => {

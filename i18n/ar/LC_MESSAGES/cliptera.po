@@ -23,14 +23,14 @@ msgstr "اسم ملف الإخراج"
 msgid "Clip Range"
 msgstr "نطاق المقطع"
 
-msgid "Click or drag anywhere — the nearest handle follows."
-msgstr "انقر أو اسحب في أي مكان — يتبعك أقرب مقبض."
+msgid "Click to see any moment. Drag the handles, or press I and O, to choose the clip"
+msgstr "انقر لرؤية أي لحظة. اسحب المقبضين أو اضغط I وO لاختيار المقطع"
 
-msgid "Start here"
-msgstr "ابدأ هنا"
+msgid "Start the clip here"
+msgstr "ابدأ المقطع هنا"
 
-msgid "End here"
-msgstr "انتهِ هنا"
+msgid "End the clip here"
+msgstr "أنهِ المقطع هنا"
 
 msgid "Play clip"
 msgstr "تشغيل المقطع"
@@ -40,6 +40,27 @@ msgstr "المدة"
 
 msgid "START"
 msgstr "البداية"
+
+msgid "Start time"
+msgstr "وقت البداية"
+
+msgid "End time"
+msgstr "وقت النهاية"
+
+msgid "Start a tenth of a second earlier"
+msgstr "تقديم البداية عُشر ثانية"
+
+msgid "Start a tenth of a second later"
+msgstr "تأخير البداية عُشر ثانية"
+
+msgid "End a tenth of a second earlier"
+msgstr "تقديم النهاية عُشر ثانية"
+
+msgid "End a tenth of a second later"
+msgstr "تأخير النهاية عُشر ثانية"
+
+msgid "Go to live"
+msgstr "إلى البث المباشر"
 
 msgid "Clip start"
 msgstr "بداية المقطع"
@@ -201,8 +222,8 @@ msgstr "رجوع أو تقدّم 1 ث"
 msgid "Mute"
 msgstr "كتم الصوت"
 
-msgid "On Clip and 9:16, for a video or a file. A live stream has no Clip Range."
-msgstr "في مقطع و9:16، لفيديو أو ملف. البث المباشر ليس له نطاق مقطع."
+msgid "On Clip, and on 9:16 for a video or a file."
+msgstr "في مقطع، وفي 9:16 لفيديو أو ملف."
 
 msgid "Edit"
 msgstr "تحرير"
@@ -602,9 +623,6 @@ msgstr "متابعة"
 
 msgid "Play"
 msgstr "تشغيل"
-
-msgid "Refresh live stream"
-msgstr "تحديث البث المباشر"
 
 msgid "Seek"
 msgstr "انتقال"
@@ -1328,9 +1346,6 @@ msgstr "لم يُحفظ المقطع المباشر"
 msgid "Export cancelled"
 msgstr "أُلغي التصدير"
 
-msgid "Nothing was clipped"
-msgstr "لم يُقص شيء"
-
 msgid "Preparing online clip…"
 msgstr "جارٍ تجهيز مقطع الإنترنت…"
 
@@ -1345,6 +1360,57 @@ msgstr "اكتب عدد الدقائق المراد قصها، مثل 1 أو 2.5
 
 msgid "Nothing to clip yet: {}"
 msgstr "لا شيء للقص بعد: {}"
+
+msgid "Loading {}…"
+msgstr "جارٍ تحميل {}…"
+
+msgid "Finding the start of the stream…"
+msgstr "جارٍ البحث عن بداية البث…"
+
+msgid "The whole stream — click to see any moment. Drag the handles, or press I and O, to choose the clip"
+msgstr "البث كاملًا — انقر لرؤية أي لحظة. اسحب المقبضين أو اضغط I وO لاختيار المقطع"
+
+msgid "The site keeps it from {} on — click to see any moment. Drag the handles, or press I and O, to choose the clip"
+msgstr "يحتفظ به الموقع من {} فصاعدًا — انقر لرؤية أي لحظة. اسحب المقبضين أو اضغط I وO لاختيار المقطع"
+
+msgid "This site keeps no past — the stream since you opened it"
+msgstr "هذا الموقع لا يحتفظ بما مضى — البث منذ فتحته"
+
+msgid "The end has to come after the start"
+msgstr "يجب أن تأتي النهاية بعد البداية"
+
+msgid "Type a time of the broadcast, for example 1:02:03.250"
+msgstr "اكتب وقتًا من البث، مثل 1:02:03.250"
+
+msgid "Only {} to {} of the broadcast can be clipped"
+msgstr "يمكن القص من {0} إلى {1} من البث فقط"
+
+msgid "Choose where the clip starts first"
+msgstr "اختر أولًا أين يبدأ المقطع"
+
+msgid "Nothing was clipped"
+msgstr "لم يُقص شيء"
+
+msgid "That moment can't be shown"
+msgstr "تعذّر عرض تلك اللحظة"
+
+msgid "That part of the broadcast can't be played"
+msgstr "تعذّر تشغيل ذلك الجزء من البث"
+
+msgid "Finding the selected part…"
+msgstr "جارٍ البحث عن الجزء المحدد…"
+
+msgid "Waiting for the site to keep the end of it…"
+msgstr "بانتظار أن يحتفظ الموقع بنهايته…"
+
+msgid "the site doesn't answer"
+msgstr "الموقع لا يستجيب"
+
+msgid "The site keeps the broadcast only up to {}"
+msgstr "يحتفظ الموقع بالبث حتى {} فقط"
+
+msgid "A piece of the broadcast couldn't be had: {}"
+msgstr "تعذّر الحصول على قطعة من البث: {}"
 
 msgid "Saving a clip needs FFmpeg and ffprobe"
 msgstr "حفظ المقطع يحتاج FFmpeg و ffprobe"
@@ -2023,8 +2089,8 @@ msgstr "لم يُحفظ"
 msgid "Clip cancelled"
 msgstr "أُلغي المقطع"
 
-msgid "Type how many minutes to clip and press Enter"
-msgstr "اكتب عدد الدقائق المراد قصها واضغط Enter"
+msgid "Choose a part of the stream, or type how many minutes to clip and press Enter"
+msgstr "اختر جزءًا من البث، أو اكتب عدد الدقائق المراد قصها واضغط Enter"
 
 msgid "Drag the range to choose what to clip, or press I and O while it plays"
 msgstr "اسحب النطاق لاختيار ما تقصّه، أو اضغط I و O أثناء التشغيل"
@@ -2125,20 +2191,14 @@ msgstr "حمّل مصدرًا لتحديد مقطع"
 msgid "Selected {} → {}"
 msgstr "المحدد {} ← {}"
 
-msgid "Drag a handle, or press Start here and End here"
-msgstr "اسحب مقبضًا، أو اضغط ابدأ هنا وانتهِ هنا"
+msgid "Drag the handles, or press I and O, to choose the clip"
+msgstr "اسحب المقبضين أو اضغط I وO لاختيار المقطع"
 
 msgid "Waiting for the live playback clock…"
 msgstr "بانتظار ساعة التشغيل المباشر…"
 
 msgid "The source didn't report a seekable duration"
 msgstr "لم يُبلغ المصدر عن مدة قابلة للتنقل"
-
-msgid "Drag either handle for frame-fast trimming"
-msgstr "اسحب أي مقبض للقص بدقة الإطار"
-
-msgid "Click or drag anywhere — the nearest handle follows"
-msgstr "انقر أو اسحب في أي مكان — يتبعك أقرب مقبض"
 
 msgid "Video files"
 msgstr "ملفات الفيديو"

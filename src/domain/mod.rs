@@ -6,6 +6,7 @@
 //! [`time`] primitives.
 
 pub mod auto_edit;
+pub mod broadcast;
 pub mod captions;
 pub mod clip;
 pub mod correction;
@@ -24,6 +25,7 @@ pub mod transcript;
 pub mod update;
 
 pub use auto_edit::{Loudness, Word};
+pub use broadcast::{Anchor, Broadcast, BroadcastInfo, Past};
 pub use captions::{CaptionBackground, CaptionLook, CaptionStyle, ClipLayout};
 pub use clip::{Clip, RenderMode};
 pub use job::{JobId, Progress};

@@ -10,7 +10,8 @@ use crate::domain::correction::{self, Line};
 use crate::domain::source::{RemoteMediaSource, SourceUrl, UrlError};
 use crate::domain::update::UpdateStatus;
 use crate::domain::{
-    JobId, Media, MediaSource, Playback, Progress, Settings, StudioComposition, TimeRange, Timecode,
+    Broadcast, JobId, Media, MediaSource, Playback, Progress, Settings, StudioComposition,
+    TimeRange, Timecode,
 };
 use crate::services::auto_edit::{SpeechSetup, Transcript};
 use crate::services::media::{MediaLoadError, MediaRequestId};
@@ -188,6 +189,8 @@ pub struct AutoEditState {
 pub enum LiveClipTransform {
     #[default]
     None,
+    /// Cut at the frames selected.
+    Exact,
     Vertical,
     /// As laid out when it was saved.
     Studio(StudioComposition),
@@ -551,6 +554,9 @@ pub struct AppState {
     pub render_state: RenderState,
     pub next_render_id: u64,
     pub playback: Playback,
+    /// The live stream open on Clip, from its start on, and the part of it
+    /// chosen there.
+    pub broadcast: Broadcast,
     pub live_clip: LiveClipState,
     /// Downloads, newest last; recordings live in [`Self::recording`].
     pub downloads: Vec<Download>,
@@ -614,6 +620,7 @@ impl AppState {
             render_state: RenderState::Idle,
             next_render_id: 0,
             playback: Playback::new(),
+            broadcast: Broadcast::default(),
             live_clip: LiveClipState::Idle,
             downloads: Vec::new(),
             download_boxes: Default::default(),
@@ -735,7 +742,12 @@ impl AppState {
         };
         ready && self.export_tools_ready()
     }
-    fn export_tools_ready(&self) -> bool {
+    /// Whether the Clip Range shown is a live stream's, from its start on.
+    pub fn live_range(&self) -> bool {
+        self.mode == AppMode::Clip && self.active_source().is_some_and(|s| s.is_live())
+    }
+
+    pub(crate) fn export_tools_ready(&self) -> bool {
         [ToolKind::Ffmpeg, ToolKind::Ffprobe]
             .iter()
             .all(|k| self.tool(*k).is_some_and(|t| t.is_available()))

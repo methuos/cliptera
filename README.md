@@ -34,9 +34,9 @@
   <tr>
     <td width="33%" valign="top">
       <b>Clip</b><br>
-      Save the best part of a video or a live stream. Mark the start and the
-      end, or, on a live stream, type how many minutes to keep, such as the
-      last 2.
+      Save the best part of a video or a live stream, to the split second.
+      A live stream is there from its very start; or type how many minutes
+      to keep, such as the last 2.
     </td>
     <td width="33%" valign="top">
       <b>Download</b><br>

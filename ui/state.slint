@@ -119,6 +119,11 @@ export struct PlaybackView {
 }
 
 // The clip range timeline. Positions are fractions of the full duration.
+export struct TypedTime {
+    text: string,
+    cursor: int,
+}
+
 export struct TimelineView {
     active: bool,
     has-duration: bool,
@@ -135,6 +140,11 @@ export struct TimelineView {
     note: string,
     // How much of a live stream is kept, e.g. "12:34".
     available: string,
+    // Where the picture is, or -1.
+    playhead: float,
+    // A live stream's newest time, to the second: where a clip without an end
+    // goes up to.
+    now: string,
 }
 
 export struct RenderView {
@@ -469,6 +479,8 @@ export global UiState {
     in property <PlaybackView> playback;
     in property <RenderView> render;
     in property <image> video-frame;
+    // A frame was put on the screen.
+    callback frame-came();
     in property <bool> has-frame: false;
     in property <string> preview-text: @tr("Preview not available yet");
     // Why an online preview doesn't play.
@@ -558,7 +570,8 @@ export global UiState {
     callback validate-url();
     callback clear-source();
     callback record-link();
-    callback refresh-live();
+    // To the newest of a live stream.
+    callback go-to-live();
     callback start-download();
     callback start-recording();
     callback cancel-online-operation();
@@ -590,10 +603,28 @@ export global UiState {
 
     // Clip range. Positions are fractions of the active source's duration.
     callback seek-timeline(float);
+    // For a field with a time, where only digits are typed: what it has after
+    // a key, with the longest time and what is selected; whether a key changes
+    // it, or is refused; and what was pasted, as a time.
+    pure callback time-after-key(string, string, int, int, string) -> TypedTime;
+    pure callback time-key-writes(string) -> bool;
+    pure callback time-key-refused(string) -> bool;
+    pure callback time-pasted(string, string) -> string;
+    // The time at a fraction of it, to show.
+    pure callback timeline-time(float) -> string;
+    // The picture at the clip's start or end.
+    callback show-selection-start();
+    callback show-selection-end();
     callback set-selection-start(float);
     callback set-selection-end(float);
     callback mark-selection-start();
     callback mark-selection-end();
+    // A live stream's start and end, as typed; false if that can't be.
+    callback type-selection-start(string) -> bool;
+    callback type-selection-end(string) -> bool;
+    // Moves them by so many seconds.
+    callback nudge-selection-start(float);
+    callback nudge-selection-end(float);
     // A live stream's last stretch, as typed: "1" is the last minute.
     callback clip-last(string);
     callback play-selection();

@@ -37,10 +37,20 @@ use ffi::Api;
 
 /// Largest frame rendered for the preview. Rendering is done on the CPU, so
 /// the preview is rendered small and scaled by the UI.
-const MAX_FRAME: (i64, i64) = (512, 288);
+const MAX_FRAME: (i64, i64) = (640, 360);
+/// Shrinks these small frames. Alone it is coarser than "bilinear", but a
+/// 640×360 frame made with it looks as good in the window as a 512×288 one
+/// made with the other, and costs half as much (measured on a 1080p60
+/// stream, 2026-12-18).
+const SMALL_FRAME_SCALER: (&str, &str) = ("sws-scaler", "fast-bilinear");
 /// Edit's preview is larger and may be upright; its filters already make the
 /// picture small.
 const MAX_EDIT_FRAME: (i64, i64) = (960, 640);
+/// How the filters of Edit's preview shrink its picture; an export has its
+/// own. Their default, bicubic split over every core, made a 1080p60 video
+/// cost a whole core, and two with the blurred background. This way, on one
+/// thread, it costs about a fifth of one (measured 2026-12-18).
+const EDIT_SCALER: &str = "sws_flags=fast_bilinear;";
 /// Largest still captured for precise editing.
 const MAX_CAPTURE: (i64, i64) = (1920, 1080);
 /// The dashboard does not benefit from copying 60 decoded RGBA frames every
@@ -72,6 +82,8 @@ const DISK_CACHE_MIN_FREE: u64 = 8 << 30;
 /// YouTube's live pieces are short: started a few from the newest, playback
 /// would stop for every late one.
 const LAVF_WHOLE_PLAYLIST: &str = "fflags=+discardcorrupt,live_start_index=-10";
+/// An earlier part of a broadcast plays from its beginning.
+const LAVF_FROM_START: &str = "fflags=+discardcorrupt,live_start_index=0";
 
 /// Keep mpv a plain embedded player: no user config, scripts, on-screen
 /// controls or key bindings. Some names differ between mpv versions, so an
@@ -185,7 +197,7 @@ impl Role {
     /// Set after [`OPTIONS`].
     fn options(self) -> &'static [(&'static str, &'static str)] {
         match self {
-            Self::Source => &[],
+            Self::Source => &[SMALL_FRAME_SCALER],
             // Local files need no network buffering, and the last frame of a
             // trim has to be exact.
             Self::Edit => &[
@@ -196,6 +208,7 @@ impl Role {
                 ("demuxer-max-back-bytes", "32MiB"),
             ],
             Self::Layer => &[
+                SMALL_FRAME_SCALER,
                 ("hr-seek", "yes"),
                 ("cache", "no"),
                 ("volume-max", "1000"),
@@ -615,11 +628,12 @@ impl PlaybackBackend for MpvPlayer {
         media: &crate::services::playback::PreviewMedia,
     ) -> Result<(), PlaybackError> {
         self.set_string_list(c"http-header-fields", &media.headers)?;
-        let lavf = if media.whole_playlist {
-            LAVF_WHOLE_PLAYLIST
-        } else {
-            LAVF
+        let lavf = match (media.from_start, media.whole_playlist) {
+            (true, _) => LAVF_FROM_START,
+            (false, true) => LAVF_WHOLE_PLAYLIST,
+            (false, false) => LAVF,
         };
+        self.count_from_start(!media.own_clock)?;
         match (&media.audio_url, media.live) {
             // Played as one, so the footage kept of a live stream has its
             // sound: an audio file of its own isn't kept with it.
@@ -696,6 +710,7 @@ impl PlaybackBackend for MpvPlayer {
         self.set_string_list(c"http-header-fields", &[])?;
         self.set_string_list(c"audio-files", &[])?;
         self.set_flag(c"pause", true)?;
+        self.count_from_start(true)?;
         self.keep_on_disk(false);
         self.open(&path_bytes(path))
     }
@@ -778,6 +793,7 @@ impl PlaybackBackend for MpvPlayer {
         self.core.check(code)
     }
     fn load_url(&mut self, url: &str) -> Result<(), PlaybackError> {
+        self.count_from_start(true)?;
         self.open_url(url, LAVF)
     }
 
@@ -918,13 +934,23 @@ impl PlaybackBackend for MpvPlayer {
     fn set_video_filter(&mut self, graph: &str) -> Result<(), PlaybackError> {
         let filter = match graph {
             "" => String::new(),
-            graph => format!("lavfi=graph=%{}%{graph}", graph.len()),
+            graph => {
+                let graph = format!("{EDIT_SCALER}{graph}");
+                format!("lavfi=graph=%{}%{graph}:o=%9%threads=1", graph.len())
+            }
         };
         self.command(&[b"set", b"vf", filter.as_bytes()])
     }
 }
 
 impl MpvPlayer {
+    /// Whether positions count from where what is loaded next starts, or are
+    /// its own timestamps.
+    fn count_from_start(&self, on: bool) -> Result<(), PlaybackError> {
+        let value: &[u8] = if on { b"yes" } else { b"no" };
+        self.command(&[b"set", b"rebase-start-time", value])
+    }
+
     /// Loads online media paused, read with the libavformat options `lavf`.
     fn open_url(&self, url: &str, lavf: &str) -> Result<(), PlaybackError> {
         *lock(&self.frames.capture) = None;
@@ -1844,6 +1870,8 @@ mod tests {
                 headers: vec![],
                 live: false,
                 whole_playlist: false,
+                from_start: false,
+                own_clock: false,
             })
             .unwrap();
         player.play().unwrap();
@@ -1875,6 +1903,8 @@ mod tests {
                 headers: vec![],
                 live: true,
                 whole_playlist: false,
+                from_start: false,
+                own_clock: false,
             })
             .unwrap();
         player.play().unwrap();
@@ -2354,7 +2384,7 @@ mod tests {
 
     #[test]
     fn real_mpv_cache_copies_are_cut_to_the_exact_selection() {
-        use crate::infrastructure::ytdlp::export_cached;
+        use crate::infrastructure::ytdlp::{export_cached, Shape};
         use crate::services::background::tests::background;
         use crate::services::operation::{CachedCut, Operation, OperationControl};
         let (runtime, background, events) = background();
@@ -2492,8 +2522,7 @@ mod tests {
                     Path::new("ffprobe"),
                     cache,
                     dir.path().join(format!("{start}.mp4")),
-                    None,
-                    true,
+                    Shape::Vertical,
                     &control,
                 ))
                 .unwrap();
@@ -2515,10 +2544,10 @@ mod tests {
 
     #[test]
     fn frames_fit_the_preview_and_keep_their_aspect() {
-        assert_eq!(frame_size(1920, 1080, MAX_FRAME), (512, 288));
-        assert_eq!(frame_size(1080, 1920, MAX_FRAME), (162, 288));
+        assert_eq!(frame_size(1920, 1080, MAX_FRAME), (640, 360));
+        assert_eq!(frame_size(1080, 1920, MAX_FRAME), (203, 360));
         assert_eq!(frame_size(320, 240, MAX_FRAME), (320, 240));
-        assert_eq!(frame_size(0, 0, MAX_FRAME), (512, 288));
+        assert_eq!(frame_size(0, 0, MAX_FRAME), (640, 360));
         assert_eq!(frame_size(1920, 1080, MAX_CAPTURE), (1920, 1080));
         assert_eq!(frame_size(3840, 2160, MAX_CAPTURE), (1920, 1080));
     }

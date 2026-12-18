@@ -122,6 +122,23 @@ fn local_files_are_clipped_made_vertical_and_cut() {
     assert_eq!(notice.kind, NoticeKind::Saved);
     rig.shot("clip-done");
 
+    // A press on the track shows that moment; the clip stays as it was.
+    let chosen = rig.app.with_state(|s| s.selection);
+    let (start, end) = (
+        rig.middle(&rig.find("Clip start", AccessibleRole::Slider)),
+        rig.middle(&rig.find("Clip end", AccessibleRole::Slider)),
+    );
+    let picked = chosen.unwrap();
+    let want = (picked.start().as_secs_f64() + picked.end().as_secs_f64()) / 2.0;
+    rig.click_at(slint::LogicalPosition::new(
+        (start.x + end.x) / 2.0,
+        start.y,
+    ));
+    rig.wait("the moment pressed", |s| {
+        (s.playback.position.as_secs_f64() - want).abs() < 0.1
+    });
+    assert_eq!(rig.app.with_state(|s| s.selection), chosen);
+
     // Dragging a handle moves the end the Clip Range shows.
     let handle = rig.find("Clip end", AccessibleRole::Slider);
     let from = rig.middle(&handle);

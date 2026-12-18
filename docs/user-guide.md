@@ -101,17 +101,32 @@ see [Settings](#settings). Only these are kept between starts.
   its link and says why. A live stream is refused with a message pointing to
   Record, and the same video isn't downloaded in two boxes at once. Quality,
   Audio only and Vertical apply to each download as it starts.
-- **Live Clip / 9:16:** on Clip, a live stream has no Clip Range: type how many
-  minutes to keep in the box and press Enter (`1` is the last minute up to what
+- **Live Clip:** on Clip, a live stream's Clip Range is the whole broadcast,
+  from its start to now, whenever the link was opened, and it grows with the
+  stream. Twitch, Kick and YouTube keep a stream while it is live; the start
+  is found within seconds. Click the track to see any moment, use the bar under
+  the picture or the arrow keys, or type a time of the broadcast
+  and press Enter: the picture there is shown. Only digits are typed; the
+  colons and the point are already there (`010203250` is 01:02:03.250). **−** and **+** move the start or the end by a tenth of a second.
+  Without an end the clip goes up to now. **Start Clip** saves exactly that
+  part, from its first frame to its last; **Go to live** shows the newest
+  picture, without loading the stream again unless an earlier part is shown. A
+  part that has only just happened is saved as soon as the site keeps it, some
+  seconds later. Where the site keeps nothing (TikTok, Instagram,
+  Facebook, a Twitch channel that saves no past broadcasts), or where it drops
+  the oldest part of a very long stream, the range says so and begins with what
+  there is: at worst, when the link was opened.
+- **The last minutes / 9:16:** type how many minutes to keep in the box and
+  press Enter (`1` is the last minute up to what
   is playing; `2.5`, `90s` and `1:30` work too) and it is saved at once. Any
   length is taken: online media is kept on disk while it plays, in
-  `~/.cache/cliptera/live` (or `CLIPTERA_CACHE_DIR`), so the box reaches back to
-  when the stream began playing without a break, up to about twenty hours. The
+  `~/.cache/cliptera/live` (or `CLIPTERA_CACHE_DIR`), from when the stream began
+  playing without a break, up to about twenty hours; what is older comes from
+  the broadcast, where the site keeps it. The
   file grows with the stream (about 3.5 GB an hour at 1080p60) and is deleted
   when the stream is closed or reloaded; with less than 8 GB free, a few
   minutes are kept in memory instead. Asked for more than there is, Cliptera
-  saves what there is and says how long it was. Gaps are never bridged. Files
-  and finished online videos keep the Clip Range.
+  saves what there is and says how long it was. Gaps are never bridged.
   9:16 exports the webcams and the gameplay as they are arranged, at 1080×1920.
   The cache is copied from keyframe to keyframe; 9:16 and vertical clips are cut
   from that copy to the exact selection. Clips saved without re-encoding keep the
@@ -142,13 +157,13 @@ see [Settings](#settings). Only these are kept between starts.
 │              │ │                     │                                │
 │ ⚙ Settings   │ └─────────────────────┘ Output filename [..]           │
 │ ● Status     │ ▶ 0:05 / 0:12 ───●─── 🔊                               │
-│              │ Clip Range  [Start here][End here][Play clip] 0:03.000 │
+│              │ Clip Range                        [Play clip] 0:03.000 │
 │              │ START 00:00:02 ──●══════════●── 00:00:05 END          │
 │              ├───────────────────────────────────────────────────────┤
 │              │ [▶ Start Clip] [✕ Stop / Cancel]     Saved x.mp4 [📂] │
 └──────────────┴───────────────────────────────────────────────────────┘
-  A live stream shows "Clip the last [ 1 ] minutes" instead of the Clip
-  Range.
+  On a live stream START and END are fields to type in, with − and +, and
+  "Clip the last [ 1 ] minutes" is under them.
 ```
 
 - **Starting.** Cliptera opens on a loading screen while it checks the media
@@ -162,11 +177,13 @@ see [Settings](#settings). Only these are kept between starts.
 
 - **Modes.** The sidebar navigation and the top tabs both show and set a
   single `mode` in `AppState`, so the two can't disagree.
-- **Clip Range** is the main control, two short rows under the picture: its
-  buttons and the clip's length, then the track between START and END, each
-  shown to the millisecond. Drag a handle, click the track, or press **Start
-  here** / **End here** (I / O) to move the start or the end to the playhead. A live source has no
-  fixed end, so it has no Clip Range and is clipped by typed minutes instead.
+- **Clip Range** is the main control, two short rows under the picture:
+  **Play clip** and the clip's length, then the track between START and END, each
+  shown to the millisecond. Click the track to see that moment: the time under
+  the pointer is shown, and a mark is where the picture is. That never changes
+  the clip; drag a handle, or press I or O to move the start or the
+  end to the mark. A live stream's is its broadcast so
+  far; on 9:16 a live stream has none.
 - **Each page has its own source.** A file or link opened on Clip, Record, 9:16
   or Convey stays on that page and is not shown on the others; it is there,
   where it was left, when its page is shown again. Download and Settings show no
@@ -205,8 +222,8 @@ see [Settings](#settings). Only these are kept between starts.
   Ctrl+B toggles the sidebar, F11 is full screen. Wherever a video plays (every
   page but Edit, which has keys of its own): Space plays or pauses, the arrows
   seek 5 s (with Shift 1 s), M mutes. On Clip and 9:16, where there is a Clip
-  Range (a video or a file, not a live stream), I is **Start here**, O **End
-  here** and P **Play clip**. The letters are keys: with an Arabic keyboard
+  Range (on 9:16 not for a live stream), I starts the clip
+  here, O ends it here and P plays it. The letters are keys: with an Arabic keyboard
   layout the same keys work (I where it writes ه, Ctrl+Z where it writes ئ).
   Moving the window left or right uses the
   desktop's own shortcut (Super+Left / Super+Right on GNOME, Win+Left /

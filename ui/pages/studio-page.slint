@@ -579,6 +579,7 @@ export component StudioPage inherits VerticalLayout {
 
     SourceHeader {
         horizontal-stretch: 1;
+        cache-rendering-hint: true;
         title: "9:16";
         subtitle: @tr("Pick the webcams in a live stream or a video, arrange them with the gameplay, and save a vertical clip.");
     }
@@ -602,6 +603,7 @@ export component StudioPage inherits VerticalLayout {
             HorizontalLayout {
                 height: 30px;
                 spacing: 6px;
+                cache-rendering-hint: true;
 
                 for cam[i] in UiState.studio-cams: VerticalLayout {
                     alignment: center;
@@ -645,7 +647,7 @@ export component StudioPage inherits VerticalLayout {
                 height: root.picture-height;
             }
 
-            if UiState.playback.loaded: Transport { }
+            if UiState.playback.loaded: Transport { cache-rendering-hint: true; }
 
             if root.notes: HorizontalLayout {
                 height: 30px;
@@ -669,6 +671,7 @@ export component StudioPage inherits VerticalLayout {
             if !root.fixed: HorizontalLayout {
                 spacing: 8px;
                 height: 34px;
+                cache-rendering-hint: true;
 
                 StepTitle {
                     number: 3;
@@ -732,5 +735,5 @@ export component StudioPage inherits VerticalLayout {
         }
     }
 
-    if root.fixed: ClipRange { }
+    if root.fixed: ClipRange { cache-rendering-hint: true; }
 }

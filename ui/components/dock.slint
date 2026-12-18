@@ -41,7 +41,6 @@ export component ProgressLine inherits Rectangle {
 
 component ClipActions inherits HorizontalLayout {
     spacing: 8px;
-    // A live stream is saved from the minutes box on the page.
     if UiState.timeline.live && UiState.live-clip-saving: ToneButton {
         text: UiState.live-cancelling ? @tr("Cancelling…") : @tr("Cancel export");
         icon: Icons.close;
@@ -49,11 +48,11 @@ component ClipActions inherits HorizontalLayout {
         button-style: ButtonStyle.outline;
         clicked => { UiState.cancel-live-clip(); }
     }
-    if !UiState.timeline.live: ToneButton {
+    if !(UiState.timeline.live && UiState.live-clip-saving): ToneButton {
         text: @tr("Start Clip");
         icon: Icons.play;
         tone: Theme.start;
-        enabled: UiState.render.can-start;
+        enabled: UiState.timeline.live ? UiState.timeline.has-selection : UiState.render.can-start;
         clicked => { UiState.start-clip(); }
     }
     if !UiState.timeline.live: ToneButton {

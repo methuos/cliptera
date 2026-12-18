@@ -268,6 +268,7 @@ fn clip_workspace_interactions() {
             button: PointerEventButton::Left,
         });
     assert!(dragged.borrow().is_some_and(|n| n > 0.2 && n < 0.8));
+    track_interactions(&window);
 
     // Record stop/save and cancellation are distinct user intents.
     show(&ui, AppModeKind::Record);
@@ -734,9 +735,110 @@ fn press(window: &AppWindow, key: slint::platform::Key) {
         .dispatch_event(WindowEvent::KeyReleased { text });
 }
 
+/// A press on the Clip Range's track shows that moment and leaves the clip as
+/// it is; only a handle that is dragged changes it.
+fn track_interactions(window: &AppWindow) {
+    let ui = window.global::<UiState>();
+    let log: Rc<RefCell<Vec<(&str, f32)>>> = Rc::default();
+    let seen = log.clone();
+    ui.on_seek_timeline(move |at| seen.borrow_mut().push(("see", at)));
+    let seen = log.clone();
+    ui.on_set_selection_start(move |at| seen.borrow_mut().push(("start", at)));
+    let seen = log.clone();
+    ui.on_set_selection_end(move |at| seen.borrow_mut().push(("end", at)));
+    let seen = log.clone();
+    ui.on_show_selection_end(move || seen.borrow_mut().push(("see the end", 0.0)));
+    ui.on_timeline_time(|at| format!("time {:.0}", at * 100.0).into());
+    let middle = |label: &str| {
+        let handle = find(window, label, AccessibleRole::Slider);
+        let (at, size) = (handle.absolute_position(), handle.size());
+        slint::LogicalPosition::new(at.x + size.width / 2.0, at.y + size.height / 2.0)
+    };
+    // At 0.2 and 0.8 of the track.
+    let (start, end) = (middle("Clip start"), middle("Clip end"));
+    let at = |fraction: f32| {
+        let x = start.x + (end.x - start.x) * (fraction - 0.2) / 0.6;
+        slint::LogicalPosition::new(x, start.y)
+    };
+    let button = PointerEventButton::Left;
+    let send = |event| window.window().dispatch_event(event);
+    let close = |got: f32, want: f32| assert!((got - want).abs() < 0.005, "{got}, not {want}");
+
+    // The time under the pointer is shown before anything is pressed.
+    send(WindowEvent::PointerMoved { position: at(0.4) });
+    find(window, "time 40", AccessibleRole::Text);
+    assert!(log.borrow().is_empty());
+
+    // Pressed in the middle, it shows the middle, at once.
+    send(WindowEvent::PointerMoved { position: at(0.5) });
+    send(WindowEvent::PointerPressed {
+        position: at(0.5),
+        button,
+    });
+    let pressed = log.borrow_mut().split_off(0);
+    assert_eq!(pressed.len(), 1, "{pressed:?}");
+    assert_eq!(pressed[0].0, "see");
+    close(pressed[0].1, 0.5);
+    // Moved on before letting go, it shows where it was let go.
+    send(WindowEvent::PointerMoved { position: at(0.7) });
+    find(window, "time 70", AccessibleRole::Text);
+    send(WindowEvent::PointerReleased {
+        position: at(0.7),
+        button,
+    });
+    let released = log.borrow_mut().split_off(0);
+    assert_eq!(released.len(), 1, "{released:?}");
+    assert_eq!(released[0].0, "see");
+    close(released[0].1, 0.7);
+
+    // A handle that is only pressed stays too.
+    send(WindowEvent::PointerMoved { position: at(0.8) });
+    send(WindowEvent::PointerPressed {
+        position: at(0.8),
+        button,
+    });
+    send(WindowEvent::PointerReleased {
+        position: at(0.8),
+        button,
+    });
+    let pressed = log.borrow_mut().split_off(0);
+    assert_eq!(pressed.len(), 1, "{pressed:?}");
+    assert_eq!(pressed[0].0, "see");
+
+    // Taken beside its middle, a handle moves with the pointer, without a jump,
+    // and then the picture there is shown.
+    let grip = 5.0;
+    let beside = |fraction: f32| {
+        let place = at(fraction);
+        slint::LogicalPosition::new(place.x + grip, place.y)
+    };
+    send(WindowEvent::PointerMoved {
+        position: beside(0.8),
+    });
+    send(WindowEvent::PointerPressed {
+        position: beside(0.8),
+        button,
+    });
+    send(WindowEvent::PointerMoved {
+        position: beside(0.6),
+    });
+    send(WindowEvent::PointerReleased {
+        position: beside(0.6),
+        button,
+    });
+    let moved = log.borrow_mut().split_off(0);
+    assert!(moved.len() >= 2, "{moved:?}");
+    assert_eq!(moved.last().unwrap().0, "see the end");
+    for (what, fraction) in &moved[..moved.len() - 1] {
+        assert_eq!(*what, "end");
+        close(*fraction, 0.6);
+    }
+    send(WindowEvent::PointerExited);
+}
+
 /// Every key in the shortcuts list does what the list says, on the pages it
 /// names: the player's wherever a video plays but Edit, the Clip Range's on
-/// Clip and 9:16 unless the stream is live, Edit's own on Edit, and none in
+/// Clip, and on 9:16 unless the stream is live, Edit's own on Edit, and none in
 /// Settings.
 fn shortcut_interactions(window: &AppWindow) {
     use cliptera::ui::SourceStateKind;
@@ -822,11 +924,14 @@ fn shortcut_interactions(window: &AppWindow) {
         ["seek -5", "seek 5", "seek -1", "seek 1"]
     );
 
-    // A live stream has no Clip Range: I, O and P do nothing there.
+    // A live stream's Clip Range is only on Clip: I, O and P do nothing on
+    // 9:16.
     live(true);
-    for page in [AppModeKind::Clip, AppModeKind::Studio] {
-        assert_eq!(keys(page, "iop "), ["play"], "{page:?}");
-    }
+    assert_eq!(keys(AppModeKind::Studio, "iop "), ["play"]);
+    assert_eq!(
+        keys(AppModeKind::Clip, "iop "),
+        ["start here", "end here", "play clip", "play"]
+    );
     live(false);
 
     // Nothing plays: the player's keys wait for it.

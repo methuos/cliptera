@@ -9,6 +9,7 @@ pub mod encoder;
 pub mod ffmpeg;
 pub mod ffprobe;
 pub mod fonts;
+mod local_http;
 pub mod logging;
 pub mod mpv;
 pub mod process;

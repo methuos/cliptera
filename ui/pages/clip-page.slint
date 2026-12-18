@@ -1,5 +1,5 @@
-// Clip mode: the source to watch, the clip range (or, on a live stream, the
-// minutes to clip) and the output name. Its buttons are in the dock.
+// Clip mode: the source to watch, the clip range, on a live stream also the
+// minutes to clip, and the output name. Its buttons are in the dock.
 
 import { SourceHeader } from "../components/source-section.slint";
 import { ClipCard } from "../components/source-card.slint";
@@ -9,6 +9,8 @@ import { UiState } from "../state.slint";
 import { ClipFields } from "../components/clip-fields.slint";
 
 export component ClipPage inherits VerticalLayout {
+    callback focus-keys();
+
     padding-left: 20px;
     padding-right: 20px;
     padding-top: 12px;
@@ -17,6 +19,7 @@ export component ClipPage inherits VerticalLayout {
 
     SourceHeader {
         vertical-stretch: 0;
+        cache-rendering-hint: true;
         title: @tr("Create New Clip");
         subtitle: @tr("Watch the source while you mark and create clips — local files, VODs and live streams.");
     }
@@ -26,9 +29,16 @@ export component ClipPage inherits VerticalLayout {
         below: 64px;
         ClipFields { vertical-stretch: 0; }
     }
-    // A live stream is clipped by typing how many minutes; a video on its range.
-    if !UiState.timeline.live: ClipRange { vertical-stretch: 0; }
-    if UiState.timeline.live: LiveClipBox { vertical-stretch: 0; }
+    // A live stream's is all of it so far; its end also by so many minutes.
+    ClipRange {
+        vertical-stretch: 0;
+        cache-rendering-hint: true;
+        focus-keys => { root.focus-keys(); }
+    }
+    if UiState.timeline.live: LiveClipBox {
+        vertical-stretch: 0;
+        cache-rendering-hint: true;
+    }
     // Takes what the picture has no use for.
     Rectangle {
         preferred-height: 0px;
