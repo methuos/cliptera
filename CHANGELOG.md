@@ -6,6 +6,8 @@ All notable changes to Cliptera are listed here. The format follows
 
 ## [Unreleased]
 
+## [0.4.0] - 2026-12-23
+
 A page whose picture follows who speaks in a podcast, an Edit with projects and a
 timeline to work on with the mouse, webcams without their background, and clearer
 names.
@@ -478,7 +480,8 @@ The first release of Cliptera, for Windows 10 and 11 (64-bit) and Linux.
   a `.deb` for Ubuntu, Debian and Linux Mint, and a `.tar.gz` for other Linux
   systems.
 
-[Unreleased]: https://github.com/methuos/cliptera/compare/v0.3.3...HEAD
+[Unreleased]: https://github.com/methuos/cliptera/compare/v0.4.0...HEAD
+[0.4.0]: https://github.com/methuos/cliptera/compare/v0.3.3...v0.4.0
 [0.3.3]: https://github.com/methuos/cliptera/compare/v0.3.2...v0.3.3
 [0.3.2]: https://github.com/methuos/cliptera/compare/v0.3.1...v0.3.2
 [0.3.1]: https://github.com/methuos/cliptera/compare/v0.3.0...v0.3.1
