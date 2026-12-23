@@ -9,7 +9,7 @@ jobs:
   linux:
     runs-on: ubuntu-24.04
     # Usually about 20 minutes; a slow package mirror alone has taken 23.
-    timeout-minutes: 60
+    timeout-minutes: 90
     permissions:
       contents: read
       # Build attestations for the packages.
@@ -53,6 +53,9 @@ jobs:
             echo "::error::The .deb must not have the archive's mark"
             exit 1
           fi
+          # Both make saved projects a file type.
+          grep -q '/share/mime/packages/cliptera\.xml$' "$RUNNER_TEMP/archive.txt"
+          grep -q 'usr/share/mime/packages/cliptera\.xml$' "$RUNNER_TEMP/deb.txt"
           # Both carry the licenses of what is built into the program.
           grep -q '/licenses/THIRD-PARTY-LICENSES\.txt$' "$RUNNER_TEMP/archive.txt"
           grep -q 'usr/share/doc/cliptera/THIRD-PARTY-LICENSES\.txt$' "$RUNNER_TEMP/deb.txt"
@@ -189,6 +192,11 @@ jobs:
           $said = (Get-Content version.txt -Raw).Trim()
           if ($run.ExitCode -ne 0 -or $said -ne "cliptera $version") { throw "cliptera --version said '$said' ($($run.ExitCode))" }
 
+          # A double-click on a saved project opens it.
+          $type = (Get-Item 'HKCU:\Software\Classes\.cliptera').GetValue('')
+          $command = (Get-Item "HKCU:\Software\Classes\$type\shell\open\command").GetValue('')
+          if ($command -ne "`"$dir\cliptera.exe`" `"%1`"") { throw "saved projects ($type) open with '$command'" }
+
           # The installer set up the media tools, and the player library loads
           # as Cliptera loads it: with the tool folders first in PATH (layout
           # in managed_tools.rs). They hold the vulkan-1.dll that libmpv
@@ -202,6 +210,14 @@ jobs:
           $run = Start-Process -FilePath "$dir\cliptera.exe" -ArgumentList '--verify-managed-library' -Wait -PassThru -NoNewWindow
           if ($run.ExitCode -ne 0) { throw "the installed mpv library doesn't load ($($run.ExitCode))" }
           Write-Output "Cliptera $version is installed and works."
+      - name: Set up the media tools for a user with an Arabic name
+        run: |
+          # The package manager can't use such a folder as it comes: see
+          # for_any_name in managed_tools.rs.
+          $name = -join ([char[]](0x623, 0x62D, 0x645, 0x62F))
+          $env:CLIPTERA_TOOLS_DIR = "$env:LOCALAPPDATA\$name\tools"
+          $run = Start-Process -FilePath "$env:LOCALAPPDATA\Programs\Cliptera\cliptera.exe" -ArgumentList '--prepare-tools' -Wait -PassThru -NoNewWindow
+          if ($run.ExitCode -ne 0) { throw "the media tools can't be set up there ($($run.ExitCode))" }
       - name: Uninstall
         run: |
           $dir = "$env:LOCALAPPDATA\Programs\Cliptera"
@@ -213,6 +229,9 @@ jobs:
           }
           if (Test-Path "$env:APPDATA\Microsoft\Windows\Start Menu\Programs\Cliptera.lnk") { throw "the Start menu entry is still there" }
           if (Test-Path 'HKCU:\Software\Microsoft\Windows\CurrentVersion\Uninstall\Cliptera') { throw "Settings > Apps still lists Cliptera" }
+          foreach ($key in '.cliptera', 'Cliptera.Project') {
+            if (Test-Path "HKCU:\Software\Classes\$key") { throw "saved projects are still a file type ($key)" }
+          }
           # Asked silently, the uninstaller keeps the shared media tools.
           if (-not (Test-Path "$env:LOCALAPPDATA\Cliptera\Cliptera\data\tools")) { throw "the media tools were deleted" }
 

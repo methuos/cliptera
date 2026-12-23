@@ -1,0 +1,431 @@
+// The camera's picture with the faces found in it beside the directed video,
+// both at the playhead, and the transport under them.
+
+import { Theme } from "../theme.slint";
+import { Icon, Icons } from "icons.slint";
+import { IconButton, RunningTime, ToneButton } from "controls.slint";
+import { Tip, WideTip } from "tip.slint";
+import { DirectorUi, DirectorCommand, DirectorFaceView, DirectorPaneView } from "../director-state.slint";
+
+component FaceBox inherits Rectangle {
+    in property <DirectorFaceView> face;
+    border-width: root.face.speaks ? 3px : 1px;
+    border-color: root.face.known ? root.face.tone : #ffffffb0;
+    border-radius: 4px;
+    accessible-role: image;
+    accessible-label: root.face.speaks ? @tr("{} speaks", root.face.label) : root.face.label;
+    if root.face.label != "": Rectangle {
+        x: 0;
+        // Under the face where there is no room over it.
+        y: root.y < 20px ? root.height + 2px : -19px;
+        width: name.preferred-width + (root.face.speaks ? 26px : 12px);
+        height: 17px;
+        border-radius: 4px;
+        background: root.face.known ? root.face.tone : #000000b0;
+        name := Text {
+            x: 6px;
+            text: root.face.label;
+            color: #ffffff;
+            font-size: Theme.font-xs;
+            font-weight: 700;
+        }
+        if root.face.speaks: Icon {
+            x: parent.width - 17px;
+            source: Icons.volume;
+            tint: #ffffff;
+            size: 12px;
+        }
+    }
+}
+
+// What of the camera's picture is shown. Dragged, it moves; its corner
+// dragged, it grows or shrinks.
+component FrameBox inherits Rectangle {
+    in property <length> stage-width;
+    in property <length> stage-height;
+    in property <bool> movable;
+    callback focus-keys();
+
+    // While dragged: where it was taken.
+    property <length> from-x;
+    property <length> from-y;
+    property <length> was-x;
+    property <length> was-y;
+    property <length> was-height;
+    property <bool> going;
+    property <float> shape: self.width / max(self.height, 1px);
+
+    border-width: root.movable ? 2px : 1px;
+    border-color: #ffffff;
+    accessible-role: button;
+    accessible-label: @tr("The frame of the result");
+
+    function report(x: length, y: length, height: length) {
+        DirectorUi.move-frame({
+            x: x / root.stage-width,
+            y: y / root.stage-height,
+            width: height * root.shape / root.stage-width,
+            height: height / root.stage-height,
+        }, root.going);
+        root.going = true;
+    }
+    function take(x: length, y: length) {
+        root.from-x = x;
+        root.from-y = y;
+        root.was-x = root.x;
+        root.was-y = root.y;
+        root.was-height = root.height;
+        root.going = false;
+        root.focus-keys();
+    }
+
+    drag := TouchArea {
+        enabled: root.movable;
+        mouse-cursor: root.movable ? move : default;
+        pointer-event(event) => {
+            if (event.kind == PointerEventKind.down && event.button == PointerEventButton.left) {
+                root.take(self.absolute-position.x + self.mouse-x, self.absolute-position.y + self.mouse-y);
+            }
+        }
+        moved => {
+            if (self.pressed) {
+                root.report(root.was-x + self.absolute-position.x + self.mouse-x - root.from-x,
+                    root.was-y + self.absolute-position.y + self.mouse-y - root.from-y, root.was-height);
+            }
+        }
+    }
+    if root.movable: Rectangle {
+        x: parent.width - 12px;
+        y: parent.height - 12px;
+        width: 16px;
+        height: 16px;
+        border-radius: 8px;
+        background: Theme.fill(Theme.mode-director);
+        border-width: 2px;
+        border-color: #ffffff;
+        accessible-role: slider;
+        accessible-label: @tr("Size of the frame");
+        accessible-value: round(root.height / root.stage-height * 100) + "%";
+        TouchArea {
+            mouse-cursor: nwse-resize;
+            pointer-event(event) => {
+                if (event.kind == PointerEventKind.down && event.button == PointerEventButton.left) {
+                    root.take(self.absolute-position.x + self.mouse-x, self.absolute-position.y + self.mouse-y);
+                }
+            }
+            moved => {
+                if (self.pressed) {
+                    root.report(root.was-x, root.was-y, max(20px,
+                        root.was-height + self.absolute-position.y + self.mouse-y - root.from-y));
+                }
+            }
+        }
+    }
+}
+
+component Title inherits HorizontalLayout {
+    in property <string> text;
+    in property <string> detail;
+    height: 18px;
+    spacing: 8px;
+    Text {
+        text: root.text;
+        color: Theme.text;
+        font-size: Theme.font-sm;
+        font-weight: 700;
+        vertical-alignment: center;
+    }
+    Text {
+        text: root.detail;
+        color: Theme.text-muted;
+        font-size: Theme.font-xs;
+        vertical-alignment: center;
+        horizontal-alignment: left;
+        horizontal-stretch: 1;
+        min-width: 0px;
+        overflow: elide;
+        if root.detail != "": Tooltip { WideTip { text: root.detail; } }
+    }
+}
+
+// Between the two pictures: dragged, one grows and the other shrinks.
+component Divider inherits Rectangle {
+    in property <length> across;
+    accessible-role: slider;
+    accessible-label: @tr("How large the original is beside the result");
+    accessible-value: round(DirectorUi.split * 100) + "%";
+    accessible-value-minimum: 20;
+    accessible-value-maximum: 80;
+    accessible-action-increment => { DirectorUi.split = min(0.8, DirectorUi.split + 0.05); }
+    accessible-action-decrement => { DirectorUi.split = max(0.2, DirectorUi.split - 0.05); }
+    Rectangle {
+        width: 4px;
+        height: min(44px, parent.height / 3);
+        border-radius: 2px;
+        background: touch.has-hover || touch.pressed ? Theme.mode-director : Theme.border-strong;
+    }
+    touch := TouchArea {
+        property <length> held;
+        property <float> was;
+        mouse-cursor: ew-resize;
+        double-clicked => { DirectorUi.split = 0.6; }
+        pointer-event(event) => {
+            if (event.kind == PointerEventKind.down) {
+                self.held = self.absolute-position.x + self.mouse-x;
+                self.was = DirectorUi.split;
+            }
+        }
+        moved => {
+            if (self.pressed) {
+                DirectorUi.split = clamp(self.was
+                    + (self.absolute-position.x + self.mouse-x - self.held) / max(1px, root.across), 0.2, 0.8);
+            }
+        }
+    }
+    Tooltip { Tip { text: @tr("Drag to resize; double-click for the usual size"); } }
+}
+
+export component DirectorPreview inherits VerticalLayout {
+    callback focus-keys();
+    // Under each other where the window is too narrow for both.
+    in property <bool> stacked;
+    spacing: 6px;
+
+    area := Rectangle {
+        // Under each other where there is too little room for both.
+        property <bool> narrow: self.width < 400px;
+        property <length> gap: 12px;
+        property <length> room: self.width - self.gap;
+        property <length> first: self.narrow ? self.width
+            : clamp(self.room * DirectorUi.split, 180px, max(180px, self.room - 120px));
+        property <length> upper: self.narrow ? (self.height - 8px) / 2 : self.height;
+        vertical-stretch: 1;
+        min-width: 312px;
+        min-height: self.narrow ? 380px : 172px;
+        VerticalLayout {
+            x: 0;
+            y: 0;
+            width: area.first;
+            height: area.upper;
+            spacing: 4px;
+            Title { text: @tr("Original"); detail: DirectorUi.now-camera; }
+            stage := Rectangle {
+                vertical-stretch: 1;
+                min-height: 150px;
+                min-width: 180px;
+                background: Theme.player-bg;
+                border-radius: Theme.radius;
+                border-width: 1px;
+                border-color: Theme.border;
+                clip: true;
+
+                canvas := Rectangle {
+                    width: min(stage.width, stage.height * DirectorUi.frame-aspect);
+                    height: self.width / DirectorUi.frame-aspect;
+                    if DirectorUi.has-frame: Image {
+                        width: 100%;
+                        height: 100%;
+                        source: DirectorUi.frame;
+                        image-fit: fill;
+                    }
+                    TouchArea {
+                        mouse-cursor: pointer;
+                        clicked => {
+                            root.focus-keys();
+                            DirectorUi.do(DirectorCommand.play);
+                        }
+                    }
+                    if DirectorUi.has-frame: Rectangle {
+                        for face in DirectorUi.faces: FaceBox {
+                            face: face;
+                            x: face.x * parent.width;
+                            y: face.y * parent.height;
+                            width: face.width * parent.width;
+                            height: face.height * parent.height;
+                        }
+                        for pane in DirectorUi.panes: FrameBox {
+                            x: pane.crop.x * parent.width;
+                            y: pane.crop.y * parent.height;
+                            width: pane.crop.width * parent.width;
+                            height: pane.crop.height * parent.height;
+                            stage-width: parent.width;
+                            stage-height: parent.height;
+                            visible: !DirectorUi.blurred;
+                            movable: DirectorUi.can-edit && DirectorUi.shot.here && DirectorUi.shot.one-frame;
+                            focus-keys => { root.focus-keys(); }
+                        }
+                    }
+                }
+                if DirectorUi.preview-text != "": VerticalLayout {
+                    width: parent.width - 24px;
+                    alignment: center;
+                    spacing: 10px;
+                    Text {
+                        text: DirectorUi.preview-text;
+                        color: #ffffffc0;
+                        font-size: Theme.font-sm;
+                        horizontal-alignment: center;
+                        wrap: word-wrap;
+                    }
+                    if DirectorUi.cameras.length == 0 && !DirectorUi.reading: HorizontalLayout {
+                        alignment: center;
+                        ToneButton {
+                            text: @tr("Open file");
+                            accessible-label: @tr("Open a podcast");
+                            icon: Icons.folder;
+                            tone: Theme.mode-director;
+                            clicked => { DirectorUi.do(DirectorCommand.add-video); }
+                        }
+                    }
+                }
+            }
+        }
+        if !area.narrow: Divider {
+            x: area.first;
+            width: area.gap;
+            height: 100%;
+            across: area.room;
+        }
+        VerticalLayout {
+            x: area.narrow ? 0px : area.first + area.gap;
+            y: area.narrow ? area.upper + 8px : 0px;
+            width: area.narrow ? area.width : max(0px, area.room - area.first);
+            height: area.upper;
+            spacing: 4px;
+            Title { text: @tr("Result"); detail: DirectorUi.now-shown; }
+            result := Rectangle {
+                vertical-stretch: 1;
+                min-height: 150px;
+                min-width: 110px;
+                clip: true;
+                video := Rectangle {
+                    width: min(result.width, result.height * DirectorUi.aspect);
+                    height: self.width / DirectorUi.aspect;
+                    background: Theme.player-bg;
+                    border-radius: Theme.radius-sm;
+                    clip: true;
+                    if DirectorUi.has-frame && DirectorUi.blurred: Image {
+                        width: 100%;
+                        height: 100%;
+                        source: DirectorUi.backdrop;
+                        image-fit: cover;
+                        image-rendering: smooth;
+                    }
+                    if DirectorUi.has-frame: Rectangle {
+                        for pane in DirectorUi.panes: Rectangle {
+                            x: pane.place.x * parent.width;
+                            y: pane.place.y * parent.height;
+                            width: pane.place.width * parent.width;
+                            height: pane.place.height * parent.height;
+                            clip: true;
+                            Image {
+                                width: parent.width / max(pane.crop.width, 0.001);
+                                height: parent.height / max(pane.crop.height, 0.001);
+                                x: -pane.crop.x * self.width;
+                                y: -pane.crop.y * self.height;
+                                source: DirectorUi.frame;
+                                image-fit: fill;
+                            }
+                        }
+                    }
+                }
+            }
+        }
+    }
+
+    // Who speaks, how the shot began, and what of the picture is in it. Placed
+    // by hand: it changes while it plays, and the page isn't laid out again
+    // for it.
+    Rectangle {
+        height: 18px;
+        HorizontalLayout {
+            x: 0px;
+            y: 0px;
+            width: 100%;
+            height: 100%;
+            spacing: 12px;
+            Text {
+                text: DirectorUi.now-speaks;
+                color: Theme.text-muted;
+                font-size: Theme.font-xs;
+                vertical-alignment: center;
+                horizontal-alignment: left;
+                horizontal-stretch: 1;
+                min-width: 0px;
+                overflow: elide;
+            }
+            Text {
+                text: DirectorUi.now-change;
+                color: Theme.text-muted;
+                font-size: Theme.font-xs;
+                vertical-alignment: center;
+                horizontal-alignment: right;
+                min-width: 0px;
+                overflow: elide;
+            }
+            Text {
+                text: DirectorUi.now-crop;
+                color: Theme.text-faint;
+                font-size: Theme.font-xs;
+                vertical-alignment: center;
+                horizontal-alignment: right;
+                min-width: 0px;
+                overflow: elide;
+            }
+        }
+    }
+
+    HorizontalLayout {
+        height: 28px;
+        spacing: 4px;
+        if !root.stacked: IconButton {
+            size: 28px;
+            icon: DirectorUi.setup-open ? Icons.left-close : Icons.left-open;
+            label: DirectorUi.setup-open ? @tr("Hide setup") : @tr("Show setup");
+            clicked => { DirectorUi.setup-open = !DirectorUi.setup-open; }
+        }
+        Rectangle { horizontal-stretch: 1; }
+        IconButton {
+            size: 28px;
+            icon: Icons.left;
+            label: @tr("Shot before (Shift+Left)");
+            enabled: DirectorUi.shots.length > 0;
+            clicked => { DirectorUi.do(DirectorCommand.shot-back); }
+        }
+        IconButton {
+            size: 28px;
+            icon: DirectorUi.playing ? Icons.pause : Icons.play;
+            label: DirectorUi.playing ? @tr("Pause (Space)") : @tr("Play (Space)");
+            enabled: DirectorUi.total > 0;
+            clicked => {
+                root.focus-keys();
+                DirectorUi.do(DirectorCommand.play);
+            }
+        }
+        IconButton {
+            size: 28px;
+            icon: Icons.right;
+            label: @tr("Next shot (Shift+Right)");
+            enabled: DirectorUi.shots.length > 0;
+            clicked => { DirectorUi.do(DirectorCommand.shot-forward); }
+        }
+        IconButton {
+            size: 28px;
+            icon: DirectorUi.muted ? Icons.muted : Icons.volume;
+            label: DirectorUi.muted ? @tr("Unmute (M)") : @tr("Mute (M)");
+            clicked => { DirectorUi.do(DirectorCommand.mute); }
+        }
+        RunningTime {
+            text: DirectorUi.clock-text + " / " + DirectorUi.length-text;
+            text-color: Theme.text-muted;
+            font-size: Theme.font-sm;
+        }
+        Rectangle { horizontal-stretch: 1; }
+        if !root.stacked: IconButton {
+            size: 28px;
+            icon: DirectorUi.results-open ? Icons.right-close : Icons.right-open;
+            label: DirectorUi.results-open ? @tr("Hide results") : @tr("Show results");
+            clicked => { DirectorUi.results-open = !DirectorUi.results-open; }
+        }
+    }
+}

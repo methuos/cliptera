@@ -3,7 +3,7 @@
 import { Theme } from "../theme.slint";
 import { Icon } from "icons.slint";
 import { Tip } from "tip.slint";
-import { FieldLabel } from "controls.slint";
+import { FieldLabel, InputField } from "controls.slint";
 import { EditUi, EditCommand, EditChoice, EditNumber } from "../edit-state.slint";
 
 // A borderless icon button with an optional label, for toolbars.
@@ -23,10 +23,22 @@ export component ToolButton inherits Rectangle {
     accessible-role: button;
     accessible-label: label;
     accessible-enabled: enabled;
+    accessible-action-default => {
+        if (root.enabled) {
+            EditUi.keys-back += 1;
+            root.clicked();
+        }
+    }
 
     touch := TouchArea {
         enabled: root.enabled;
         mouse-cursor: root.enabled ? pointer : default;
+        // What is typed in a field is kept before the button does its work.
+        pointer-event(event) => {
+            if (event.kind == PointerEventKind.down) {
+                EditUi.keys-back += 1;
+            }
+        }
         clicked => { root.clicked(); }
     }
     content := HorizontalLayout {
@@ -58,6 +70,9 @@ export component EditSlider inherits VerticalLayout {
     in property <string> unit: "%";
     // A drag snaps to the neutral value when this near, as a share of the bar.
     in property <EditNumber> number;
+    // The value chosen: by default it sets `number`.
+    callback chosen(float);
+    chosen(value) => { EditUi.set-number(self.number, value); }
 
     property <float> draft;
     property <float> shown: area.pressed ? self.draft : self.value;
@@ -69,6 +84,10 @@ export component EditSlider inherits VerticalLayout {
             return root.neutral;
         }
         return root.low + clamp(x / width, 0, 1) * (root.high - root.low);
+    }
+    // By a share of the bar.
+    function step(share: float) {
+        root.chosen(clamp(root.value + share * (root.high - root.low), root.low, root.high));
     }
 
     spacing: 1px;
@@ -86,6 +105,8 @@ export component EditSlider inherits VerticalLayout {
         accessible-role: slider;
         accessible-label: root.label;
         accessible-value: round(root.shown * root.scale * 100) / 100 + root.unit;
+        accessible-action-increment => { root.step(0.05); }
+        accessible-action-decrement => { root.step(-0.05); }
         Rectangle {
             y: (parent.height - self.height) / 2;
             height: 4px;
@@ -114,10 +135,13 @@ export component EditSlider inherits VerticalLayout {
                 }
             }
             moved => { root.draft = root.at(self.mouse-x, self.width); }
-            double-clicked => { EditUi.set-number(root.number, root.neutral); }
+            double-clicked => { root.chosen(root.neutral); }
             pointer-event(event) => {
+                if (event.kind == PointerEventKind.down) {
+                    EditUi.keys-back += 1;
+                }
                 if (event.kind == PointerEventKind.up && event.button == PointerEventButton.left) {
-                    EditUi.set-number(root.number, root.at(self.mouse-x, self.width));
+                    root.chosen(root.at(self.mouse-x, self.width));
                 }
             }
         }
@@ -134,6 +158,10 @@ export component Chips inherits VerticalLayout {
     property <length> gap: 4px;
     property <length> cell: (area.width - (root.columns - 1) * root.gap) / root.columns;
     property <int> rows: ceil(root.options.length / root.columns);
+    function choose(option: int) {
+        EditUi.keys-back += 1;
+        EditUi.set-choice(self.choice, option);
+    }
 
     spacing: 3px;
     FieldLabel { text: root.label; }
@@ -152,9 +180,10 @@ export component Chips inherits VerticalLayout {
             accessible-role: radio-button;
             accessible-label: option;
             accessible-checked: i == root.selected;
+            accessible-action-default => { root.choose(i); }
             touch := TouchArea {
                 mouse-cursor: pointer;
-                clicked => { EditUi.set-choice(root.choice, i); }
+                clicked => { root.choose(i); }
             }
             Text {
                 text: option;
@@ -173,4 +202,96 @@ export component Chips inherits VerticalLayout {
 export component Command inherits ToolButton {
     in property <EditCommand> command;
     clicked => { EditUi.do(self.command); }
+}
+
+// A short label, a field to type a number or a time in, and its unit. What
+// is typed is kept on Enter, which gives the keys back to the page, or when
+// the field is left; Esc leaves it as it was. What can't be read is marked,
+// and changes nothing.
+export component NumberField inherits HorizontalLayout {
+    in property <string> label;
+    // Said by screen readers, when the label is only a letter.
+    in property <string> name: self.label;
+    in property <string> value;
+    in property <string> unit;
+    in property <bool> enabled: true;
+    in property <length> label-width: 14px;
+    // What it belongs to: typed for one item, it is never given to another.
+    in property <int> owner;
+    // Whether what is typed can be read.
+    pure callback reads(string) -> bool;
+    reads(_) => { true }
+    callback commit(string);
+
+    property <bool> focused: field.has-focus;
+    property <int> typed-for;
+    function settle() {
+        if (field.text != self.value && self.typed-for == self.owner && root.reads(field.text)) {
+            root.commit(field.text);
+        }
+        field.text = self.value;
+    }
+    changed value => {
+        if (!field.has-focus) {
+            field.text = self.value;
+        }
+    }
+    changed focused => {
+        if (self.focused) {
+            self.typed-for = self.owner;
+        } else {
+            self.settle();
+        }
+    }
+
+    spacing: 5px;
+    if root.label != "": FieldLabel {
+        text: root.label;
+        width: root.label-width;
+        vertical-alignment: center;
+    }
+    field := InputField {
+        horizontal-stretch: 1;
+        min-width: 44px;
+        field-height: 28px;
+        mono: true;
+        enabled: root.enabled;
+        invalid: self.has-focus && self.text != root.value && !root.reads(self.text);
+        accessible-label: root.name;
+        init => { self.text = root.value; }
+        accepted => {
+            root.settle();
+            EditUi.keys-back += 1;
+        }
+        cancellable: true;
+        cancelled => {
+            self.text = root.value;
+            EditUi.keys-back += 1;
+        }
+    }
+    if root.unit != "": Text {
+        text: root.unit;
+        color: Theme.text-faint;
+        font-size: Theme.font-xs;
+        vertical-alignment: center;
+    }
+}
+
+// The name of a group of settings in the inspector.
+export component Section inherits HorizontalLayout {
+    in property <string> text;
+    padding-top: 4px;
+    spacing: 6px;
+    Text {
+        text: root.text;
+        color: Theme.text-faint;
+        font-size: Theme.font-xs;
+        font-weight: 700;
+        vertical-alignment: center;
+    }
+    VerticalLayout {
+        alignment: center;
+        horizontal-stretch: 1;
+        Rectangle { height: 1px; background: Theme.border; }
+    }
 }

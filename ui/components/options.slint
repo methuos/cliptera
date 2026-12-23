@@ -64,7 +64,7 @@ export component RenderModeChoices inherits VerticalLayout {
         if !root.stacked: FieldLabel { text: @tr("Cut"); vertical-alignment: center; }
         Segmented {
             accessible-label: @tr("Render mode");
-            options: [@tr("Auto"), @tr("Fast Copy"), @tr("Accurate")];
+            options: [@tr("Auto"), @tr("Fast copy"), @tr("Accurate")];
             segment-width: 70px;
             selected: UiState.render-mode == RenderModeChoice.auto ? 0
                 : UiState.render-mode == RenderModeChoice.stream-copy ? 1 : 2;

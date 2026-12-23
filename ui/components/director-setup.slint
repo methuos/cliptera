@@ -1,0 +1,375 @@
+// Speaker View's left side: the cameras, how the video is directed, and the
+// analysis.
+
+import { ScrollView } from "std-widgets.slint";
+import { Theme } from "../theme.slint";
+import { Panel } from "panel.slint";
+import { Icon, Icons } from "icons.slint";
+import { Segmented } from "segmented.slint";
+import { ProgressLine } from "dock.slint";
+import { ButtonStyle, CheckRow, FieldLabel, IconButton, SectionLabel, ToneButton } from "controls.slint";
+import { DisclosureHead, HeldField, HeldList } from "director-controls.slint";
+import { WideTip } from "tip.slint";
+import { DirectorUi, DirectorCommand, DirectorChoice, DirectorCameraView, DirectorStageView } from "../director-state.slint";
+
+component CameraCard inherits Rectangle {
+    in property <DirectorCameraView> camera;
+    in property <bool> several;
+
+    border-radius: Theme.radius-sm;
+    border-width: 1px;
+    border-color: root.camera.asks ? Theme.warning : Theme.border;
+    background: Theme.surface-sunken;
+
+    VerticalLayout {
+        padding: 8px;
+        spacing: 5px;
+        HorizontalLayout {
+            spacing: 6px;
+            if root.several: Rectangle {
+                width: 20px;
+                height: 20px;
+                border-radius: 10px;
+                background: Theme.fill(Theme.mode-director);
+                Text {
+                    text: root.camera.number;
+                    color: Theme.on-fill(Theme.mode-director);
+                    font-size: Theme.font-xs;
+                    font-weight: 700;
+                }
+            }
+            Text {
+                text: root.camera.name;
+                color: root.camera.missing ? Theme.danger : Theme.text;
+                font-size: Theme.font-sm;
+                font-weight: 600;
+                vertical-alignment: center;
+                horizontal-alignment: left;
+                horizontal-stretch: 1;
+                min-width: 0px;
+                overflow: elide;
+                // The whole name, where it is cut off here.
+                Tooltip { WideTip { text: root.camera.name; } }
+            }
+            IconButton {
+                icon: Icons.trash;
+                label: @tr("Remove ") + root.camera.name;
+                size: 24px;
+                enabled: !DirectorUi.analyzing && !DirectorUi.rendering;
+                clicked => { DirectorUi.remove-camera(root.camera.id); }
+            }
+        }
+        Text {
+            text: root.camera.missing ? @tr("File not found") : root.camera.detail;
+            color: Theme.text-faint;
+            font-size: Theme.font-xs;
+            horizontal-alignment: left;
+            overflow: elide;
+        }
+        if root.several: Text {
+            text: root.camera.note;
+            color: root.camera.asks ? Theme.warning : root.camera.good ? Theme.success : Theme.text-muted;
+            font-size: Theme.font-xs;
+            horizontal-alignment: left;
+            wrap: word-wrap;
+        }
+        if root.several && !root.camera.master: HorizontalLayout {
+            spacing: 6px;
+            FieldLabel { text: @tr("Starts at"); vertical-alignment: center; }
+            HeldField {
+                width: 86px;
+                field-height: 26px;
+                mono: true;
+                value: root.camera.start;
+                invalid: root.camera.asks;
+                enabled: !DirectorUi.analyzing && !DirectorUi.rendering;
+                accessible-label: @tr("When camera {} starts, in seconds", root.camera.number);
+                picked(text) => { DirectorUi.set-start(root.camera.id, text); }
+            }
+            Text {
+                text: @tr("s of the sound");
+                color: Theme.text-faint;
+                font-size: Theme.font-xs;
+                vertical-alignment: center;
+                overflow: elide;
+            }
+        }
+        if root.several: HorizontalLayout {
+            spacing: 10px;
+            CheckRow {
+                label: @tr("Show");
+                accessible-label: @tr("Show camera {}", root.camera.number);
+                checked: root.camera.enabled;
+                enabled: !DirectorUi.analyzing && !DirectorUi.rendering;
+                toggled(on) => { DirectorUi.enable-camera(root.camera.id, on); }
+            }
+            CheckRow {
+                label: root.camera.silent ? @tr("No sound") : @tr("Use its sound");
+                accessible-label: @tr("Use the sound of camera {}", root.camera.number);
+                checked: root.camera.master;
+                enabled: !root.camera.silent && !root.camera.master && !DirectorUi.analyzing && !DirectorUi.rendering;
+                toggled => { DirectorUi.set-master(root.camera.id); }
+            }
+        }
+        if root.camera.sounds.length > 1: HeldList {
+            accessible-label: @tr("Sound track of camera {}", root.camera.number);
+            enabled: !DirectorUi.analyzing && !DirectorUi.rendering;
+            model: root.camera.sounds;
+            value: root.camera.track;
+            picked(index) => { DirectorUi.set-track(root.camera.id, index); }
+        }
+    }
+}
+
+component StageRow inherits VerticalLayout {
+    in property <DirectorStageView> stage;
+    spacing: 3px;
+    accessible-role: progress-indicator;
+    accessible-label: root.stage.label;
+    accessible-value: root.stage.progress < 0 ? "" : round(root.stage.progress * 100);
+    HorizontalLayout {
+        Text {
+            text: root.stage.label;
+            color: root.stage.begun ? Theme.text : Theme.text-faint;
+            font-size: Theme.font-xs;
+            horizontal-alignment: left;
+            horizontal-stretch: 1;
+            overflow: elide;
+        }
+        if root.stage.begun && root.stage.progress >= 0: Text {
+            text: round(root.stage.progress * 100) + "%";
+            color: Theme.text-muted;
+            font-size: Theme.font-xs;
+            font-family: Theme.mono-family;
+        }
+    }
+    if root.stage.begun: ProgressLine { progress: root.stage.progress; tone: Theme.mode-director; }
+    if !root.stage.begun: Rectangle { height: 3px; background: Theme.track; }
+}
+
+component Help inherits Text {
+    color: Theme.text-faint;
+    font-size: Theme.font-xs;
+    horizontal-alignment: left;
+    wrap: word-wrap;
+}
+
+component Choice inherits VerticalLayout {
+    in property <string> label;
+    // What the chosen one does.
+    in property <string> help;
+    in property <[string]> options;
+    in property <int> selected;
+    in property <DirectorChoice> choice;
+    in property <length> segment: 52px;
+    spacing: 3px;
+    FieldLabel { text: root.label; }
+    HorizontalLayout {
+        alignment: start;
+        Segmented {
+            accessible-label: root.label;
+            options: root.options;
+            selected: root.selected;
+            segment-width: root.segment;
+            enabled: !DirectorUi.analyzing && !DirectorUi.rendering;
+            activated(index) => { DirectorUi.choose(root.choice, index); }
+        }
+    }
+    if root.help != "": Help { text: root.help; }
+}
+
+component Switch inherits CheckRow {
+    in property <DirectorChoice> choice;
+    enabled: !DirectorUi.analyzing && !DirectorUi.rendering;
+    toggled(on) => { DirectorUi.choose(self.choice, on ? 1 : 0); }
+}
+
+export component DirectorSetup inherits Panel {
+    // As tall as what it holds, where the page scrolls instead.
+    in property <bool> stacked;
+    min-height: self.stacked ? content.preferred-height + actions.preferred-height : 0px;
+
+    VerticalLayout {
+        scroll := ScrollView {
+            vertical-stretch: 1;
+            min-height: 0px;
+            content-width: self.visible-width;
+            content-height: max(self.visible-height, content.preferred-height);
+            horizontal-scrollbar-policy: always-off;
+
+            content := VerticalLayout {
+                width: scroll.content-width;
+                alignment: start;
+                padding: 12px;
+                spacing: 10px;
+
+                SectionLabel { text: @tr("RECORDING"); }
+                HorizontalLayout {
+                    alignment: start;
+                    Segmented {
+                        accessible-label: @tr("How many cameras filmed");
+                        options: [@tr("One camera"), @tr("Several cameras")];
+                        selected: DirectorUi.several ? 1 : 0;
+                        segment-width: 90px;
+                        enabled: !DirectorUi.analyzing && !DirectorUi.rendering;
+                        activated(index) => { DirectorUi.set-several(index == 1); }
+                    }
+                }
+                Help {
+                    text: DirectorUi.several
+                        ? @tr("Add one file for each camera. They are lined up by their sound; the one with the best sound gives it to the whole video.")
+                        : @tr("One video in which everyone is seen.");
+                }
+                for camera in DirectorUi.cameras: CameraCard {
+                    camera: camera;
+                    several: DirectorUi.several;
+                }
+                ToneButton {
+                    text: DirectorUi.reading ? @tr("Reading video…")
+                        : DirectorUi.several ? @tr("Add camera")
+                        : DirectorUi.cameras.length == 0 ? @tr("Add video") : @tr("Open another video");
+                    icon: Icons.plus;
+                    tone: Theme.mode-director;
+                    button-style: DirectorUi.cameras.length == 0 ? ButtonStyle.filled : ButtonStyle.soft;
+                    button-height: 30px;
+                    enabled: !DirectorUi.analyzing && !DirectorUi.rendering && !DirectorUi.reading;
+                    clicked => { DirectorUi.do(DirectorCommand.add-video); }
+                }
+
+                SectionLabel { text: @tr("SHOTS"); }
+                Switch {
+                    label: @tr("Speaker detection");
+                    sublabel: @tr("The picture follows who speaks");
+                    checked: DirectorUi.options.speakers;
+                    choice: speakers;
+                }
+                Switch {
+                    label: @tr("Auto reframing");
+                    sublabel: @tr("People are framed, and kept in the frame");
+                    checked: DirectorUi.options.reframe;
+                    choice: reframe;
+                }
+                Choice {
+                    label: @tr("Aspect ratio");
+                    options: ["9:16", "4:5", "1:1", "16:9"];
+                    selected: DirectorUi.options.shape;
+                    choice: shape;
+                    segment: 46px;
+                }
+                Choice {
+                    label: @tr("Rhythm");
+                    options: [@tr("Calm"), @tr("Natural"), @tr("Lively")];
+                    selected: DirectorUi.options.rhythm;
+                    choice: rhythm;
+                    help: DirectorUi.options.rhythm == 0 ? @tr("Fewer changes, at least 5 s apart")
+                        : DirectorUi.options.rhythm == 1 ? @tr("Follows the conversation, changes at least 3 s apart")
+                        : @tr("Goes to every speaker, changes at least 1.4 s apart");
+                }
+                Choice {
+                    label: @tr("Framing");
+                    options: [@tr("Near"), @tr("Medium"), @tr("Far")];
+                    selected: DirectorUi.options.framing;
+                    choice: framing;
+                }
+                DisclosureHead { text: @tr("More options"); open <=> DirectorUi.more-open; }
+                if DirectorUi.more-open: VerticalLayout {
+                    spacing: 10px;
+                    Switch {
+                        label: @tr("Smart transitions");
+                        sublabel: @tr("Glides instead of cutting where little changes");
+                        checked: DirectorUi.options.smooth;
+                        choice: smooth;
+                    }
+                    HorizontalLayout {
+                        spacing: 8px;
+                        VerticalLayout {
+                            horizontal-stretch: 1;
+                            spacing: 3px;
+                            FieldLabel { text: @tr("Speakers"); overflow: elide; }
+                            HeldList {
+                                min-width: 60px;
+                                accessible-label: @tr("How many people speak");
+                                enabled: !DirectorUi.analyzing && !DirectorUi.rendering;
+                                model: [@tr("Automatic"), "1", "2", "3", "4", "5", "6", "7", "8"];
+                                value: DirectorUi.options.people;
+                                picked(index) => { DirectorUi.choose(DirectorChoice.people, index); }
+                            }
+                        }
+                        VerticalLayout {
+                            horizontal-stretch: 1;
+                            spacing: 3px;
+                            FieldLabel { text: @tr("Change after"); overflow: elide; }
+                            HeldList {
+                                min-width: 60px;
+                                accessible-label: @tr("How long someone speaks before they are shown");
+                                enabled: !DirectorUi.analyzing && !DirectorUi.rendering;
+                                model: ["0 s", "0.1 s", "0.2 s", "0.3 s", "0.4 s", "0.5 s", "0.6 s", "0.7 s", "0.8 s", "0.9 s", "1 s"];
+                                value: DirectorUi.options.delay;
+                                picked(index) => { DirectorUi.choose(DirectorChoice.delay, index); }
+                            }
+                        }
+                    }
+                    Help { text: @tr("Set how many people speak if the count is wrong, then analyse again."); }
+                }
+            }
+        }
+
+        Rectangle { height: 1px; background: Theme.border; }
+        actions := VerticalLayout {
+            padding: 12px;
+            spacing: 8px;
+            if DirectorUi.setting-up: VerticalLayout {
+                spacing: 5px;
+                Text {
+                    text: DirectorUi.setup;
+                    color: Theme.text-muted;
+                    font-size: Theme.font-xs;
+                    wrap: word-wrap;
+                }
+                ProgressLine { progress: DirectorUi.setup-progress; tone: Theme.mode-director; }
+                ToneButton {
+                    text: @tr("Cancel setup");
+                    icon: Icons.close;
+                    button-style: ButtonStyle.outline;
+                    button-height: 30px;
+                    clicked => { DirectorUi.do(DirectorCommand.cancel-set-up); }
+                }
+            }
+            if DirectorUi.analyzing: VerticalLayout {
+                spacing: 6px;
+                for stage in DirectorUi.stages: StageRow { stage: stage; }
+                ToneButton {
+                    text: @tr("Cancel analysis");
+                    icon: Icons.close;
+                    tone: Theme.danger-strong;
+                    button-style: ButtonStyle.soft;
+                    button-height: 30px;
+                    clicked => { DirectorUi.do(DirectorCommand.cancel-analysis); }
+                }
+            }
+            if !DirectorUi.analyzing && !DirectorUi.setting-up: VerticalLayout {
+                spacing: 6px;
+                if !DirectorUi.ready: Text {
+                    text: @tr("The first analysis downloads {} MB once. Nothing of yours is uploaded.", DirectorUi.download);
+                    color: Theme.text-faint;
+                    font-size: Theme.font-xs;
+                    wrap: word-wrap;
+                }
+                if DirectorUi.stale: Text {
+                    text: @tr("Something changed since the analysis. Analyse again to take it into account.");
+                    color: Theme.warning;
+                    font-size: Theme.font-xs;
+                    wrap: word-wrap;
+                }
+                ToneButton {
+                    text: DirectorUi.analyzed ? @tr("Analyse again") : @tr("Analyse video");
+                    icon: Icons.auto;
+                    tone: Theme.mode-director;
+                    button-style: DirectorUi.analyzed && !DirectorUi.stale ? ButtonStyle.outline : ButtonStyle.filled;
+                    enabled: DirectorUi.cameras.length > 0 && !DirectorUi.reading && !DirectorUi.rendering;
+                    clicked => { DirectorUi.do(DirectorCommand.analyze); }
+                }
+            }
+        }
+    }
+}

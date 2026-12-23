@@ -18,6 +18,7 @@ use rig::{facts, video, Rig};
 use slint::{ComponentHandle, LogicalPosition};
 
 const ROW: &str = "Hook: drag under the best moments of the video to pick them";
+const OPEN: &str = "Hook: pick the best moments, to play them first";
 const PICKED: &str = "Picked moment: drag it to the start";
 
 fn clips(state: &AppState) -> usize {
@@ -60,6 +61,18 @@ fn a_hook_is_picked_under_the_video_and_plays_before_it() {
         s.edit.importing.is_empty() && clips(s) == 1
     });
     rig.pump(Duration::from_millis(1200));
+    // Its row shows once the Hook button is pressed; right-clicked, it goes.
+    let rows = || rig.find_all(ROW, AccessibleRole::Slider).len();
+    assert_eq!(rows(), 0);
+    rig.click(OPEN);
+    assert_eq!(rows(), 1);
+    rig.right_click_at(rig.middle(&rig.find(ROW, AccessibleRole::Slider)));
+    rig.menu("Delete the hook");
+    assert_eq!(rows(), 0);
+    rig.click(OPEN);
+    rig.click("Close the Hook row");
+    assert_eq!(rows(), 0);
+    rig.click(OPEN);
     rig.shot("edit-hook-empty");
 
     // Dragged in the hook's row under the video, from about 6 s to 9 s,
@@ -120,9 +133,11 @@ fn a_hook_is_picked_under_the_video_and_plays_before_it() {
 
     // Played: its moments one after another, then the video from its start.
     let ui = rig.app.window().global::<EditUi>();
-    rig.click(&format!(
-        "Play the hook, {}, then the video",
-        ui.get_hook().summary
+    let canvas = rig.id("EditPreview::canvas").unwrap();
+    rig.right_click_at(rig.middle(&canvas));
+    rig.menu(&format!(
+        "Play the hook ({} s)",
+        (ui.get_hook().length * 10.0).round() / 10.0
     ));
     rig.wait("the hook to play", |s| s.edit.hook_playing == Some(0));
     rig.pump(Duration::from_millis(300));
@@ -151,6 +166,7 @@ fn a_hook_is_picked_under_the_video_and_plays_before_it() {
     // The panels beside the preview close and open again.
     rig.click("Hide media");
     rig.click("Hide the settings panel");
+    // Media is added there only.
     assert!(rig
         .find_all("Add videos, pictures or GIFs", AccessibleRole::Button)
         .is_empty());
@@ -183,9 +199,9 @@ fn a_hook_is_picked_under_the_video_and_plays_before_it() {
         cliptera::domain::Language::Arabic
     );
     assert_eq!(state.get_status().headline, "جاهز");
-    assert_eq!(state.get_status().detail, "النظام جاهز للقص");
+    assert_eq!(state.get_status().detail, "كل شيء جاهز");
     rig.shot("edit-arabic");
     state.invoke_set_language(0);
     rig.pump(Duration::from_millis(100));
-    assert_eq!(state.get_status().detail, "System is ready to clip");
+    assert_eq!(state.get_status().detail, "Everything is ready");
 }

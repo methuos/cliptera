@@ -15,9 +15,31 @@ use serde::Deserialize;
 use sha2::{Digest, Sha256};
 
 use super::process::{ProcessGroup, ProcessSpec};
+use super::ytdlp;
+use crate::utils::fs::atomic_write;
 
 const DAY: u64 = 24 * 60 * 60;
 const MAX_DOWNLOAD: u64 = 256 * 1024 * 1024;
+
+/// There while the installed tools are replaced, until they were seen to
+/// work. Found when nobody is replacing them, that failed or was cut off, as
+/// by the computer being switched off, and what it left may lack something
+/// that shows only later: they are then installed anew.
+const UNFINISHED: &str = "unfinished-update";
+
+/// What [`UNFINISHED`] says once installing the tools anew was tried in vain,
+/// as without internet: those that load have to do, and it is tried again
+/// each time Cliptera closes, never again before it opens.
+const TRIED: &str = "tried";
+const REPLACING: &str = "replacing";
+
+/// When the tools were last found to be the newest there are, in seconds
+/// since 1970. `checked-at` is when that was last tried.
+const NEWEST_AT: &str = "newest-at";
+
+/// What was downloaded to install the tools is deleted after this long: they
+/// work without it. A setup that was cancelled goes on with it until then.
+const KEEP_DOWNLOADS: Duration = Duration::from_secs(7 * DAY);
 
 pub struct ManagedTools {
     // Prevent another process replacing libraries while this app uses them.
@@ -128,9 +150,45 @@ pub fn shown_signal() -> Option<impl FnOnce()> {
     })
 }
 
-/// Whether the media tools have been installed, as far as can be told at once.
+/// Whether the media tools have been installed, as far as can be told at
+/// once; after an update that was cut off, whether they still work.
 pub fn installed() -> bool {
-    tools_root().is_ok_and(|root| root.join("checked-at").is_file() && layout(&root).is_ok())
+    tools_root().is_ok_and(|root| {
+        root.join("checked-at").is_file()
+            && layout(&root).is_ok()
+            && (being_updated(&root) || !broken(&root))
+    })
+}
+
+/// When the tools were last found to be the newest.
+pub fn newest_at() -> Option<SystemTime> {
+    let seconds = read_time(&tools_root().ok()?.join(NEWEST_AT))?;
+    UNIX_EPOCH.checked_add(Duration::from_secs(seconds))
+}
+
+fn read_time(file: &Path) -> Option<u64> {
+    fs::read_to_string(file).ok()?.trim().parse().ok()
+}
+
+fn write_time(file: &Path, seconds: u64) -> Result<(), String> {
+    crate::utils::fs::atomic_write(file, seconds.to_string().as_bytes()).map_err(|e| e.to_string())
+}
+
+/// Whether an update didn't finish, unless one is going on.
+fn unfinished(root: &Path) -> bool {
+    root.join(UNFINISHED).is_file()
+}
+
+/// Whether another process installs or updates the tools right now.
+fn being_updated(root: &Path) -> bool {
+    File::open(root.join("runtime.lock")).is_ok_and(|lock| FileExt::try_lock_shared(&lock).is_err())
+}
+
+/// Whether an update that didn't finish left tools that don't work. Seen by
+/// running them, which takes a second or two.
+fn broken(root: &Path) -> bool {
+    fs::read_to_string(root.join(UNFINISHED)).is_ok_and(|state| state != TRIED)
+        && check(root).is_err()
 }
 
 /// Makes the private media tools available.
@@ -189,19 +247,17 @@ fn prepare_in(
     };
     let mut deferred = false;
     if exclusive {
-        let stamp = fs::read_to_string(root.join("checked-at"))
-            .ok()
-            .and_then(|s| s.parse().ok());
-        let installed = stamp.is_some() && layout(root).is_ok();
-        let due = update_due(stamp, now());
-        if !force && installed && due && defer_due_update {
+        let stamp = read_time(&root.join("checked-at"));
+        let had_runtime = stamp.is_some() && layout(root).is_ok();
+        let due = update_due(stamp, now()) || unfinished(root);
+        // Those of an update that was cut off do until then, if they work.
+        if !force && had_runtime && due && defer_due_update && !broken(root) {
             tracing::info!("Media tool update check deferred until Cliptera closes");
             deferred = true;
-        } else if force || layout(root).is_err() || due {
+        } else if force || !had_runtime || due {
             tracing::info!(
                 "Preparing Cliptera's media tools; the first download may take several minutes"
             );
-            let had_runtime = stamp.is_some() && layout(root).is_ok();
             let env = root.join("env");
             let result = install(root, platform, force || !had_runtime).or_else(|error| {
                 if had_runtime || !env.exists() {
@@ -219,9 +275,11 @@ fn prepare_in(
                 // Never label a partially installed/broken runtime as usable.
                 verify_in_child(root)?;
                 tracing::warn!("Tool update unavailable; keeping installed tools: {error}");
+                if unfinished(root) {
+                    mark_unfinished(root, TRIED)?;
+                }
             }
-            crate::utils::fs::atomic_write(&root.join("checked-at"), now().to_string().as_bytes())
-                .map_err(|e| e.to_string())?;
+            write_time(&root.join("checked-at"), now())?;
         }
         FileExt::unlock(&lock).map_err(|e| e.to_string())?;
         FileExt::lock_shared(&lock).map_err(|e| e.to_string())?;
@@ -242,6 +300,7 @@ fn contended(error: &std::io::Error) -> bool {
     error.raw_os_error() == fs2::lock_contended_error().raw_os_error()
 }
 
+/// The folder of the tools.
 pub(crate) fn tools_root() -> Result<PathBuf, String> {
     std::env::var_os("CLIPTERA_TOOLS_DIR")
         .map(PathBuf::from)
@@ -307,10 +366,8 @@ pub fn run_background_update() -> Result<(), String> {
         // Another instance started meanwhile; the next launch retries.
         return Ok(());
     }
-    let stamp = fs::read_to_string(root.join("checked-at"))
-        .ok()
-        .and_then(|s| s.parse().ok());
-    if !update_due(stamp, now()) {
+    let stamp = read_time(&root.join("checked-at"));
+    if !update_due(stamp, now()) && !unfinished(&root) {
         return Ok(());
     }
     match install(&root, platform, layout(&root).is_err()) {
@@ -321,8 +378,9 @@ pub fn run_background_update() -> Result<(), String> {
             tracing::warn!("Tool update unavailable; keeping installed tools: {error}");
         }
     }
-    crate::utils::fs::atomic_write(&root.join("checked-at"), now().to_string().as_bytes())
-        .map_err(|e| e.to_string())
+    write_time(&root.join("checked-at"), now())?;
+    delete_downloads(&root, SystemTime::now());
+    Ok(())
 }
 
 fn platform(os: &str, arch: &str) -> Result<&'static str, String> {
@@ -690,7 +748,51 @@ fn package_manager(client: &Client, root: &Path, platform: &str) -> Result<PathB
         .find(|a| a.name == name)
         .ok_or("No installer for this platform")?;
     download(client, asset, &manager)?;
+    if cfg!(windows) && !root.as_os_str().is_ascii() {
+        return for_any_name(&manager);
+    }
     Ok(manager)
+}
+
+/// What the Windows package manager says of itself, up to its last word: file
+/// names are given to it, and taken from it, in UTF-8 whatever language the
+/// computer is set to (Windows 10 of 2019 and newer), and they may be long.
+const ANY_NAME: &str = concat!(
+    r#"<assembly xmlns="urn:schemas-microsoft-com:asm.v1" manifestVersion="1.0">"#,
+    r#"<application xmlns="urn:schemas-microsoft-com:asm.v3"><windowsSettings>"#,
+    r#"<activeCodePage xmlns="http://schemas.microsoft.com/SMI/2019/WindowsSettings">"#,
+    r#"UTF-8</activeCodePage>"#,
+    r#"<longPathAware xmlns="http://schemas.microsoft.com/SMI/2016/WindowsSettings">"#,
+    r#"true</longPathAware></windowsSettings></application>"#,
+);
+
+/// A copy of the Windows package manager for a folder whose path has more
+/// than ASCII letters, such as that of a user with an Arabic name. As it
+/// comes, it can't read back there what it wrote: it asks Windows for a file
+/// by its UTF-8 name, and Windows reads that in the computer's own language.
+/// A short name of the folder, another drive letter or a junction doesn't
+/// help: it finds the real path (tried on Windows 2026-12-23).
+fn for_any_name(manager: &Path) -> Result<PathBuf, String> {
+    let copy = manager.with_file_name("micromamba-utf8.exe");
+    let program = fs::read(manager).map_err(|e| e.to_string())?;
+    let program = with_manifest(program, ANY_NAME)
+        .ok_or("The package manager can't be set up for this user's folder")?;
+    if fs::read(&copy).ok().as_ref() != Some(&program) {
+        atomic_write(&copy, &program).map_err(|e| e.to_string())?;
+    }
+    Ok(copy)
+}
+
+/// A Windows program that says `manifest` of itself in place of what it says
+/// now. Nothing else in it changes or moves. `None` if there is no room.
+fn with_manifest(mut program: Vec<u8>, manifest: &str) -> Option<Vec<u8>> {
+    let last = |text: &[u8], word: &[u8]| text.windows(word.len()).rposition(|w| w == word);
+    let end = last(&program, b"</assembly>")?;
+    let start = last(&program[..end], b"<assembly ")?;
+    let (new, rest) = program[start..end].split_at_mut_checked(manifest.len())?;
+    new.copy_from_slice(manifest.as_bytes());
+    rest.fill(b' ');
+    Some(program)
 }
 
 /// Installs the media tools, or updates them. With `full`, as when they are
@@ -699,15 +801,20 @@ fn package_manager(client: &Client, root: &Path, platform: &str) -> Result<PathB
 /// work, conda-forge's packages are updated only once there is a newer
 /// yt-dlp, the one that has to keep up with the sites, and the big Windows
 /// builds of FFmpeg and libmpv are kept for 30 days: most days there is
-/// nothing to do, which takes a second or two.
+/// nothing to do, which takes a second or two. After an update that didn't
+/// finish, they are installed anew.
 fn install(root: &Path, platform: &str, full: bool) -> Result<(), String> {
     // Each step is logged: the Windows installer shows these lines while it
     // waits, and a terminal shows where a slow setup is.
     let client = https_client(Duration::from_secs(180))?;
     let env = root.join("env");
     let existing = env.join("conda-meta/history").exists();
+    let anew = unfinished(root);
+    if anew {
+        tracing::info!("Media tools: the last update didn't finish; installing them anew");
+    }
     let mut changed = false;
-    if full || !existing || newer_yt_dlp(&client, &env) {
+    if full || anew || !existing || newer_yt_dlp(&client, &env) {
         tracing::info!("Media tools: getting the package manager");
         let manager = package_manager(&client, root, platform)?;
         tracing::info!(
@@ -719,40 +826,127 @@ fn install(root: &Path, platform: &str, full: bool) -> Result<(), String> {
                 "FFmpeg and yt-dlp"
             }
         );
-        let mut spec = ProcessSpec::new(&manager)
-            .args(["--no-rc", "--root-prefix"])
-            .arg(root.join("cache"))
-            .arg(if existing { "update" } else { "create" })
-            .args(["--yes", "--prefix"])
-            .arg(&env)
-            .args([
-                "--override-channels",
-                "--channel",
-                "conda-forge",
-                "--strict-channel-priority",
-                "yt-dlp",
-            ]);
-        // conda-forge's Windows FFmpeg has no libass; FFmpeg comes from
-        // `install_windows_ffmpeg` there. libmpv needs vulkan-1.dll, which
-        // only some graphics drivers install.
-        spec = if cfg!(windows) {
-            spec.args(["7zip", "libvulkan-loader"])
-        } else {
-            spec.args(["ffmpeg[build=gpl*]", "mpv"])
+        let packages = |verb: &str, env: &Path, options: &[&str]| {
+            let spec = ProcessSpec::new(&manager)
+                .args(["--no-rc", "--root-prefix"])
+                .arg(root.join("cache"))
+                .arg(verb)
+                .args(["--yes", "--prefix"])
+                .arg(env)
+                .args(options)
+                .args([
+                    "--override-channels",
+                    "--channel",
+                    "conda-forge",
+                    "--strict-channel-priority",
+                    "yt-dlp",
+                ]);
+            // conda-forge's Windows FFmpeg has no libass; FFmpeg comes from
+            // `install_windows_ffmpeg` there. libmpv needs vulkan-1.dll, which
+            // only some graphics drivers install.
+            let spec = if cfg!(windows) {
+                spec.args(["7zip", "libvulkan-loader"])
+            } else {
+                spec.args(["ffmpeg[build=gpl*]", "mpv"])
+            };
+            run(&spec, Duration::from_secs(15 * 60))
         };
-        run(&spec, Duration::from_secs(15 * 60))?;
+        // Tools that are there stay as they are until everything new is here:
+        // they are replaced in a moment, and only that can leave them broken.
+        const ONLY_DOWNLOAD: &[&str] = &["--download-only"];
+        if !existing {
+            packages("create", &env, &[])?;
+        } else if anew {
+            let aside = tempfile::tempdir_in(root).map_err(|e| e.to_string())?;
+            packages("create", &aside.path().join("env"), ONLY_DOWNLOAD)?;
+            mark_unfinished(root, REPLACING)?;
+            let old = aside.path().join("old");
+            rename_folder(&env, &old)?;
+            if let Err(error) = packages("create", &env, &[]) {
+                // Those there were are better than none.
+                let _ = fs::remove_dir_all(&env);
+                rename_folder(&old, &env)?;
+                return Err(error);
+            }
+        } else {
+            packages("update", &env, ONLY_DOWNLOAD)?;
+            mark_unfinished(root, REPLACING)?;
+            packages("update", &env, &[])?;
+        }
         changed = true;
     }
     #[cfg(windows)]
     {
+        if anew {
+            // Not taken for the newest, whatever became of them.
+            for folder in ["ffmpeg", "mpv"] {
+                let _ = fs::remove_file(root.join(folder).join(BUILD_FILE));
+            }
+        }
         changed |= install_windows_ffmpeg(&client, root, full)?;
         changed |= install_windows_mpv(&client, root, full)?;
     }
-    if !changed && !full {
+    if changed || full {
+        tracing::info!("Media tools: checking FFmpeg, ffprobe, yt-dlp and mpv");
+        let works = check(root);
+        // Installed from scratch, they are all there: if they don't work all
+        // the same, only a newer release can help.
+        if unfinished(root) && (anew || works.is_ok()) {
+            mark_finished(root)?;
+        }
+        works?;
+        tracing::info!("Cliptera media tools are installed and verified");
+    } else {
         tracing::info!("Media tools: nothing to update");
-        return Ok(());
     }
-    tracing::info!("Media tools: checking FFmpeg, ffprobe, yt-dlp and mpv");
+    write_time(&root.join(NEWEST_AT), now())
+}
+
+/// Renames a folder of tools. Windows refuses that while any file in it is
+/// open: a virus scanner reads what was just written, and is soon done.
+fn rename_folder(from: &Path, to: &Path) -> Result<(), String> {
+    const ACCESS_DENIED: i32 = 5;
+    const SHARING_VIOLATION: i32 = 32;
+    let deadline = std::time::Instant::now() + Duration::from_secs(20);
+    loop {
+        match fs::rename(from, to) {
+            Err(error)
+                if cfg!(windows)
+                    && matches!(
+                        error.raw_os_error(),
+                        Some(ACCESS_DENIED | SHARING_VIOLATION)
+                    )
+                    && std::time::Instant::now() < deadline =>
+            {
+                std::thread::sleep(Duration::from_millis(200));
+            }
+            result => return result.map_err(|e| e.to_string()),
+        }
+    }
+}
+
+/// Notes that the installed tools can't be relied on until they were checked:
+/// they are about to be replaced, or that was [`TRIED`].
+fn mark_unfinished(root: &Path, state: &str) -> Result<(), String> {
+    crate::utils::fs::atomic_write(&root.join(UNFINISHED), state.as_bytes())
+        .map_err(|e| e.to_string())
+}
+
+/// Notes that nothing of an update is left to do.
+fn mark_finished(root: &Path) -> Result<(), String> {
+    // The tools are on the disk before the mark goes: files written a moment
+    // ago would be empty after a power cut.
+    #[cfg(target_os = "linux")]
+    if let Ok(folder) = File::open(root) {
+        use std::os::fd::AsRawFd;
+        // SAFETY: the folder is open until this has returned.
+        unsafe { libc::syncfs(folder.as_raw_fd()) };
+    }
+    fs::remove_file(root.join(UNFINISHED)).map_err(|e| e.to_string())
+}
+
+/// Runs each of the tools: whether they work.
+fn check(root: &Path) -> Result<(), String> {
     let (bins, library) = layout(root)?;
     for (name, args) in [
         ("ffmpeg", "-version"),
@@ -760,14 +954,77 @@ fn install(root: &Path, platform: &str, full: bool) -> Result<(), String> {
         ("yt-dlp", "--version"),
     ] {
         let executable = find_executable(&bins, name).ok_or_else(|| format!("Missing {name}"))?;
-        let mut command = ProcessSpec::new(executable).arg(args).to_command();
+        let spec = match name {
+            "yt-dlp" => ytdlp::program(&executable),
+            _ => ProcessSpec::new(executable),
+        };
+        let mut command = spec.arg(args).to_command();
         runtime_environment(&mut command, &bins, &library)?;
         run_command(&mut command, Duration::from_secs(30))?;
     }
     draws_subtitles(&bins, &library)?;
-    verify_in_child(root)?;
-    tracing::info!("Cliptera media tools are installed and verified");
-    Ok(())
+    verify_in_child(root)
+}
+
+/// Deletes what installing and updating the tools downloaded and left, once
+/// it is [`KEEP_DOWNLOADS`] old. Installed packages keep their files: they
+/// are links to the same ones, or copies. Only with the tools held alone.
+fn delete_downloads(root: &Path, now: SystemTime) {
+    let Some(before) = now.checked_sub(KEEP_DOWNLOADS) else {
+        return;
+    };
+    let mut deleted = delete_packages(&root.join("cache/pkgs"), before);
+    for entry in fs::read_dir(root).into_iter().flatten().flatten() {
+        // A download or its unpacked copy that was cut off, and the builds
+        // for Windows that were replaced.
+        let left = entry.file_name().to_str().is_some_and(|name| {
+            name.starts_with(".tmp")
+                || ["ffmpeg-old", "mpv-old", "ffmpeg.zip", "mpv.7z"].contains(&name)
+        });
+        if left {
+            deleted += usize::from(delete_if_older(&entry.path(), before));
+        }
+    }
+    if deleted > 0 {
+        tracing::info!("Media tools: {deleted} old downloads deleted");
+    }
+}
+
+/// Deletes the packages in `dir` downloaded `before` then, and their unpacked
+/// copies: how many there were. They lie as [`archives_size`] tells.
+fn delete_packages(dir: &Path, before: SystemTime) -> usize {
+    let mut deleted = 0;
+    for entry in fs::read_dir(dir).into_iter().flatten().flatten() {
+        let path = entry.path();
+        let folder = entry.file_type().is_ok_and(|kind| kind.is_dir());
+        if folder && !path.join("info").is_dir() {
+            deleted += delete_packages(&path, before);
+        } else if entry.file_name() != "urls.txt" {
+            // By that list the package manager knows its folder.
+            deleted += usize::from(delete_if_older(&path, before));
+        }
+    }
+    deleted
+}
+
+/// Deletes the file or folder at `path` if it was made `before` then.
+fn delete_if_older(path: &Path, before: SystemTime) -> bool {
+    // Of a link, itself.
+    let Ok(meta) = fs::symlink_metadata(path) else {
+        return false;
+    };
+    if meta.modified().map_or(true, |made| made >= before) {
+        return false;
+    }
+    let result = if meta.is_dir() {
+        fs::remove_dir_all(path)
+    } else {
+        fs::remove_file(path)
+    };
+    if let Err(error) = &result {
+        tracing::warn!("Could not delete {}: {error}", path.display());
+    }
+    result.is_ok()
 }
 
 /// Whether conda-forge may have a newer yt-dlp than the one in `env`. Asking
@@ -1064,7 +1321,7 @@ fn install_windows_mpv(client: &Client, root: &Path, full: bool) -> Result<bool,
         return Err("Archive contains no libmpv-2.dll".into());
     }
     write_build(stage.path(), &digest, now())?;
-    replace_folder(stage.path(), &target)?;
+    replace_folder(root, stage.path(), &target)?;
     let _ = fs::remove_file(archive);
     Ok(true)
 }
@@ -1103,7 +1360,7 @@ fn install_windows_ffmpeg(client: &Client, root: &Path, full: bool) -> Result<bo
         .find(|dir| programs.iter().all(|program| dir.join(program).is_file()))
         .ok_or("Archive contains no ffmpeg.exe")?;
     write_build(&folder, &digest, now())?;
-    replace_folder(&folder, &target)?;
+    replace_folder(root, &folder, &target)?;
     let _ = fs::remove_file(archive);
     Ok(true)
 }
@@ -1220,7 +1477,7 @@ fn extract(root: &Path, archive: &Path, into: &Path) -> Result<(), String> {
 
 /// Puts `new` in place of `target`, keeping the old one if that fails.
 #[cfg(windows)]
-fn replace_folder(new: &Path, target: &Path) -> Result<(), String> {
+fn replace_folder(root: &Path, new: &Path, target: &Path) -> Result<(), String> {
     let mut old = target.as_os_str().to_owned();
     old.push("-old");
     let old = PathBuf::from(old);
@@ -1228,13 +1485,14 @@ fn replace_folder(new: &Path, target: &Path) -> Result<(), String> {
         fs::remove_dir_all(&old).map_err(|e| e.to_string())?;
     }
     if target.exists() {
-        fs::rename(target, &old).map_err(|e| e.to_string())?;
+        mark_unfinished(root, REPLACING)?;
+        rename_folder(target, &old)?;
     }
-    if let Err(error) = fs::rename(new, target) {
+    if let Err(error) = rename_folder(new, target) {
         if old.exists() {
-            let _ = fs::rename(&old, target);
+            let _ = rename_folder(&old, target);
         }
-        return Err(error.to_string());
+        return Err(error);
     }
     Ok(())
 }
@@ -1626,6 +1884,139 @@ mod tests {
     }
 
     #[test]
+    fn an_update_that_was_cut_off_is_seen() {
+        let dir = tempfile::tempdir().unwrap();
+        let root = dir.path();
+        installed_tools(root);
+        // These are empty files. Without the mark nobody looks closer.
+        assert!(check(root).is_err());
+        assert!(!unfinished(root) && !broken(root));
+        mark_unfinished(root, REPLACING).unwrap();
+        assert!(unfinished(root) && broken(root));
+        // Installing them anew was tried in vain: Cliptera opens all the
+        // same, and it stays to be done.
+        mark_unfinished(root, TRIED).unwrap();
+        assert!(unfinished(root) && !broken(root));
+        mark_finished(root).unwrap();
+        assert!(!unfinished(root) && !broken(root));
+    }
+
+    #[test]
+    fn an_update_going_on_is_told_from_tools_in_use() {
+        let dir = tempfile::tempdir().unwrap();
+        let root = dir.path();
+        assert!(!being_updated(root), "nothing was ever installed");
+        fs::write(root.join("runtime.lock"), "").unwrap();
+        let holder = OpenOptions::new()
+            .read(true)
+            .write(true)
+            .open(root.join("runtime.lock"))
+            .unwrap();
+        lock_alone(&holder);
+        assert!(being_updated(root));
+        FileExt::unlock(&holder).unwrap();
+        FileExt::lock_shared(&holder).unwrap();
+        assert!(!being_updated(root), "an open Cliptera only uses them");
+    }
+
+    #[test]
+    fn old_downloads_are_deleted_and_the_tools_stay() {
+        let dir = tempfile::tempdir().unwrap();
+        let root = dir.path();
+        installed_tools(root);
+        let packages = root.join("cache/pkgs/https/conda.anaconda.org/conda-forge/noarch");
+        let unpacked = packages.join("yt-dlp-2026.12.6-pyh5ded981_0");
+        fs::create_dir_all(unpacked.join("info")).unwrap();
+        fs::create_dir_all(unpacked.join("site-packages")).unwrap();
+        fs::write(unpacked.join("site-packages/yt_dlp.py"), "code").unwrap();
+        // Installed as a link to the same file.
+        let installed = root.join("env/yt_dlp.py");
+        fs::create_dir_all(root.join("env")).unwrap();
+        fs::hard_link(unpacked.join("site-packages/yt_dlp.py"), &installed).unwrap();
+        let archive = |name: &str| packages.join(format!("{name}.conda"));
+        let index = root.join("cache/pkgs/cache");
+        fs::create_dir_all(&index).unwrap();
+        fs::create_dir_all(root.join("ffmpeg-old/bin")).unwrap();
+        fs::create_dir_all(root.join(".tmpAb12Cd/env")).unwrap();
+        for file in [
+            archive("yt-dlp-2026.12.6-pyh5ded981_0"),
+            archive("yt-dlp-2026.12.12-pyh5ded981_0"),
+            packages.join("urls.txt"),
+            index.join("88ec62ec.msgpack.zst"),
+            root.join("ffmpeg.zip"),
+            root.join("speech-model.bin"),
+        ] {
+            fs::write(file, "x").unwrap();
+        }
+        let now = SystemTime::now();
+        let later = |days: u32| now + Duration::from_secs(DAY) * days;
+        // This one came five days after the others.
+        File::options()
+            .write(true)
+            .open(archive("yt-dlp-2026.12.12-pyh5ded981_0"))
+            .unwrap()
+            .set_modified(later(5))
+            .unwrap();
+
+        delete_downloads(root, later(6));
+        assert!(unpacked.is_dir() && root.join("ffmpeg.zip").is_file());
+        delete_downloads(root, later(8));
+        assert!(!unpacked.exists());
+        assert!(!archive("yt-dlp-2026.12.6-pyh5ded981_0").exists());
+        assert!(archive("yt-dlp-2026.12.12-pyh5ded981_0").is_file());
+        assert!(!index.join("88ec62ec.msgpack.zst").exists());
+        for left in ["ffmpeg-old", ".tmpAb12Cd", "ffmpeg.zip"] {
+            assert!(!root.join(left).exists(), "{left}");
+        }
+        // What is used stays, and so does the list the folder is known by.
+        assert!(packages.join("urls.txt").is_file());
+        assert_eq!(fs::read_to_string(&installed).unwrap(), "code");
+        assert!(root.join("speech-model.bin").is_file());
+        assert!(layout(root).is_ok());
+    }
+
+    #[test]
+    fn a_folder_that_is_being_read_is_renamed_once_that_ends() {
+        let dir = tempfile::tempdir().unwrap();
+        let (env, old) = (dir.path().join("env"), dir.path().join("old"));
+        fs::create_dir(&env).unwrap();
+        fs::write(env.join("ffmpeg.exe"), "x").unwrap();
+        let read = File::open(env.join("ffmpeg.exe")).unwrap();
+        let scanner = std::thread::spawn(move || {
+            std::thread::sleep(Duration::from_millis(500));
+            drop(read);
+        });
+        rename_folder(&env, &old).unwrap();
+        scanner.join().unwrap();
+        assert!(old.join("ffmpeg.exe").is_file() && !env.exists());
+        // Any other reason isn't waited for.
+        let started = std::time::Instant::now();
+        assert!(rename_folder(&env, &dir.path().join("new")).is_err());
+        assert!(started.elapsed() < Duration::from_secs(5));
+    }
+
+    #[test]
+    fn when_the_tools_were_found_newest_is_remembered() {
+        let dir = tempfile::tempdir().unwrap();
+        let file = dir.path().join(NEWEST_AT);
+        assert_eq!(read_time(&file), None);
+        write_time(&file, 1_766_000_000).unwrap();
+        assert_eq!(read_time(&file), Some(1_766_000_000));
+        fs::write(&file, "soon").unwrap();
+        assert_eq!(read_time(&file), None);
+    }
+
+    /// Holds the tools alone. A process another test starts meanwhile holds
+    /// what this one had open until it runs its program.
+    fn lock_alone(file: &File) {
+        let deadline = std::time::Instant::now() + Duration::from_secs(5);
+        while file.try_lock_exclusive().is_err() {
+            assert!(std::time::Instant::now() < deadline, "still held");
+            std::thread::sleep(Duration::from_millis(10));
+        }
+    }
+
+    #[test]
     fn a_new_cliptera_is_told_when_it_would_wait_for_an_update() {
         let dir = tempfile::tempdir().unwrap();
         let root = dir.path();
@@ -1644,13 +2035,7 @@ mod tests {
             .write(true)
             .open(root.join("runtime.lock"))
             .unwrap();
-        // A process another test starts meanwhile holds what this one had
-        // open until it runs its program.
-        let deadline = std::time::Instant::now() + Duration::from_secs(5);
-        while updater.try_lock_exclusive().is_err() {
-            assert!(std::time::Instant::now() < deadline, "still held");
-            std::thread::sleep(Duration::from_millis(10));
-        }
+        lock_alone(&updater);
         assert!(ready(false).is_none());
         // Or waits, and has them once the update is done.
         let root_owned = root.to_owned();
@@ -1712,6 +2097,32 @@ mod tests {
         fs::create_dir_all(env.join("conda-meta")).unwrap();
         fs::write(env.join("conda-meta/history"), "").unwrap();
         assert_eq!(environment_verb(&env), "install");
+    }
+
+    /// On Windows, for a user whose name has more than ASCII letters.
+    #[test]
+    fn the_package_manager_is_told_to_read_any_name() {
+        let program = |says: &str| {
+            let parts = ["MZ </assembly> <assembly >\0", says, "\0\0end"];
+            parts.concat().into_bytes()
+        };
+        let room = " ".repeat(ANY_NAME.len());
+        let says = format!("<?xml version=\"1.0\"?>\r\n<assembly a=\"b\">{room}</assembly>");
+        let before = program(&says);
+        let after = with_manifest(before.clone(), ANY_NAME).unwrap();
+        assert_eq!(after.len(), before.len());
+        let text = String::from_utf8(after.clone()).unwrap();
+        let (head, rest) = text.split_once(ANY_NAME).unwrap();
+        assert_eq!(
+            head,
+            "MZ </assembly> <assembly >\0<?xml version=\"1.0\"?>\r\n"
+        );
+        assert_eq!(rest.trim_start(), "</assembly>\0\0end");
+        // Told once more, it stays as it is.
+        assert_eq!(with_manifest(after.clone(), ANY_NAME), Some(after));
+        for none in ["", "<assembly a=\"b\"></assembly>"] {
+            assert_eq!(with_manifest(program(none), ANY_NAME), None, "{none:?}");
+        }
     }
 
     #[test]

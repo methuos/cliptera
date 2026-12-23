@@ -15,6 +15,8 @@ use std::sync::Arc;
 use std::time::Duration;
 
 use super::operation::{CachedCut, Operation, OperationControl};
+use super::playback::CopySource;
+use super::thumbnails::SmallCopy;
 use thiserror::Error;
 use tokio::sync::watch;
 use tokio::task::AbortHandle;
@@ -98,6 +100,9 @@ pub struct BroadcastClipRequest {
     pub ffprobe: PathBuf,
 }
 
+/// Told of a small copy that can be used.
+pub type CopyReady = Box<dyn Fn(SmallCopy) + Send + Sync>;
+
 pub trait OnlineSourceBackend: Send + Sync {
     fn resolve_preview(
         &self,
@@ -111,6 +116,17 @@ pub trait OnlineSourceBackend: Send + Sync {
                 "Preview extraction unavailable".into(),
             ))
         })
+    }
+
+    /// Copies the small version of an online video to this computer. `ready`
+    /// is given the copy, and maybe a better one later.
+    fn copy_small(
+        &self,
+        _tool: &Path,
+        _from: CopySource,
+        _ready: CopyReady,
+    ) -> BoxFuture<Result<(), SourceError>> {
+        Box::pin(async { Err(SourceError::Unsupported("No copies here".into())) })
     }
 
     /// Finds the whole broadcast behind a live link, where its site keeps it.
@@ -264,10 +280,10 @@ fn exit_label(code: Option<i32>) -> String {
 
 impl SourceError {
     /// One-line headline shown in the UI.
-    pub const TITLE: &'static str = "Unable to inspect this source";
+    pub const TITLE: &'static str = "This link couldn't be opened";
 
     /// Message shown when yt-dlp is missing.
-    pub const YT_DLP_REQUIRED: &'static str = "yt-dlp is required to inspect online video sources.";
+    pub const YT_DLP_REQUIRED: &'static str = "yt-dlp is needed to open links.";
 
     /// Plain-language explanation for the UI.
     pub fn user_message(&self) -> String {
@@ -276,7 +292,7 @@ impl SourceError {
             SourceError::ToolUnavailable(_) => Self::YT_DLP_REQUIRED.to_owned(),
             SourceError::Launch(_) => "yt-dlp couldn't be started.".into(),
             SourceError::TimedOut(_) => {
-                "Inspecting the source took too long. Check your connection and try again.".into()
+                "Checking the link took too long. Check your connection and try again.".into()
             }
             SourceError::Unsupported(_) => "This link isn't supported. Paste a link to a single \
                  video from YouTube, Twitch, Kick, TikTok, Instagram or Facebook."
@@ -302,11 +318,20 @@ impl SourceError {
             SourceError::Network(_) => {
                 "Couldn't reach the site. Check your internet connection.".into()
             }
-            SourceError::Failed { .. } => "yt-dlp couldn't read this source.".into(),
+            SourceError::Failed { .. } => "yt-dlp couldn't read this link.".into(),
             SourceError::InvalidOutput(_) => {
                 "yt-dlp returned information Cliptera couldn't understand.".into()
             }
             SourceError::Transfer(_) => "The download or recording could not be completed.".into(),
+        }
+    }
+
+    /// Why work that was going on stopped: what the tool that did it says,
+    /// such as a full drive, or the plain explanation.
+    pub fn reason(&self) -> String {
+        match self {
+            SourceError::Transfer(detail) => detail.clone(),
+            _ => self.user_message(),
         }
     }
 }
@@ -336,6 +361,11 @@ pub enum SourceEvent {
         url: SourceUrl,
         result: Result<super::playback::PreviewMedia, SourceError>,
     },
+    /// A small copy of the video at `url` is there, or a better one.
+    SmallCopied {
+        url: SourceUrl,
+        result: Result<Arc<SmallCopy>, SourceError>,
+    },
     Inspected {
         request: SourceRequestId,
         result: Result<RemoteMediaInfo, SourceError>,
@@ -352,6 +382,8 @@ pub enum SourceEvent {
         phase: String,
         fraction: Option<f32>,
     },
+    /// What to know about a clip once it is saved.
+    Note { operation: Operation, text: String },
     TransferFinished {
         operation: Operation,
         kind: OnlineOperationKind,
@@ -386,6 +418,8 @@ pub struct SourceService {
     running: Option<AbortHandle>,
     preview: Option<AbortHandle>,
     preview_id: Option<SourceRequestId>,
+    /// Small copies being made, by the link of their video.
+    copies: Vec<(SourceUrl, AbortHandle)>,
     /// Downloads run side by side, each in its own slot.
     transfers: Vec<(Operation, AbortHandle)>,
     /// Links of Download's boxes being checked, each on its own.
@@ -410,6 +444,7 @@ impl SourceService {
             running: None,
             preview: None,
             preview_id: None,
+            copies: Vec::new(),
             transfers: Vec::new(),
             checks: Vec::new(),
             clip: None,
@@ -521,6 +556,39 @@ impl SourceService {
         if let Some(task) = self.preview.take() {
             task.abort();
         }
+    }
+
+    /// Copies the small version of the video at `url`.
+    pub fn copy_small(&mut self, url: SourceUrl, tool: &Path, from: CopySource) {
+        self.forget_copies(|copied| *copied != url);
+        let (sink, page) = (self.background.sink(), url.clone());
+        let tell = move |result| {
+            let url = page.clone();
+            sink.send(ServiceEvent::Source(SourceEvent::SmallCopied {
+                url,
+                result,
+            }));
+        };
+        let ready = tell.clone();
+        let ready: CopyReady = Box::new(move |copy| ready(Ok(Arc::new(copy))));
+        let task = self.backend.copy_small(tool, from, ready);
+        let handle = self.background.spawn(async move {
+            if let Err(error) = task.await {
+                tell(Err(error));
+            }
+        });
+        self.copies.push((url, handle));
+    }
+
+    /// Stops the copies of videos `keep` doesn't want.
+    pub fn forget_copies(&mut self, keep: impl Fn(&SourceUrl) -> bool) {
+        self.copies.retain(|(url, task)| {
+            let kept = keep(url);
+            if !kept {
+                task.abort();
+            }
+            kept
+        });
     }
 
     /// Looks for the broadcast behind a live link, then goes on telling how
@@ -830,6 +898,8 @@ pub(crate) mod tests {
         /// The site keeps this of a live stream.
         pub broadcast: Option<BroadcastInfo>,
         pub broadcast_clips: Arc<std::sync::Mutex<Vec<BroadcastClipRequest>>>,
+        /// The versions small copies were asked for of.
+        pub copies: Arc<std::sync::Mutex<Vec<String>>>,
     }
 
     impl FakeBackend {
@@ -842,6 +912,7 @@ pub(crate) mod tests {
                 silent: false,
                 broadcast: None,
                 broadcast_clips: Arc::default(),
+                copies: Arc::default(),
             }
         }
 
@@ -854,6 +925,24 @@ pub(crate) mod tests {
     }
 
     impl OnlineSourceBackend for FakeBackend {
+        fn copy_small(
+            &self,
+            _tool: &Path,
+            from: CopySource,
+            ready: CopyReady,
+        ) -> BoxFuture<Result<(), SourceError>> {
+            let format = from.whole.map(|version| version.format);
+            self.copies.lock().unwrap().extend(format);
+            let folder = tempfile::tempdir().unwrap();
+            let path = folder.path().join("small.mp4");
+            std::fs::write(&path, "small").unwrap();
+            Box::pin(async move {
+                let footage = super::super::thumbnails::Footage::File(path);
+                ready(SmallCopy::new(footage, Arc::new(folder)));
+                Ok(())
+            })
+        }
+
         fn find_broadcast(
             &self,
             _tool: &Path,
@@ -880,6 +969,8 @@ pub(crate) mod tests {
                 whole_playlist: false,
                 from_start: true,
                 own_clock: true,
+                by_piece: false,
+                small: None,
             };
             let anchor = Anchor {
                 player: Timecode::from_millis(10_000),
@@ -941,7 +1032,7 @@ pub(crate) mod tests {
             let silent = self.silent && !record;
             let mut stop = _control.stop.clone();
             Box::pin(async move {
-                // Like the real recorder, a recording runs until Stop & Save.
+                // Like the real recorder, a recording runs until Stop and save.
                 if record {
                     while !*stop.borrow() {
                         if stop.changed().await.is_err() {

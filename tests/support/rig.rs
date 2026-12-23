@@ -7,29 +7,36 @@ use std::path::{Path, PathBuf};
 use std::sync::{Arc, Mutex};
 use std::time::{Duration, Instant};
 
-use cliptera::app::{AppController, AppState, EditPlayers, EditorParts};
+use cliptera::app::{AppController, AppState, DirectorParts, EditPlayers, EditorParts};
 use cliptera::domain::settings::OutputSettings;
 use cliptera::domain::Settings;
 use cliptera::infrastructure::auto_edit::AutoEdit;
+use cliptera::infrastructure::cutout::Cutout;
+use cliptera::infrastructure::director::Director;
 use cliptera::infrastructure::editor::{Editor, LinkFolder};
 use cliptera::infrastructure::ffmpeg::FfmpegRenderer;
 use cliptera::infrastructure::ffprobe::FfprobeProbe;
 use cliptera::infrastructure::logging;
-use cliptera::infrastructure::mpv::MpvPlayer;
+use cliptera::infrastructure::mpv::{MpvPlayer, MpvStills};
+use cliptera::infrastructure::projects::FileProjectStore;
 use cliptera::infrastructure::settings_store::JsonSettingsStore;
 use cliptera::infrastructure::tool_locator::PathLocator;
 use cliptera::infrastructure::tool_verifier::ProcessToolVerifier;
-use cliptera::infrastructure::ytdlp::YtDlpBackend;
+use cliptera::infrastructure::ytdlp::{YtDlp, YtDlpBackend};
 use cliptera::services::auto_edit::AutoEditService;
 use cliptera::services::background::{Background, BoxFuture};
+use cliptera::services::cutout::CutoutService;
 use cliptera::services::desktop::NoDesktop;
+use cliptera::services::director::DirectorService;
 use cliptera::services::editor::EditorService;
 use cliptera::services::media::MediaService;
 use cliptera::services::playback::PlaybackBackend;
+use cliptera::services::project::ProjectService;
 use cliptera::services::render::RenderService;
 use cliptera::services::settings::{SettingsService, SettingsStore};
 use cliptera::services::source::SourceService;
-use cliptera::services::tools::{ToolKind, ToolService, ToolVerifier};
+use cliptera::services::thumbnails::ThumbnailReader;
+use cliptera::services::tools::{ExecutableLocator, ToolKind, ToolService, ToolVerifier};
 use cliptera::ui::{App, UiState};
 use i_slint_backend_testing::{
     AccessibleRole, ElementHandle, TestingBackend, TestingBackendOptions,
@@ -124,7 +131,13 @@ fn available() -> bool {
         .args(["-hide_banner", "-encoders"])
         .output()
         .is_ok_and(|o| String::from_utf8_lossy(&o.stdout).contains("libx264"));
-    let available = encoder && runs("ffprobe", "-version") && runs("yt-dlp", "--version");
+    let yt_dlp = PathLocator::from_env().locate("yt-dlp", None);
+    let available = encoder
+        && runs("ffprobe", "-version")
+        && yt_dlp.is_some_and(|tool| {
+            let mut command = YtDlp::new(tool).version_command().to_command();
+            command.output().is_ok_and(|o| o.status.success())
+        });
     assert!(
         available || std::env::var_os("CLIPTERA_REQUIRE_FFMPEG").is_none(),
         "FFmpeg with libx264, ffprobe and yt-dlp required"
@@ -195,6 +208,9 @@ impl Rig {
         .unwrap();
         let sink = background.sink();
         let background_sink = background.sink();
+        let cutouts = background.clone();
+        let directing = background.clone();
+        let projects = background.clone();
         let (checks, held) = tokio::sync::watch::channel(false);
         let controller = AppController::new(
             SettingsService::new(Box::new(store)),
@@ -226,9 +242,34 @@ impl Rig {
             Box::new(NoDesktop),
         );
         let mut controller = controller;
+        controller.set_cutout(CutoutService::new(Arc::new(Cutout::default()), cutouts));
+        // Shared by the Clipteras of one test, each a process of its own.
+        let data = std::env::var_os("CLIPTERA_TEST_DATA").map(PathBuf::from);
+        let data = data.unwrap_or_else(|| dir.path().join("data"));
+        controller.set_projects(ProjectService::new(
+            Arc::new(FileProjectStore::new(data)),
+            projects,
+        ));
+        // The models installed by hand for tests; none are downloaded.
+        let models = std::env::var_os("CLIPTERA_DIRECTOR_MODELS").map(PathBuf::from);
+        let models = models.unwrap_or_else(|| dir.path().join("models"));
+        let analyses = dir.path().join("analyses");
+        let preview = background_sink.clone();
+        controller.set_director(DirectorParts::new(
+            DirectorService::new(
+                Arc::new(Director::in_folders(Some(models), Some(analyses))),
+                directing,
+            ),
+            Box::new(move || Ok(Box::new(MpvPlayer::for_directing(preview.clone())?))),
+        ));
         let more = background_sink.clone();
         controller.set_player_factory(Box::new(move || {
             MpvPlayer::new(more.clone()).map(|player| Box::new(player) as Box<dyn PlaybackBackend>)
+        }));
+        let pictures = background_sink.clone();
+        controller.set_thumbnails(Box::new(move || {
+            MpvStills::new(pictures.clone())
+                .map(|reader| Box::new(reader) as Box<dyn ThumbnailReader>)
         }));
         let app = App::new(controller, events).unwrap();
         app.window().show().unwrap();
@@ -348,6 +389,38 @@ impl Rig {
             position: at,
             button,
         });
+        self.pump(Duration::from_millis(80));
+    }
+
+    /// A right-click, which opens what is there's menu.
+    #[allow(dead_code)]
+    pub fn right_click_at(&self, at: LogicalPosition) {
+        let button = PointerEventButton::Right;
+        self.event(WindowEvent::PointerMoved { position: at });
+        self.event(WindowEvent::PointerPressed {
+            position: at,
+            button,
+        });
+        self.event(WindowEvent::PointerReleased {
+            position: at,
+            button,
+        });
+        self.pump(Duration::from_millis(80));
+    }
+
+    /// Chooses an entry of the menu open: a submenu's, too, once it is open.
+    #[allow(dead_code)]
+    pub fn menu(&self, title: &str) {
+        // The open menu is drawn last: the page may show the same words.
+        let entry = ElementHandle::find_by_accessible_label(self.app.window(), title)
+            .filter(|e| e.accessible_role() == Some(AccessibleRole::Text) && e.size().width > 0.0)
+            .last()
+            .unwrap_or_else(|| {
+                self.shot("no-menu-entry");
+                panic!("no menu entry {title:?}")
+            });
+        // Where it is in its menu, not in the window.
+        entry.mock_single_click(PointerEventButton::Left);
         self.pump(Duration::from_millis(80));
     }
 

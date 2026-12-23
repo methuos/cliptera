@@ -1,0 +1,539 @@
+// Who speaks, which camera is shown, what of it and how it changes, along
+// the recording.
+
+import { ScrollView } from "std-widgets.slint";
+import { Theme, Metrics } from "../theme.slint";
+import { Icon, Icons } from "icons.slint";
+import { WideTip } from "tip.slint";
+import { ToolButton } from "edit-controls.slint";
+import { DirectorUi, DirectorCommand, DirectorShotView } from "../director-state.slint";
+
+component Tool inherits ToolButton {
+    in property <DirectorCommand> command;
+    clicked => { DirectorUi.do(self.command); }
+}
+
+component Lane inherits Text {
+    color: Theme.text-muted;
+    font-size: Theme.font-xs;
+    horizontal-alignment: left;
+    vertical-alignment: center;
+    overflow: elide;
+}
+
+component CameraBlock inherits Rectangle {
+    in property <DirectorShotView> shot;
+    callback pick();
+    // The pointer rests on it, or left it.
+    callback rest(bool);
+    border-radius: 4px;
+    border-width: root.shot.selected ? 2px : 1px;
+    border-color: root.shot.selected ? Theme.mode-director : Theme.border-strong;
+    background: Theme.surface-raised;
+    clip: true;
+    accessible-role: button;
+    accessible-label: root.shot.camera + ", " + root.shot.who;
+    accessible-action-default => { root.pick(); }
+    if root.shot.has-picture: Image {
+        x: 0;
+        height: 100%;
+        width: self.height * 16 / 9;
+        source: root.shot.picture;
+        image-fit: cover;
+        opacity: 0.85;
+    }
+    if root.width > 34px: Rectangle {
+        x: 3px;
+        y: parent.height - 18px;
+        width: min(parent.width - 6px, name.preferred-width + 8px);
+        height: 16px;
+        border-radius: 3px;
+        background: #000000b8;
+        name := Text {
+            x: 4px;
+            width: min(self.preferred-width, root.width - 14px);
+            text: root.shot.camera;
+            color: #ffffff;
+            font-size: Theme.font-xs;
+            overflow: elide;
+        }
+    }
+    TouchArea {
+        mouse-cursor: pointer;
+        clicked => { root.pick(); }
+        changed has-hover => { root.rest(self.has-hover); }
+    }
+}
+
+// Who is framed: one person in their colour, several or the whole scene with
+// a sign of their own.
+component FramingBlock inherits Rectangle {
+    in property <DirectorShotView> shot;
+    callback pick();
+    callback rest(bool);
+    border-radius: 3px;
+    background: root.shot.tone;
+    border-width: root.shot.selected ? 2px : 0px;
+    border-color: #ffffff;
+    clip: true;
+    if root.shot.kind > 0 && root.width > 20px: Icon {
+        x: 4px;
+        source: root.shot.kind == 1 ? Icons.layers : Icons.maximize;
+        tint: #ffffff;
+        size: 12px;
+    }
+    if root.width > 40px: Text {
+        x: root.shot.kind > 0 ? 20px : 5px;
+        width: parent.width - self.x - 3px;
+        height: 100%;
+        vertical-alignment: center;
+        horizontal-alignment: left;
+        text: root.shot.who;
+        color: #ffffff;
+        font-size: Theme.font-xs;
+        overflow: elide;
+    }
+    TouchArea {
+        mouse-cursor: pointer;
+        clicked => { root.pick(); }
+        changed has-hover => { root.rest(self.has-hover); }
+    }
+}
+
+export component DirectorTimeline inherits VerticalLayout {
+    callback focus-keys();
+    spacing: 4px;
+
+    property <length> ruler: 20px;
+    property <length> voices: DirectorUi.rows * 18px + 4px;
+    property <length> cameras: 42px;
+    property <length> frames: 22px;
+    property <length> changes: 18px;
+    property <length> pad: 10px;
+    property <length> names: 78px;
+    property <float> pps: DirectorUi.total > 0
+        ? max(0.005, (scroll.visible-width - 2 * self.pad) / 1px / DirectorUi.total) * DirectorUi.zoom : 10;
+    property <length> playhead: self.pad + DirectorUi.position * self.pps * 1px;
+    // Zooming in goes on until a second is this wide.
+    property <float> most: max(1, DirectorUi.total * 120 / max(1, scroll.visible-width / 1px));
+    property <float> wanted: 74 / self.pps;
+    property <float> step: self.wanted <= 0.5 ? 0.5 : self.wanted <= 1 ? 1 : self.wanted <= 2 ? 2
+        : self.wanted <= 5 ? 5 : self.wanted <= 10 ? 10 : self.wanted <= 30 ? 30 : self.wanted <= 60 ? 60
+        : self.wanted <= 300 ? 300 : self.wanted <= 600 ? 600 : self.wanted <= 1800 ? 1800
+        : self.wanted <= 3600 ? 3600 : 14400;
+    // What is seen of it; only that is drawn.
+    property <float> from: max(0, (-scroll.content-x - self.pad) / 1px / self.pps);
+    property <float> to: self.from + scroll.visible-width / 1px / self.pps;
+
+    function tell() { DirectorUi.view(root.from, root.to); }
+    init => { self.tell(); }
+    changed from => { self.tell(); }
+    changed to => { self.tell(); }
+    changed playhead => {
+        if (self.playhead < -scroll.content-x || self.playhead > scroll.visible-width - scroll.content-x) {
+            scroll.content-x = clamp(60px - self.playhead,
+                min(0px, scroll.visible-width - scroll.content-width), 0px);
+        }
+    }
+    property <length> furthest: min(0px, scroll.visible-width - scroll.content-width);
+    // What is at `place` of the part that is seen stays there.
+    function zoom-round(next: float, place: length) {
+        let at = (place - scroll.content-x - root.pad) / 1px / root.pps;
+        DirectorUi.zoom = clamp(next, 1, root.most);
+        scroll.content-x = clamp(place - root.pad - at * root.pps * 1px, root.furthest, 0px);
+    }
+    // Round the playhead, or the middle if that isn't seen.
+    function zoom-to(next: float) {
+        let place = root.playhead + scroll.content-x;
+        root.zoom-round(next, place >= 0px && place <= scroll.visible-width ? place : scroll.visible-width / 2);
+    }
+    function show-part(start: float, length: float) {
+        if (length > 0 && DirectorUi.total > 0) {
+            // It takes half of the width, with a quarter on both sides.
+            DirectorUi.zoom = clamp(DirectorUi.total / length / 2, 1, root.most);
+            scroll.content-x = clamp((scroll.visible-width - length * root.pps * 1px) / 2
+                - root.pad - start * root.pps * 1px, root.furthest, 0px);
+        }
+    }
+
+    // The shot the pointer rests on, and what is told about it a moment later.
+    property <int> resting: -1;
+    property <length> resting-x;
+    property <string> told;
+    function rest(id: int, over: bool, x: length) {
+        if (over) {
+            root.resting = id;
+            root.resting-x = x;
+            root.told = "";
+        } else if (root.resting == id) {
+            root.resting = -1;
+            root.told = "";
+        }
+    }
+    Timer {
+        interval: 350ms;
+        running: root.resting >= 0 && root.told == "";
+        triggered => {
+            root.told = DirectorUi.about-shot(root.resting);
+            if (root.told == "") {
+                root.resting = -1;
+            }
+        }
+    }
+
+    HorizontalLayout {
+        cache-rendering-hint: true;
+        height: 28px;
+        spacing: 2px;
+        Tool { icon: Icons.undo; label: @tr("Undo (Ctrl+Z)"); command: undo; enabled: DirectorUi.can-undo; }
+        Tool { icon: Icons.redo; label: @tr("Redo (Ctrl+Shift+Z)"); command: redo; enabled: DirectorUi.can-redo; }
+        ToolButton {
+            icon: Icons.edit;
+            text: DirectorUi.edits ? @tr("Editing") : @tr("Edit timeline");
+            label: DirectorUi.edits ? @tr("Stop changing shots by hand") : @tr("Allow manual edits");
+            tone: DirectorUi.edits ? Theme.mode-director : Theme.text-muted;
+            enabled: DirectorUi.analyzed;
+            clicked => {
+                DirectorUi.allow-edits(!DirectorUi.edits);
+                if (DirectorUi.edits) { DirectorUi.tab = 1; }
+            }
+        }
+        Tool { icon: Icons.clip; text: Metrics.spacious ? @tr("Split") : ""; label: @tr("Split (S)"); command: split; enabled: DirectorUi.can-edit; }
+        Tool {
+            icon: Icons.link; text: Metrics.spacious ? @tr("Merge") : ""; label: @tr("Merge with the next shot"); command: join;
+            enabled: DirectorUi.can-edit && DirectorUi.shot.can-join;
+        }
+        Tool { icon: Icons.to-live; label: @tr("The video starts here (I)"); command: mark-start; enabled: DirectorUi.analyzed; }
+        Tool { icon: Icons.stop; label: @tr("The video ends here (O)"); command: mark-end; enabled: DirectorUi.analyzed; }
+        if DirectorUi.ranged: Tool {
+            icon: Icons.close; text: Metrics.spacious ? @tr("Everything") : ""; label: @tr("Export the whole recording"); command: whole-range;
+        }
+        Rectangle { horizontal-stretch: 1; }
+        Tool {
+            icon: Icons.person; text: Metrics.spacious ? @tr("Look again") : "";
+            label: @tr("Analyse the selected shot, or the marked part, again");
+            command: look-again;
+            enabled: DirectorUi.analyzed && !DirectorUi.analyzing && !DirectorUi.rendering;
+        }
+        Tool {
+            icon: Icons.reset; text: Metrics.spacious ? @tr("Reset") : ""; label: @tr("Bring back the automatic shots"); command: reset;
+            enabled: DirectorUi.analyzed && !DirectorUi.analyzing && !DirectorUi.rendering;
+        }
+        if DirectorUi.doubts.length > 0: Tool {
+            icon: Icons.alert; label: @tr("Go to the next uncertain part"); command: next-doubt;
+        }
+        ToolButton {
+            icon: Icons.maximize;
+            label: DirectorUi.shot.there ? @tr("Zoom to the selected shot") : @tr("Zoom to what is exported");
+            enabled: DirectorUi.shot.there || DirectorUi.ranged;
+            clicked => {
+                if (DirectorUi.shot.there) {
+                    root.show-part(DirectorUi.shot.from, DirectorUi.shot.length);
+                } else {
+                    root.show-part(DirectorUi.range-start, DirectorUi.range-end - DirectorUi.range-start);
+                }
+            }
+        }
+        ToolButton {
+            icon: Icons.fit;
+            label: @tr("Show the whole recording");
+            enabled: DirectorUi.zoom > 1;
+            clicked => {
+                DirectorUi.zoom = 1;
+                scroll.content-x = 0px;
+            }
+        }
+        ToolButton {
+            icon: Icons.zoom-out;
+            label: @tr("Zoom timeline out");
+            enabled: DirectorUi.zoom > 1;
+            clicked => { root.zoom-to(DirectorUi.zoom / 1.6); }
+        }
+        ToolButton {
+            icon: Icons.zoom-in;
+            label: @tr("Zoom timeline in");
+            enabled: DirectorUi.total > 0 && DirectorUi.zoom < root.most;
+            clicked => { root.zoom-to(DirectorUi.zoom * 1.6); }
+        }
+    }
+
+    frame := Rectangle {
+        height: root.ruler + root.voices + root.cameras + root.frames + root.changes + 18px;
+        Rectangle {
+            border-radius: Theme.radius;
+            border-width: 1px;
+            border-color: Theme.border;
+            background: Theme.surface-sunken;
+            clip: true;
+
+            // Kept as drawn while only the playhead moves.
+            HorizontalLayout {
+                cache-rendering-hint: true;
+                Rectangle {
+                    width: root.names;
+                    background: Theme.card;
+                    Lane { x: 8px; y: root.ruler; width: root.names - 12px; height: root.voices; text: @tr("Speakers"); }
+                    Lane { x: 8px; y: root.ruler + root.voices; width: root.names - 12px; height: root.cameras; text: @tr("Cameras"); }
+                    Lane { x: 8px; y: root.ruler + root.voices + root.cameras; width: root.names - 12px; height: root.frames; text: @tr("Framing"); }
+                    Lane { x: 8px; y: root.ruler + root.voices + root.cameras + root.frames; width: root.names - 12px; height: root.changes; text: @tr("Changes"); }
+                    Rectangle { x: parent.width - 1px; width: 1px; background: Theme.border; }
+                }
+                scroll := ScrollView {
+                    horizontal-stretch: 1;
+                    mouse-drag-pan-enabled: false;
+                    vertical-scrollbar-policy: always-off;
+                    content-width: max(self.visible-width, DirectorUi.total * root.pps * 1px + 2 * root.pad);
+                    content-height: self.visible-height;
+
+                    // The wheel moves along the recording, and with Ctrl zooms where
+                    // the pointer is. Where all of it is seen, the page scrolls.
+                    TouchArea {
+                        width: scroll.content-width;
+                        height: scroll.content-height;
+                        scroll-event(event) => {
+                            if (event.modifiers.control && event.delta-y != 0) {
+                                root.zoom-round(DirectorUi.zoom * (event.delta-y > 0 ? 1.25 : 0.8),
+                                    self.mouse-x + scroll.content-x);
+                                return accept;
+                            }
+                            if (DirectorUi.zoom <= 1) {
+                                return reject;
+                            }
+                            let by = abs(event.delta-x) > abs(event.delta-y) ? event.delta-x : event.delta-y;
+                            scroll.content-x = clamp(scroll.content-x + by, root.furthest, 0px);
+                            return accept;
+                        }
+
+                        // The whole column of the selected shot.
+                        if DirectorUi.shot.there: Rectangle {
+                            x: root.pad + DirectorUi.shot.from * root.pps * 1px;
+                            width: max(2px, DirectorUi.shot.length * root.pps * 1px);
+                            height: 100%;
+                            background: Theme.mode-director.transparentize(0.86);
+                        }
+
+                        TouchArea {
+                            function go() {
+                                DirectorUi.seek(clamp((self.mouse-x - root.pad) / 1px / root.pps, 0, DirectorUi.total));
+                            }
+                            pointer-event(event) => {
+                                if (event.kind == PointerEventKind.down && event.button == PointerEventButton.left) {
+                                    root.focus-keys();
+                                    self.go();
+                                }
+                            }
+                            moved => { if (self.pressed) { self.go(); } }
+                        }
+
+                        if DirectorUi.total > 0: Rectangle {
+                            y: 0;
+                            height: root.ruler;
+                            property <int> first: floor(root.from / root.step);
+                            for i in min(60, floor((root.to - root.from) / root.step) + 2): Rectangle {
+                                property <float> time: (parent.first + i) * root.step;
+                                visible: self.time <= DirectorUi.total;
+                                x: root.pad + self.time * root.pps * 1px;
+                                width: 1px;
+                                height: 100%;
+                                Rectangle { y: parent.height - 5px; height: 5px; background: Theme.text-faint; }
+                                Text {
+                                    x: 4px;
+                                    y: 2px;
+                                    visible: parent.visible && parent.x + self.x + self.width <= scroll.content-width;
+                                    text: DirectorUi.clock(parent.time);
+                                    color: Theme.text-faint;
+                                    font-size: Theme.font-xs;
+                                    font-family: Theme.mono-family;
+                                }
+                            }
+                        }
+
+                        // Who speaks: everyone on a row of their own.
+                        Rectangle {
+                            x: root.pad;
+                            y: root.ruler + 2px;
+                            width: parent.width - 2 * root.pad;
+                            height: root.voices;
+                            for turn in DirectorUi.turns: Rectangle {
+                                x: turn.start * root.pps * 1px;
+                                y: turn.row * 18px;
+                                width: max(2px, turn.length * root.pps * 1px);
+                                height: 16px;
+                                border-radius: 3px;
+                                background: turn.tone;
+                                accessible-role: text;
+                                accessible-label: @tr("{} speaks", turn.name);
+                                if self.width > 40px: Text {
+                                    x: 5px;
+                                    width: parent.width - 8px;
+                                    height: 100%;
+                                    vertical-alignment: center;
+                                    horizontal-alignment: left;
+                                    text: turn.name;
+                                    color: #ffffff;
+                                    font-size: Theme.font-xs;
+                                    overflow: elide;
+                                }
+                            }
+                        }
+
+                        track := Rectangle {
+                            x: root.pad;
+                            y: root.ruler + root.voices;
+                            width: parent.width - 2 * root.pad;
+                            height: root.cameras + root.frames + root.changes;
+                            // Where the middle of a shot is seen, across the
+                            // timeline.
+                            pure function place(shot: DirectorShotView) -> length {
+                                return root.names + scroll.content-x + root.pad
+                                    + (max(shot.start, root.from) + min(shot.start + shot.length, root.to)) / 2 * root.pps * 1px;
+                            }
+
+                            for shot in DirectorUi.shots: CameraBlock {
+                                shot: shot;
+                                x: shot.start * root.pps * 1px;
+                                y: 1px;
+                                width: max(2px, shot.length * root.pps * 1px - 1px);
+                                height: root.cameras - 3px;
+                                pick => {
+                                    root.focus-keys();
+                                    DirectorUi.select(shot.id);
+                                }
+                                rest(over) => { root.rest(shot.id, over, track.place(shot)); }
+                            }
+                            for shot in DirectorUi.shots: FramingBlock {
+                                shot: shot;
+                                x: shot.start * root.pps * 1px;
+                                y: root.cameras;
+                                width: max(2px, shot.length * root.pps * 1px - 1px);
+                                height: root.frames - 3px;
+                                pick => {
+                                    root.focus-keys();
+                                    DirectorUi.select(shot.id);
+                                }
+                                rest(over) => { root.rest(shot.id, over, track.place(shot)); }
+                            }
+                            // Where it isn't sure who should be framed.
+                            for doubt in DirectorUi.doubts: Rectangle {
+                                x: doubt.start * root.pps * 1px;
+                                y: root.cameras + root.frames - 7px;
+                                width: max(2px, doubt.length * root.pps * 1px);
+                                height: 4px;
+                                border-radius: 2px;
+                                background: #fbbf24;
+                                accessible-role: text;
+                                accessible-label: @tr("Uncertain at {}", DirectorUi.clock(doubt.start));
+                            }
+                            // Where the selected shot's frame starts to move.
+                            for key in DirectorUi.keys: Rectangle {
+                                x: key.at * root.pps * 1px - 4px;
+                                y: root.cameras + (root.frames - 3px - self.height) / 2;
+                                width: 8px;
+                                height: 8px;
+                                border-radius: 2px;
+                                background: #ffffff;
+                                border-width: 1px;
+                                border-color: #000000;
+                                transform-rotation: 45deg;
+                            }
+                            // How each shot begins: a cut of the recording itself
+                            // (faint), one of the director's, or a glide as long
+                            // as it takes. A click changes one into the other.
+                            for shot in DirectorUi.shots: Rectangle {
+                                visible: !shot.first;
+                                x: shot.start * root.pps * 1px - (shot.glide ? 0px : 1px);
+                                y: root.cameras + root.frames + 2px;
+                                width: shot.glide ? max(8px, min(0.9, shot.length / 2) * root.pps * 1px) : 3px;
+                                height: root.changes - 6px;
+                                border-radius: shot.glide ? 6px : 1px;
+                                background: shot.glide ? Theme.mode-director : shot.own-cut ? Theme.border-strong : Theme.text;
+                            }
+                            if DirectorUi.can-edit: Rectangle {
+                                for shot in DirectorUi.shots: edge := TouchArea {
+                                    property <bool> going;
+                                    property <length> from-x;
+                                    property <float> was;
+                                    visible: !shot.first;
+                                    x: shot.start * root.pps * 1px - 5px;
+                                    width: 10px;
+                                    y: 0;
+                                    height: root.cameras + root.frames;
+                                    mouse-cursor: ew-resize;
+                                    accessible-role: slider;
+                                    accessible-label: @tr("Where {} starts", shot.who);
+                                    accessible-value: DirectorUi.clock(shot.start);
+                                    pointer-event(event) => {
+                                        if (event.kind == PointerEventKind.down) {
+                                            self.going = false;
+                                            self.was = shot.start;
+                                            self.from-x = self.absolute-position.x + self.mouse-x;
+                                            root.focus-keys();
+                                        }
+                                    }
+                                    moved => {
+                                        if (self.pressed) {
+                                            DirectorUi.move-start(shot.id, self.was
+                                                + (self.absolute-position.x + self.mouse-x - self.from-x) / 1px / root.pps, self.going);
+                                            self.going = true;
+                                        }
+                                    }
+                                }
+                                for shot in DirectorUi.shots: TouchArea {
+                                    visible: !shot.first;
+                                    x: shot.start * root.pps * 1px - 6px;
+                                    y: root.cameras + root.frames;
+                                    width: 14px;
+                                    height: root.changes;
+                                    mouse-cursor: pointer;
+                                    accessible-role: button;
+                                    accessible-label: shot.glide ? @tr("Cut to {}", shot.who) : @tr("Glide to {}", shot.who);
+                                    accessible-action-default => { self.clicked(); }
+                                    clicked => {
+                                        DirectorUi.select(shot.id);
+                                        DirectorUi.set-glide(shot.id, !shot.glide);
+                                    }
+                                }
+                            }
+                        }
+
+                        // What isn't exported is darker.
+                        if DirectorUi.ranged: Rectangle {
+                            Rectangle {
+                                x: root.pad;
+                                width: DirectorUi.range-start * root.pps * 1px;
+                                background: Theme.surface-sunken.transparentize(0.3);
+                            }
+                            Rectangle {
+                                x: root.pad + DirectorUi.range-end * root.pps * 1px;
+                                width: max(0px, parent.width - self.x);
+                                background: Theme.surface-sunken.transparentize(0.3);
+                            }
+                        }
+                    }
+                }
+            }
+            if DirectorUi.total > 0: Rectangle {
+                x: root.names;
+                y: 0;
+                width: scroll.visible-width;
+                height: scroll.visible-height;
+                clip: true;
+                Rectangle {
+                    x: scroll.content-x + root.playhead - 1px;
+                    width: 2px;
+                    background: Theme.danger;
+                }
+            }
+            if DirectorUi.total <= 0: Text {
+                text: @tr("Add a podcast to see its timeline");
+                color: Theme.text-faint;
+                font-size: Theme.font-sm;
+            }
+        }
+        if root.resting >= 0 && root.told != "": WideTip {
+            x: clamp(root.resting-x - self.width / 2, 0px, max(0px, frame.width - self.width));
+            y: root.ruler + root.voices - self.height - 4px;
+            text: root.told;
+        }
+    }
+}

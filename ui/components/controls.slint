@@ -37,6 +37,11 @@ export component ToneButton inherits Rectangle {
     accessible-role: button;
     accessible-label: text;
     accessible-enabled: enabled;
+    accessible-action-default => {
+        if (root.enabled) {
+            root.clicked();
+        }
+    }
 
     touch := TouchArea {
         enabled: root.enabled;
@@ -89,6 +94,11 @@ export component IconButton inherits Rectangle {
     accessible-role: button;
     accessible-label: label;
     accessible-enabled: enabled;
+    accessible-action-default => {
+        if (root.enabled) {
+            root.clicked();
+        }
+    }
 
     touch := TouchArea {
         enabled: root.enabled;
@@ -124,6 +134,9 @@ export component InputField inherits Rectangle {
     out property <bool> has-focus: input.has-focus;
     callback edited(string);
     callback accepted(string);
+    // Esc pressed, for the fields that say so.
+    in property <bool> cancellable: false;
+    callback cancelled();
 
     public function select-all() {
         input.select-all();
@@ -211,6 +224,10 @@ export component InputField inherits Rectangle {
                     }
                 }
                 key-pressed(event) => {
+                    if (root.cancellable && event.text == Key.Escape) {
+                        root.cancelled();
+                        return accept;
+                    }
                     if (!root.digits || event.modifiers.control || event.modifiers.alt || event.modifiers.meta) {
                         return reject;
                     }
@@ -263,11 +280,13 @@ export component SyncedField inherits InputField {
     }
 }
 
-// Checkbox with a label and an optional second line.
+// Checkbox with a label and an optional second line. It shows what is held
+// elsewhere, and a click only asks for a change: were `checked` changed here,
+// it would no longer follow what it was given.
 export component CheckRow inherits Rectangle {
     in property <string> label;
     in property <string> sublabel;
-    in-out property <bool> checked: false;
+    in property <bool> checked: false;
     in property <bool> enabled: true;
     callback toggled(bool);
 
@@ -277,13 +296,15 @@ export component CheckRow inherits Rectangle {
     accessible-label: label;
     accessible-checked: checked;
     accessible-enabled: enabled;
+    accessible-action-default => {
+        if (root.enabled) {
+            root.toggled(!root.checked);
+        }
+    }
 
     touch := TouchArea {
         enabled: root.enabled;
-        clicked => {
-            root.checked = !root.checked;
-            root.toggled(root.checked);
-        }
+        clicked => { root.toggled(!root.checked); }
     }
 
     layout := HorizontalLayout {
@@ -324,6 +345,42 @@ export component CheckRow inherits Rectangle {
                 wrap: word-wrap;
             }
         }
+    }
+}
+
+// A time that goes on, in the middle of its height. Its room is made anew
+// only when it needs another: a text's own would have the whole page laid
+// out and drawn again with every new time. A 1 is narrower than other digits
+// in many fonts, which is no reason to make the room smaller.
+export component RunningTime inherits Rectangle {
+    in property <string> text;
+    in property <brush> text-color <=> shown.color;
+    in property <length> font-size <=> shown.font-size;
+    in property <int> font-weight <=> shown.font-weight;
+
+    property <length> needed: shown.preferred-width;
+    property <length> room;
+    changed needed => {
+        if (self.needed > self.room || self.needed < self.room - 1.5 * root.font-size) {
+            self.room = self.needed;
+        }
+    }
+    init => { self.room = self.needed; }
+
+    horizontal-stretch: 0;
+    width: self.room;
+    accessible-role: AccessibleRole.text;
+    accessible-label: root.text;
+
+    shown := Text {
+        x: 0px;
+        y: 0px;
+        width: 100%;
+        height: 100%;
+        text: root.text;
+        font-family: Theme.mono-family;
+        vertical-alignment: center;
+        accessible-role: none;
     }
 }
 

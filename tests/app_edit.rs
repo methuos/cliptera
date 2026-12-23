@@ -52,16 +52,41 @@ fn videos_are_edited_and_exported() {
     rig.app.dispatch(Action::Edit(E::AddMusic(song)));
     rig.wait("the music", |s| s.edit.project.timeline.music.is_some());
 
-    // Text, typed into its field: the keys don't reach the timeline.
+    // A text box on the picture, typed in at once: the keys don't reach the
+    // timeline.
     rig.app.dispatch(Action::Edit(E::Seek(3.0)));
-    rig.click("Add text");
-    rig.fill("Text", "is this it");
+    let canvas = rig.id("EditPreview::canvas").unwrap();
+    rig.right_click_at(rig.middle(&canvas));
+    rig.menu("Add text");
+    rig.pump(Duration::from_millis(100));
+    assert!(rig.app.with_state(|s| s.edit.typing.is_some()));
+    rig.type_text("is this it");
     assert_eq!(rig.app.with_state(clips), 2);
     let text = |s: &AppState| s.edit.project.timeline.texts[0].text.clone();
     assert_eq!(rig.app.with_state(text), "is this it");
     rig.fill("Text", "مرحبا بكم");
     assert_eq!(rig.app.with_state(text), "مرحبا بكم");
     rig.shot("edit-text");
+    // Esc ends the typing; the box is copied and pasted as large.
+    rig.key(slint::platform::Key::Escape);
+    rig.pump(Duration::from_millis(100));
+    assert_eq!(rig.app.with_state(|s| s.edit.typing), None);
+    assert!(rig.find_all("Text", AccessibleRole::TextInput).is_empty());
+    rig.ctrl("c");
+    rig.ctrl("v");
+    let texts = rig
+        .app
+        .with_state(|s| s.edit.project.timeline.texts.clone());
+    assert_eq!(texts.len(), 2);
+    assert_eq!(
+        (texts[1].text.as_str(), texts[1].size),
+        ("مرحبا بكم", texts[0].size)
+    );
+    rig.ctrl("z");
+    assert_eq!(
+        rig.app.with_state(|s| s.edit.project.timeline.texts.len()),
+        1
+    );
 
     // A click on the timeline gives the keyboard back.
     let clip = rig.find("ranked clutch.mp4", AccessibleRole::Button);
@@ -117,7 +142,9 @@ fn videos_are_edited_and_exported() {
     rig.shot("edit-exporting");
     rig.tab("Clip");
     assert_eq!(rig.app.with_state(|s| s.mode), AppMode::Clip);
-    rig.wait("the export", |s| s.edit.export.is_none());
+    rig.wait_for(Duration::from_secs(180), "the export", |s| {
+        s.edit.export.is_none()
+    });
     rig.shot("edit-exported-elsewhere");
     assert_eq!(rig.saved(), ["ranked clutch_edit.mp4"]);
     let (size, rate, length) = facts(&rig.path("out/ranked clutch_edit.mp4"));

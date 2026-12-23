@@ -274,9 +274,7 @@ impl AppController {
         self.state.broadcast.fetching = false;
         let (media, anchor) = match result {
             Ok(ready) => ready,
-            Err(error) => {
-                return self.problem("That moment can't be shown", &error.to_string());
-            }
+            Err(error) => return self.problem("That moment can't be shown", &error.reason()),
         };
         let Some(player) = &mut self.player else {
             return Update::Nothing;
@@ -303,7 +301,10 @@ impl AppController {
         );
         // Until its picture is there.
         self.state.broadcast.fetching = true;
-        if matches!(self.state.mode, AppMode::Edit | AppMode::Auto) {
+        if matches!(
+            self.state.mode,
+            AppMode::Edit | AppMode::Auto | AppMode::Director
+        ) {
             self.set_source_aside();
         }
         Update::Source
@@ -627,6 +628,7 @@ impl AppController {
                     request.output.display()
                 );
                 self.state.live_progress = "Starting…".into();
+                self.state.live_note = None;
                 self.state.live_cancelling = false;
                 self.state.live_clip = LiveClipState::Saving {
                     output: request.output.clone(),

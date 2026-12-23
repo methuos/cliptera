@@ -12,7 +12,7 @@ jobs:
       matrix:
         os: [ubuntu-24.04, windows-2022]
     runs-on: ${{ matrix.os }}
-    timeout-minutes: 45
+    timeout-minutes: 90
     env:
       CARGO_BUILD_JOBS: 2
       CARGO_PROFILE_DEV_DEBUG: 0
@@ -23,10 +23,12 @@ jobs:
       - name: Private tools folder
         shell: python
         run: |
-          import os
+          import os, sys
           from pathlib import Path
           with open(os.environ['GITHUB_ENV'], 'a') as f:
               f.write('CLIPTERA_TOOLS_DIR=' + str(Path(os.environ['RUNNER_TEMP'])/'cliptera-tools') + '\n')
+              # The tools bring a Python of their own, first in PATH below.
+              f.write('SYSTEM_PYTHON=' + Path(sys.executable).as_posix() + '\n')
       - name: Linux GUI build dependencies
         if: runner.os == 'Linux'
         run: |
@@ -72,6 +74,9 @@ jobs:
           HTTP_PROXY: http://127.0.0.1:9
           ALL_PROXY: http://127.0.0.1:9
         run: target/debug/cliptera --prepare-tools
+      - name: Update the tools, and finish updates that were cut off
+        shell: bash
+        run: '"$SYSTEM_PYTHON" .github/scripts/test-tool-updates.py target/debug/cliptera'
       - uses: actions/upload-artifact@v7
         with:
           name: cliptera-native-${{ runner.os }}-${{ runner.arch }}

@@ -45,12 +45,12 @@ struct RemoteMediaSource {
 ```
 
 `MediaSource` exposes `title()`, `duration()` (`None` while live),
-`resolution()`, `platform()` and `is_live()`. The source card and the Clip Range
+`resolution()`, `platform()` and `is_live()`. The source card and the Clip range
 use only these, so they work the same for local and online sources.
 
 ```
-Source URL ─► SourceUrl::parse (offline) ─► SourcePlatform
-          └─ Validate ─► SourceService ─► OnlineSourceBackend (YtDlpBackend)
+Video link ─► SourceUrl::parse (offline) ─► SourcePlatform
+          └─ Open link ─► SourceService ─► OnlineSourceBackend (YtDlpBackend)
                                   └─ background task ─► RemoteMediaInfo
 Open File ─► MediaService ─► MediaProbe (FfprobeProbe) ─► Media
                     ... ─► ServiceEvent ─► AppController ─► Update ─► UI
@@ -140,8 +140,65 @@ arrives after it was superseded is ignored.
    the UI thread dispatches them as `Action::Service`.
 5. The bridge refreshes only what the returned `Update` affects.
 
+An event the user waits for (`EventSink::send_now`) wakes the UI thread instead
+of waiting for the pump.
+
 Only the controller mutates state, and only on the UI thread. Shared ownership
 there is plain `Rc`/`RefCell`. There is no `Arc<Mutex<_>>` around app state.
+
+## Going through a video
+
+A video has two readers, each a libmpv of its own that keeps
+its file open and its decoder ready:
+
+- **The player** shows the preview. `infrastructure/mpv/seeks.rs` follows each
+  seek from mpv's reply over `SEEK` to `PLAYBACK_RESTART`, which says that the
+  picture is there. Until then nothing is drawn, as mpv may draw the picture of
+  before once more; then the right one is drawn at once, past the limit of 30
+  frames a second. mpv lets an exact seek finish before it begins the next, so
+  an outdated one is ended by a seek to a keyframe first. Steps with an arrow key
+  aren't ended: each is seen, and only the last asked for meanwhile follows.
+- **The stills** (`infrastructure/mpv/stills.rs`) are 320 pixels wide at most, without
+  sound, for the Clip range. `services/thumbnails.rs` decides what is asked for: one
+  picture at a time, always for where the pointer is now; the keyframe before the
+  place first where nothing near is known, then the very frame. While the player is
+  on its way somewhere it gets the decoder to itself: the exact picture being taken is
+  ended, and none is begun. Where the preview stands still, its own picture is the
+  one shown over the track. An answer whose
+  ticket isn't the one waited for is dropped, which covers what was overtaken and
+  a video closed meanwhile. Pictures are kept by the video (its path, size and
+  length) and the place, of which a video has a thousand at most, up to 48 MiB; the
+  one not used for the longest goes first. Nothing is written to the disk. The
+  reader ends when its page is left or its video closed, and after 20 s without use.
+
+While a handle or the mark is dragged, only stills are asked for, and they are the
+preview; the player goes once to where it is let go. Its position is taken as
+reached at once, for the mark and for I and O.
+
+An online video is gone through the same way, with these differences:
+
+- **Its stills come from a small version.** `ytdlp/preview.rs` picks the smallest one
+  with a shorter side of 200 pixels or more from what yt-dlp lists. It is read over
+  the network until there is a copy of it in the cache of online videos, made by
+  `ytdlp/small.rs`: whole, by yt-dlp, up to 128 MB. A long video in pieces (Twitch,
+  Kick) gets an outline instead (`ytdlp/outline.rs`): the first second of up to a
+  thousand pieces, every eighth of them first, behind a playlist of its own. Each has
+  a keyframe, so a place in hours of video takes milliseconds; the very frame comes
+  over the network, once the pointer has rested for 120 ms. The controller
+  (`controller/look.rs`) keeps the copy as long as a page has the video open.
+- **The small picture goes first.** The player may take seconds to get somewhere, so
+  the still of there is taken before any other and stands in for the preview.
+- **YouTube is asked for 4 MB at a time** (`request_size`, FFmpeg 8 or later). It slows
+  a request for all that follows down to about 180 KB/s, which made each seek take
+  one to four seconds; in pieces it takes a few tenths. yt-dlp's `http_chunk_size` says
+  which links need it.
+- **Refused links are looked up again.** When a site refuses a link that has run out,
+  mpv reports the end of the video. `controller/online.rs` tells this from a real end,
+  has yt-dlp find the links again, once, and goes on at the same place; so it does if
+  the first links are refused. Refused again, the preview says so and offers **Try again**.
+
+A live stream has no stills, and its seeks are sent as they are: it shows what it has
+meanwhile.
 
 ## Module map
 
@@ -156,16 +213,34 @@ src/
               clip.rs       Clip, RenderMode, output-name rules
               time.rs       Timecode (µs), TimeRange
               job.rs playback.rs settings.rs
-              studio.rs     9:16: webcams and gameplay as boxes on the frame,
+              studio.rs     Vertical: webcams and gameplay as boxes on the frame,
                             hit testing, dragging, snapping, the filter graph
+              director/     Speaker View: voices, faces' tracks, cameras in
+                            time, who is heard and who is seen, how sure that
+                            is, shots, crops, the project and its changes by
+                            hand
+              cutout.rs     which shape in a webcam is the streamer, and the
+                            masks' sizes
+              editor.rs     Edit's project: media, timeline, changes, the preview's
+                            and the export's filters
+              timing.rs     Edit's frames, and what is dragged on its timeline:
+                            how far it goes, what it snaps to
+              project.rs    a project's file: its versions, what is accepted
+                            from one, where its media may be
               fonts.rs      the built-in fonts, sized by their letters
               transcript.rs correction.rs captions.rs lyrics.rs
-                            Convey's subtitles: languages, lines, corrections,
+                            the subtitles of Cuts & Subtitles: languages, lines, corrections,
                             a song's lyrics, captions and their look
   services/   background.rs Background, ServiceEvent channel
               source.rs     OnlineSourceBackend port, SourceService, SourceError
               media.rs      MediaProbe port, MediaService, MediaLoadError
               tools.rs      ExecutableLocator + ToolVerifier ports, ToolService
+              cutout.rs     CutoutBackend port, CutoutService
+              director.rs   DirectorBackend port, DirectorService
+              project.rs    ProjectStore port, ProjectService: opening, saving and
+                            keeping unsaved work, off the UI thread
+              thumbnails.rs ThumbnailReader port, Thumbnails: the Clip range's
+                            pictures, which is asked for next and which are kept
               settings.rs playback.rs render.rs
   infrastructure/
               ytdlp/        yt-dlp command, YtDlpBackend, JSON + error parsing
@@ -174,16 +249,28 @@ src/
               tool_locator.rs tool_verifier.rs settings_store.rs logging.rs
               desktop.rs    file manager and notifications; signals.rs
               desktop_entry.rs  Linux archive's applications-menu entry
-              ffmpeg/ mpv/
+              ffmpeg/
+              mpv/          the players; seeks.rs follows seeks, stills.rs takes
+                            the Clip range's pictures
               encoder.rs    export encoding: graphics card (NVENC, QSV, AMF,
                             VA-API) or libx264, tested once, redone on failure
               speech.rs     whisper.cpp, set up on request (conda-forge,
                             checksummed models)
+              cutout.rs     webcams and Edit's parts without their background:
+                            set up on request, masks for an export, stills for the page
+              director/     Speaker View's models and their setup, the analysis,
+                            the render, and what is kept of a project
+              onnx_runtime.rs  ONNX Runtime, for cutout.rs and director/
               fonts.rs      the fonts' files, written where libass reads them
+              projects.rs   projects on the disk, the recent ones, and unsaved
+                            work for after a crash
   ui/         bridge.rs     callbacks ↔ actions, event pump, drag and drop;
-                            bridge/: edit.rs, studio.rs (9:16's boxes) and
-                            sections.rs (Settings' sections)
+                            bridge/: edit.rs, project.rs, director.rs and director_results.rs,
+                            studio.rs (Vertical's boxes),
+                            people.rs (streamers cut out while a video
+                            plays) and sections.rs (Settings' sections)
               frame_textures.rs  a video's frames, in textures filled again
+              soften.rs     a frame blurred, for Edit's preview
               convert.rs    AppState → view structs (unit tested)
               dialogs.rs    native file / folder dialogs
               setup.rs      the window of the first start
@@ -195,7 +282,7 @@ src/
 ui/
   app-window.slint          layout root, exports types to Rust
   theme.slint state.slint   design tokens + themes; view state and callbacks
-  components/               sidebar, mode-tabs, dock, notice, dialogs, options,
+  components/               sidebar, dock, notice, dialogs, options,
                             source-section, source-card, clip-range,
                             clip-fields, loading-screen, controls, icons, …
   pages/                    one per mode, and Settings
@@ -204,6 +291,56 @@ assets/icons/ assets/platforms/   bundled icons (see their READMEs)
 assets/fonts/                     fonts of texts and subtitles, licenses
 tests/                            integration + headless UI tests, fixtures
 ```
+
+## Speaker View
+
+A pipeline of its own, beside `AutoEdit` of Cuts & Subtitles and Edit's project; neither knows
+it. `domain/director` decides, without files or models, from what
+`infrastructure/director` saw and heard. `DirectorService` runs one task at a time
+(setup, analysis, render), each with a number: what an older one still reports is
+dropped. The preview gives libmpv the shots as one timeline (an `edl://` of the
+cameras with the master's sound) and the page draws the crops, so nothing is rendered
+for it. See [Speaker View](speaker-view.md).
+
+## Projects
+
+A project's file is JSON (`.cliptera`, UTF-8):
+
+```json
+{
+  "format": "cliptera-project",
+  "version": 1,
+  "cliptera": "0.4.0",
+  "export_name": "summer",
+  "fonts": { "latin": "anton", "arabic": "cairo" },
+  "playhead": 2.0,
+  "media": [{ "id": 1, "name": "a.mp4", "path": "/films/a.mp4", "relative_path": "a.mp4", "…": "…" }],
+  "timeline": { "clips": [], "texts": [], "layers": [], "blurs": [], "hook": [], "music": null, "…": "…" }
+}
+```
+
+- **Reading.** `format` and `version` are looked at first: a newer version is refused
+  by name, and only then is the rest read. Everything in it is checked
+  (`domain/project.rs`): numbers used twice, clips of a file that isn't there or
+  has no picture and parts that never show are refused as damage; values are kept within what
+  Edit allows. A field that is missing has its default, and one that isn't known
+  is passed over, so a small addition needs no new version. A change
+  that older versions would misread does: raise `VERSION` and convert the older form in `decode`.
+  The file of version 1 in the tests must open for good.
+- **Media** has its full place and, on the same drive, the way to it from the project's
+  folder. `MediaPlace::candidates` tries the second first. Nothing but a local
+  file is ever looked for.
+- **Saving** encodes the project, decodes it again as a check, writes it beside
+  the old file and puts it in its place in one step (`utils::fs::atomic_write`).
+  A save that fails leaves the old file as it was.
+- **Unsaved** is a comparison, not a flag: the project against what was last saved
+  (`app/project.rs`, `Saved`), so undoing back to it is saved again.
+- **Unsaved work** is written at most every 1.5 s to `recovery/<session>.unsaved`
+  in the data folder, never to the project's file, and removed once it is saved or
+  given up. A lock file beside it is held while its Cliptera runs: the next
+  start offers only what nobody holds.
+- **Opening** gives everything new numbers above all used before, so that work still
+  going on for the last project (stills, imports) can't land in this one.
 
 ## Errors
 

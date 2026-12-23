@@ -14,6 +14,7 @@ use std::process::{Command, ExitStatus, Stdio};
 use std::time::Duration;
 
 use thiserror::Error;
+use tokio::io::{AsyncBufReadExt, AsyncRead, BufReader};
 
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct ProcessSpec {
@@ -21,6 +22,8 @@ pub struct ProcessSpec {
     pub args: Vec<OsString>,
     /// Where it runs, if not where Cliptera does.
     pub directory: Option<PathBuf>,
+    /// Lets everything else on the computer go first.
+    pub in_background: bool,
 }
 
 impl ProcessSpec {
@@ -29,7 +32,16 @@ impl ProcessSpec {
             program: program.into(),
             args: Vec::new(),
             directory: None,
+            in_background: false,
         }
+    }
+
+    /// For work that takes long and has no moment to keep to, such as an
+    /// export: it uses what the computer has to spare, so the video that
+    /// plays and other programs stay smooth. So do the programs it starts.
+    pub fn in_background(mut self) -> Self {
+        self.in_background = true;
+        self
     }
 
     pub fn in_directory(mut self, directory: impl Into<PathBuf>) -> Self {
@@ -65,6 +77,18 @@ impl ProcessSpec {
             use std::os::unix::process::CommandExt;
             command.process_group(0);
         }
+        #[cfg(unix)]
+        if self.in_background {
+            use std::os::unix::process::CommandExt;
+            // SAFETY: one system call that changes nothing but the new
+            // process's priority.
+            unsafe {
+                command.pre_exec(|| {
+                    libc::nice(10);
+                    Ok(())
+                });
+            }
+        }
         #[cfg(target_os = "linux")]
         {
             use std::os::unix::process::CommandExt;
@@ -83,7 +107,11 @@ impl ProcessSpec {
             use std::os::windows::process::CommandExt;
             // Don't flash a console window for each helper process.
             const CREATE_NO_WINDOW: u32 = 0x0800_0000;
-            command.creation_flags(CREATE_NO_WINDOW);
+            const BELOW_NORMAL_PRIORITY_CLASS: u32 = 0x0000_4000;
+            command.creation_flags(match self.in_background {
+                true => CREATE_NO_WINDOW | BELOW_NORMAL_PRIORITY_CLASS,
+                false => CREATE_NO_WINDOW,
+            });
         }
         command
     }
@@ -131,6 +159,33 @@ pub enum ProcessError {
     TimedOut { program: PathBuf, timeout: Duration },
     #[error("error while running {program}: {message}")]
     Io { program: PathBuf, message: String },
+}
+
+/// The lines a tool writes. What isn't text in one, such as a file name that
+/// is none, doesn't end them.
+pub(crate) struct Lines<R> {
+    from: BufReader<R>,
+    line: Vec<u8>,
+}
+
+impl<R: AsyncRead + Unpin> Lines<R> {
+    pub(crate) fn of(output: R) -> Self {
+        Self {
+            from: BufReader::new(output),
+            line: Vec::new(),
+        }
+    }
+
+    /// The next one without its end; `None` after the last.
+    pub(crate) async fn next(&mut self) -> io::Result<Option<String>> {
+        self.line.clear();
+        if self.from.read_until(b'\n', &mut self.line).await? == 0 {
+            return Ok(None);
+        }
+        let line = self.line.strip_suffix(b"\n").unwrap_or(&self.line);
+        let line = line.strip_suffix(b"\r").unwrap_or(line);
+        Ok(Some(String::from_utf8_lossy(line).into_owned()))
+    }
 }
 
 /// Owns everything a tool starts, so cancellation also stops the downloader
@@ -292,6 +347,38 @@ mod tests {
             spec.display(),
             "/usr/bin/tool -i \"my video; rm -rf ~.mp4\" -a -b"
         );
+    }
+
+    #[cfg(target_os = "linux")]
+    #[test]
+    fn work_in_the_background_lets_the_rest_go_first() {
+        let niceness = |spec: ProcessSpec| {
+            let output = spec.to_command().output().unwrap();
+            let text = String::from_utf8(output.stdout).unwrap();
+            text.trim().parse::<i32>().unwrap()
+        };
+        let own = niceness(ProcessSpec::new("nice"));
+        assert_eq!(
+            niceness(ProcessSpec::new("nice").in_background()),
+            (own + 10).min(19)
+        );
+        // So do the programs it starts, as yt-dlp does FFmpeg.
+        let shell = ProcessSpec::new("sh").args(["-c", "nice; :"]);
+        assert_eq!(niceness(shell.in_background()), (own + 10).min(19));
+    }
+
+    #[test]
+    fn lines_go_on_after_one_that_is_not_text() {
+        let output: &[u8] = b"one\r\ncaf\xe9.mp4\n\nlast";
+        let mut lines = Lines::of(output);
+        let read = runtime().block_on(async {
+            let mut read = Vec::new();
+            while let Some(line) = lines.next().await.unwrap() {
+                read.push(line);
+            }
+            read
+        });
+        assert_eq!(read, ["one", "caf\u{fffd}.mp4", "", "last"]);
     }
 
     #[test]

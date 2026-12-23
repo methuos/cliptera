@@ -11,7 +11,7 @@ export enum RenderModeChoice { stream-copy, accurate, auto }
 export enum VideoQualityChoice { best, p2160p, p1080p60, p1080p, p720p, p480p }
 
 // Cliptera's pages: the creator tools, then Settings.
-export enum AppModeKind { clip, download, record, studio, auto, edit, settings }
+export enum AppModeKind { clip, download, record, studio, auto, director, edit, settings }
 
 // The sections of Settings, each with its own settings.
 export enum SettingsSection { general, appearance, studio, edit, convey, about }
@@ -19,7 +19,7 @@ export enum SettingsSection { general, appearance, studio, edit, convey, about }
 // Mirrors SourcePlatform in Rust; picks the bundled icon.
 export enum PlatformKind { unknown, youtube, twitch, kick, tiktok, instagram, facebook }
 
-// State of the Source URL field's status line.
+// State of the link field's status line.
 export enum UrlStatusKind { empty, invalid, detected, validating, validated, failed }
 
 export enum SourceStateKind { none, loading, ready, failed }
@@ -110,36 +110,43 @@ export struct DownloadBoxView {
 export struct PlaybackView {
     loaded: bool,
     playing: bool,
-    // Position as a fraction of the duration.
-    position: float,
-    // e.g. "00:00:01.500 / 00:00:20.000"
-    time-text: string,
     volume: float,
     muted: bool,
 }
 
-// The clip range timeline. Positions are fractions of the full duration.
+// How far it has played. Apart from PlaybackView, as it changes ten times a
+// second: all that reads something of a struct is laid out and drawn again
+// when anything of it changes.
+export struct PlayedView {
+    // As a fraction of the duration.
+    position: float,
+    // e.g. "00:00:01.500 / 00:00:20.000"
+    text: string,
+}
+
 export struct TypedTime {
     text: string,
     cursor: int,
 }
 
+// The clip range timeline.
 export struct TimelineView {
     active: bool,
     has-duration: bool,
     selectable: bool,
     has-selection: bool,
     live: bool,
+    note: string,
+}
+
+// And its times and places, which are fractions of the full duration. Apart
+// from TimelineView, as they go on while a video plays.
+export struct RangeView {
     duration: string,
     start: string,
     end: string,
     start-fraction: float,
     end-fraction: float,
-    // Labels at 0, 25, 50, 75 and 100 % of the duration.
-    labels: [string],
-    note: string,
-    // How much of a live stream is kept, e.g. "12:34".
-    available: string,
     // Where the picture is, or -1.
     playhead: float,
     // A live stream's newest time, to the second: where a clip without an end
@@ -203,6 +210,8 @@ export struct UpdateView {
     status: string,
     checking: bool,
     automatic: bool,
+    // What is said of the media tools; empty with the system's.
+    tools: string,
 }
 
 // The screen Cliptera opens with, until it is ready: the media tools are
@@ -235,10 +244,11 @@ export struct WorkView {
     record: bool,
     vertical: bool,
     auto: bool,
+    director: bool,
     edit: bool,
 }
 
-// Indices into the option lists on the Convey page.
+// Indices into the option lists on the Cuts & Subtitles page.
 export struct AutoOptionsView {
     cut: int,
     layout: int,
@@ -251,7 +261,7 @@ export struct AutoOptionsView {
     normalize-audio: bool,
 }
 
-// What the subtitle check on the Convey page shows.
+// What the subtitle check on the Cuts & Subtitles page shows.
 export enum SubtitleCheck {
     // Subtitles are off, or there is no video to write them for.
     hidden,
@@ -301,6 +311,11 @@ export struct StudioRectView {
 export struct StudioCamView {
     crop: StudioRectView,
     place: StudioRectView,
+    // Shown without its background, and the person in it a moment ago, once
+    // one was found.
+    cut-out: bool,
+    found: bool,
+    person: image,
 }
 
 // What a pointer would take: `which` is -2 nothing, -1 the gameplay, or a
@@ -330,7 +345,7 @@ export global UiState {
     callback crop-editor-closed();
     callback snap-crop(float, float, float, float) -> CropSnapView;
 
-    // Convey
+    // Cuts & Subtitles
     in property <AutoOptionsView> auto-options;
     in property <string> auto-part-text;
     in property <bool> auto-part-invalid;
@@ -346,7 +361,7 @@ export global UiState {
     callback auto-set-layout(int);
     // 0 without, 1 a song's, 2 a podcast's.
     callback auto-set-subtitles(int);
-    // How subtitles look, from Settings → Convey: "Dark box · Anton, Cairo".
+    // How subtitles look, from Settings → Cuts & Subtitles: "Dark box · Anton, Cairo".
     in property <string> subtitle-look;
     callback auto-set-captions(int);
     callback auto-set-language(int);
@@ -416,11 +431,11 @@ export global UiState {
     in property <string> settings-location: "";
     // The section Settings shows. Pages open theirs with their settings link.
     in-out property <SettingsSection> settings-section: SettingsSection.general;
-    // Settings → 9:16: webcams with rounded corners.
+    // Settings → Vertical: webcams with rounded corners.
     in property <bool> studio-rounded: false;
     callback set-studio-rounded(bool);
     // The fonts built in, for English and for Arabic text. Settings → Edit
-    // chooses one of each for Edit's texts, Settings → Convey for subtitles.
+    // chooses one of each for Edit's texts, Settings → Cuts & Subtitles for subtitles.
     in property <[FontView]> latin-fonts;
     in property <[FontView]> arabic-fonts;
     in property <int> edit-latin-font: 0;
@@ -432,7 +447,7 @@ export global UiState {
     callback set-edit-text-color(color);
     // A colour typed as #RRGGBB or #RGB: taken, or false when it isn't one.
     callback set-edit-text-hex(string) -> bool;
-    // Settings → Convey: what is behind the subtitles, 0 nothing (an
+    // Settings → Cuts & Subtitles: what is behind the subtitles, 0 nothing (an
     // outline), 1 a dark box, 2 a light one.
     in property <int> subtitle-background: 0;
     in property <int> subtitle-latin-font: 0;
@@ -456,12 +471,12 @@ export global UiState {
     in property <UpdateView> app-update;
     in property <StatusView> status;
 
-    // Source URL. `url-text` seeds the field when the Clip page is created;
+    // The link field. `url-text` seeds the field when the Clip page is created;
     // while typing, the field owns the text and reports it via url-edited.
     in property <string> url-text: "";
     in property <UrlStatusKind> url-status: UrlStatusKind.empty;
     in property <PlatformKind> url-platform: PlatformKind.unknown;
-    in property <string> url-status-text: @tr("Platform: Waiting for URL...");
+    in property <string> url-status-text: @tr("Waiting for a link");
     in property <bool> can-validate: false;
     in property <bool> validating: false;
 
@@ -469,6 +484,9 @@ export global UiState {
     in property <SourceView> source;
     in property <MediaView> media;
     in property <TimelineView> timeline;
+    in property <RangeView> range;
+    // How much of a live stream is kept, e.g. "12:34".
+    in property <string> live-kept;
 
     in property <[RecentView]> recents;
     callback open-recent(string);
@@ -477,10 +495,13 @@ export global UiState {
     // Embedded playback. `video-frame` is the latest frame from the player;
     // `preview-text` is shown in the preview tile while there is none.
     in property <PlaybackView> playback;
+    in property <PlayedView> played;
     in property <RenderView> render;
     in property <image> video-frame;
     // A frame was put on the screen.
     callback frame-came();
+    // The player has a frame; whether it is to be shown now.
+    callback player-frame() -> bool;
     in property <bool> has-frame: false;
     in property <string> preview-text: @tr("Preview not available yet");
     // Why an online preview doesn't play.
@@ -508,7 +529,7 @@ export global UiState {
     // as it is, or was shortened.
     in property <string> selection-notice: "";
 
-    // 9:16: webcams cut out of the watched video and the gameplay, each a
+    // Vertical: webcams cut out of the watched video and the gameplay, each a
     // box anywhere on the vertical frame. Boxes are fractions: of the video
     // for what a webcam shows, of the 9:16 frame for where things go.
     in property <[StudioCamView]> studio-cams: [{
@@ -527,6 +548,8 @@ export global UiState {
     callback add-studio-cam();
     callback remove-studio-cam(int);
     callback arrange-studio(int);
+    // Takes webcam `cam`'s background away, or brings it back.
+    callback set-studio-cut-out(int, bool);
     // What is at a point of the video (x, y), with webcam `selected` taking
     // its corners first; the last two are how far a corner reaches.
     pure callback studio-crop-hit(float, float, int, float, float) -> StudioHitView;
@@ -612,6 +635,19 @@ export global UiState {
     pure callback time-pasted(string, string) -> string;
     // The time at a fraction of it, to show.
     pure callback timeline-time(float) -> string;
+    // The pointer is at a fraction of it, dragging something or not, and has
+    // left it. A video on this computer shows its picture there.
+    callback look-at(float, bool);
+    callback look-away();
+    // What was waited for is there to be taken.
+    callback events-came();
+    // There are pictures along the Clip Range; `look-known` while
+    // `look-picture` is of where the pointer is.
+    in property <bool> look-active: false;
+    in property <bool> look-known: false;
+    // The preview stands where the pointer is: its picture is the one.
+    in property <bool> look-here: false;
+    in property <image> look-picture;
     // The picture at the clip's start or end.
     callback show-selection-start();
     callback show-selection-end();

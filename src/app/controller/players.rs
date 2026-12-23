@@ -6,6 +6,7 @@
 use std::sync::Arc;
 
 use super::*;
+use crate::services::playback::VideoFrame;
 
 /// Makes another player like the first, for a page that needs its own.
 pub type PlayerFactory = Box<dyn FnMut() -> Result<Box<dyn PlaybackBackend>, PlaybackError>>;
@@ -62,6 +63,12 @@ impl AppController {
             spare.set_hardware_decoding(on);
         }
         self.editor.set_hardware_decoding(on);
+        if let Some(thumbnails) = &mut self.thumbnails {
+            thumbnails.set_hardware_decoding(on);
+        }
+        if let Some(director) = &mut self.director {
+            director.set_hardware_decoding(on);
+        }
     }
 
     /// An idle player for the page shown next.
@@ -106,6 +113,9 @@ impl AppController {
         };
         player.set_quiet(true);
         player.hide_picture(true, live);
+        if let Some(sink) = &self.frame_sink {
+            sink(VideoFrame::NOTHING);
+        }
         self.picture_hidden = false;
         let empty = Playback {
             status: PlaybackStatus::Empty,
@@ -170,6 +180,8 @@ impl AppController {
             self.spare_players.push(spare);
         }
         self.state.playback = playback;
+        // It may have played on meanwhile.
+        self.trail_starts_here();
         if resume && self.state.playback.status == PlaybackStatus::Paused {
             self.resume_shown();
         }
@@ -204,9 +216,13 @@ impl AppController {
         if self.state.mode != AppMode::Edit {
             self.edit_pause_for_another();
         }
+        if self.state.mode != AppMode::Director {
+            self.director_pause_for_another();
+        }
     }
 
-    /// Edit's preview starts playing: the video playing behind it stops.
+    /// Edit's preview, or Speaker View's, starts playing: the video playing
+    /// behind it stops.
     pub(super) fn pause_for_edit(&mut self) {
         self.pause_the_others();
         if self.picture_hidden && self.state.playback.status == PlaybackStatus::Playing {

@@ -105,6 +105,8 @@ pub struct ExportRequest {
     pub project: EditProject,
     /// The fonts of its texts: Settings → Edit.
     pub fonts: crate::domain::fonts::Fonts,
+    /// Only this part of the video, by itself.
+    pub part: Option<Id>,
     pub output: PathBuf,
 }
 
@@ -129,6 +131,8 @@ pub enum EditorEvent {
         text: String,
         fraction: f32,
     },
+    /// What to know about the export once it is saved.
+    Note { task: u64, text: String },
     Exported {
         task: u64,
         result: Result<PathBuf, String>,
@@ -152,6 +156,13 @@ impl ExportReporter {
             task: self.task,
             text: text.into(),
             fraction,
+        }));
+    }
+
+    pub fn note(&self, text: impl Into<String>) {
+        self.sink.send(ServiceEvent::Editor(EditorEvent::Note {
+            task: self.task,
+            text: text.into(),
         }));
     }
 }
@@ -295,8 +306,8 @@ impl EditorService {
 }
 
 /// Keeps the files on Edit's timeline readable while Cliptera runs, even
-/// when they are deleted meanwhile. Edit itself is never saved: every start
-/// is clean.
+/// when they are deleted meanwhile. A saved project names the files
+/// themselves: these links go when Cliptera closes.
 pub trait MediaKeeper {
     /// Links to `file` so that it outlives its deletion, without copying it.
     /// `None` where that isn't possible.
@@ -325,6 +336,16 @@ pub fn export_name(first: &Path) -> String {
     // Editing an edit doesn't pile up suffixes.
     let stem = stem.strip_suffix("_edit").unwrap_or(stem);
     format!("{stem}_edit.mp4")
+}
+
+/// `my clip.mkv` → `my clip_part.mp4`, or `.mov` where it is see-through:
+/// MP4 can't be.
+pub fn part_name(first: &Path, see_through: bool) -> String {
+    let name = export_name(first);
+    let stem = name.strip_suffix("_edit.mp4").unwrap_or(&name);
+    let stem = stem.strip_suffix("_part").unwrap_or(stem);
+    let extension = if see_through { "mov" } else { "mp4" };
+    format!("{stem}_part.{extension}")
 }
 
 #[cfg(test)]
@@ -405,6 +426,11 @@ pub(crate) mod tests {
         assert_eq!(export_name(Path::new("/v/my clip.mkv")), "my clip_edit.mp4");
         assert_eq!(export_name(Path::new("a_edit.mp4")), "a_edit.mp4");
         assert!(export_name(Path::new(&"x".repeat(250))).len() < 80);
+        assert_eq!(
+            part_name(Path::new("/v/my clip.mkv"), false),
+            "my clip_part.mp4"
+        );
+        assert_eq!(part_name(Path::new("a_part.mp4"), true), "a_part.mov");
     }
 
     #[test]

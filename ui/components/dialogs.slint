@@ -6,6 +6,7 @@ import { UiState } from "../state.slint";
 import { Icon, Icons } from "icons.slint";
 import { ButtonStyle, IconButton, ToneButton } from "controls.slint";
 import { ProgressLine } from "dock.slint";
+import { EditUi, ProjectAsk } from "../edit-state.slint";
 
 component Backdrop inherits Rectangle {
     in property <length> card-width: 440px;
@@ -141,6 +142,136 @@ export component QuitDialog inherits Backdrop {
     }
 }
 
+// Another project, or closing, would lose what isn't saved.
+export component UnsavedDialog inherits Backdrop {
+    dismissed => { EditUi.ask-stay(); }
+    confirmed => { EditUi.ask-save(); }
+    card-width: 500px;
+    property <bool> narrow: root.width < 520px;
+
+    HorizontalLayout {
+        spacing: 12px;
+        VerticalLayout {
+            alignment: center;
+            Icon { source: Icons.alert; tint: Theme.warning; size: 22px; }
+        }
+        Text {
+            text: EditUi.project.named ? @tr("Save the changes to {}?", EditUi.project.name)
+                : @tr("Save this project?");
+            color: Theme.text;
+            font-size: Theme.font-xl;
+            font-weight: 800;
+            vertical-alignment: center;
+            horizontal-stretch: 1;
+            overflow: elide;
+        }
+    }
+    Text {
+        text: EditUi.project.asking == ProjectAsk.leave
+            ? @tr("What you edited since it was last saved is lost when Cliptera closes without saving it.")
+            : EditUi.project.asking == ProjectAsk.new
+            ? @tr("What you edited since it was last saved is lost when a new project takes its place.")
+            : @tr("What you edited since it was last saved is lost when another project takes its place.");
+        color: Theme.text-muted;
+        font-size: Theme.font;
+        wrap: word-wrap;
+    }
+    HorizontalLayout {
+        spacing: 8px;
+        alignment: end;
+        ToneButton {
+            text: @tr("Don't save");
+            button-style: ButtonStyle.outline;
+            clicked => { EditUi.ask-discard(); }
+        }
+        ToneButton {
+            text: @tr("Cancel");
+            accessible-label: @tr("Keep working");
+            button-style: ButtonStyle.outline;
+            clicked => { EditUi.ask-stay(); }
+        }
+        ToneButton {
+            text: EditUi.project.named || root.narrow ? @tr("Save") : @tr("Save as…");
+            accessible-label: @tr("Save the project first");
+            tone: Theme.start;
+            clicked => { EditUi.ask-save(); }
+        }
+    }
+}
+
+// Cliptera ended without closing: what wasn't saved is still there.
+export component FoundDialog inherits Backdrop {
+    dismissed => { EditUi.found-later(); }
+    confirmed => { EditUi.found-open(); }
+    card-width: 500px;
+
+    HorizontalLayout {
+        spacing: 12px;
+        VerticalLayout {
+            alignment: center;
+            Icon { source: Icons.reset; tint: Theme.mode-edit; size: 22px; }
+        }
+        Text {
+            text: @tr("Restore your unsaved project?");
+            color: Theme.text;
+            font-size: Theme.font-xl;
+            font-weight: 800;
+            vertical-alignment: center;
+            horizontal-stretch: 1;
+            overflow: elide;
+        }
+    }
+    Text {
+        text: @tr("Cliptera ended before it was saved. Restoring it changes no file until you save it.");
+        color: Theme.text-muted;
+        font-size: Theme.font;
+        wrap: word-wrap;
+    }
+    Rectangle {
+        border-radius: Theme.radius;
+        background: Theme.surface-sunken;
+        border-width: 1px;
+        border-color: Theme.border;
+        VerticalLayout {
+            padding: 10px;
+            spacing: 2px;
+            Text {
+                text: EditUi.found.name != "" ? EditUi.found.name : @tr("Untitled project");
+                color: Theme.text;
+                font-size: Theme.font;
+                font-weight: 700;
+                overflow: elide;
+            }
+            Text {
+                text: EditUi.found.when + "  ·  " + EditUi.found.detail;
+                color: Theme.text-muted;
+                font-size: Theme.font-sm;
+                overflow: elide;
+            }
+        }
+    }
+    HorizontalLayout {
+        spacing: 8px;
+        alignment: end;
+        ToneButton {
+            text: @tr("Delete it");
+            accessible-label: @tr("Delete the unsaved project");
+            button-style: ButtonStyle.outline;
+            clicked => { EditUi.found-delete(); }
+        }
+        ToneButton {
+            text: @tr("Not now");
+            button-style: ButtonStyle.outline;
+            clicked => { EditUi.found-later(); }
+        }
+        ToneButton {
+            text: @tr("Restore");
+            tone: Theme.start;
+            clicked => { EditUi.found-open(); }
+        }
+    }
+}
+
 component KeyCap inherits Rectangle {
     in property <string> text;
     width: max(24px, label.preferred-width + 14px);
@@ -246,7 +377,7 @@ export component ShortcutsDialog inherits Backdrop {
                 Shortcuts {
                     title: @tr("Everywhere");
                     items: [
-                        { keys: [@tr("Ctrl"), "1 – 6"], what: @tr("Switch page") },
+                        { keys: [@tr("Ctrl"), "1 – 7"], what: @tr("Switch page") },
                         { keys: [@tr("Ctrl"), ","], what: @tr("Settings") },
                         { keys: [@tr("Esc")], what: @tr("Leave Settings") },
                         { keys: [@tr("Ctrl"), "O"], what: @tr("Open or add a video") },
@@ -257,7 +388,7 @@ export component ShortcutsDialog inherits Backdrop {
                 }
                 Shortcuts {
                     title: @tr("Player");
-                    note: @tr("On every page that plays a video, except Edit.");
+                    note: @tr("On every page that plays a video, except Speaker View and Edit.");
                     items: [
                         { keys: [@tr("Space")], what: @tr("Play or pause") },
                         { keys: ["←", "→"], what: @tr("Back or forward 5 s") },
@@ -266,8 +397,8 @@ export component ShortcutsDialog inherits Backdrop {
                     ];
                 }
                 Shortcuts {
-                    title: @tr("Clip Range");
-                    note: @tr("On Clip, and on 9:16 for a video or a file.");
+                    title: @tr("Clip range");
+                    note: @tr("On Clip, and on Vertical for a video or a file.");
                     items: [
                         { keys: ["I"], what: @tr("Start the clip here") },
                         { keys: ["O"], what: @tr("End the clip here") },
@@ -276,6 +407,7 @@ export component ShortcutsDialog inherits Backdrop {
                 }
             }
             VerticalLayout {
+                spacing: 16px;
                 alignment: start;
                 horizontal-stretch: 1;
                 preferred-width: 100px;
@@ -284,15 +416,32 @@ export component ShortcutsDialog inherits Backdrop {
                     items: [
                         { keys: [@tr("Space")], what: @tr("Play or pause") },
                         { keys: ["S"], what: @tr("Split at the playhead") },
+                        { keys: ["V", "B"], what: @tr("Select tool or Split tool") },
+                        { keys: ["N"], what: @tr("Snapping on or off; Shift passes it") },
+                        { keys: [@tr("Esc")], what: @tr("Put back what is being dragged") },
                         { keys: ["F"], what: @tr("Preview full screen; Esc leaves it") },
                         { keys: ["I"], what: @tr("Trim start to the playhead") },
                         { keys: ["O"], what: @tr("Trim end to the playhead") },
                         { keys: [@tr("Del")], what: @tr("Delete the selection") },
                         { keys: [@tr("Ctrl"), "D"], what: @tr("Duplicate") },
+                        { keys: [@tr("Ctrl"), "X", "C", "V"], what: @tr("Cut, copy or paste the selection") },
                         { keys: [@tr("Ctrl"), "Z"], what: @tr("Undo") },
                         { keys: [@tr("Ctrl"), @tr("Shift"), "Z"], what: @tr("Redo") },
                         { keys: ["←", "→"], what: @tr("One frame back or forward") },
+                        { keys: ["+", "−", "0"], what: @tr("Zoom the timeline in, out or to fit") },
                         { keys: [@tr("Ctrl"), "E"], what: @tr("Export") },
+                        { keys: [@tr("Ctrl"), "S"], what: @tr("Save project") },
+                        { keys: [@tr("Ctrl"), @tr("Shift"), "S"], what: @tr("Save project as…") },
+                        { keys: [@tr("Ctrl"), @tr("Shift"), "O"], what: @tr("Open project…") },
+                    ];
+                }
+                Shortcuts {
+                    title: @tr("Speaker View");
+                    note: @tr("Space, the arrows, M, Ctrl+Z and Ctrl+E work as they do elsewhere.");
+                    items: [
+                        { keys: [@tr("Shift"), "←", "→"], what: @tr("Shot before or after") },
+                        { keys: ["S"], what: @tr("Split at the playhead") },
+                        { keys: ["I", "O"], what: @tr("Start or end the video here") },
                     ];
                 }
             }

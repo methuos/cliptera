@@ -1,13 +1,13 @@
 [Desktop Entry]
 Type=Application
 Name=Cliptera
-GenericName=Stream clip editor
-Comment=Clip videos, download media and record streams
+GenericName=Video editor
+Comment=Clip videos, download media, record streams and edit them
 Exec=cliptera %U
 Icon=cliptera
 Terminal=false
 Categories=AudioVideo;Video;
-Keywords=clip;stream;record;twitch;kick;youtube;shorts;tiktok;
-MimeType=video/mp4;video/x-matroska;video/webm;video/quicktime;video/x-msvideo;video/mp2t;video/x-flv;
+Keywords=clip;cut;edit;subtitles;podcast;stream;record;twitch;kick;youtube;shorts;tiktok;
+MimeType=video/mp4;video/x-matroska;video/webm;video/quicktime;video/x-msvideo;video/mp2t;video/x-flv;application/x-cliptera-project;
 StartupNotify=true
 StartupWMClass=cliptera

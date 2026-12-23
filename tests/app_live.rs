@@ -1,4 +1,4 @@
-//! The whole application with a live stream: watching, clipping, 9:16 and
+//! The whole application with a live stream: watching, clipping, Vertical and
 //! recording at once, on every page, and closing while it records.
 #![cfg(target_os = "linux")]
 
@@ -30,7 +30,7 @@ fn buffered(state: &AppState) -> f64 {
 
 /// Opens the stream on the page shown: each page has its own.
 fn open_stream(rig: &Rig) {
-    rig.click_element(&rig.find("Source URL", AccessibleRole::TextInput));
+    rig.click_element(&rig.find("Video link", AccessibleRole::TextInput));
     rig.ctrl("a");
     rig.type_text("https://www.twitch.tv/teststreamer\n");
     rig.wait("the stream", |s| matches!(s.remote, RemoteStatus::Ready(_)));
@@ -52,7 +52,7 @@ fn a_live_stream_is_clipped_recorded_and_made_vertical() {
     rig.resize(968.0, 1050.0);
 
     // A channel that is offline says so, plainly.
-    rig.click_element(&rig.find("Source URL", AccessibleRole::TextInput));
+    rig.click_element(&rig.find("Video link", AccessibleRole::TextInput));
     rig.type_text("https://www.twitch.tv/offline\n");
     rig.wait("the channel to be checked", |s| {
         matches!(s.remote, RemoteStatus::Failed { .. })
@@ -104,10 +104,10 @@ fn a_live_stream_is_clipped_recorded_and_made_vertical() {
         range.duration().as_secs_f64()
     );
     rig.shot("live-typed");
-    // Nothing is locked meanwhile: 9:16 is shown as soon as the footage is
+    // Nothing is locked meanwhile: Vertical is shown as soon as the footage is
     // copied, with nothing open, as each page has its own.
-    rig.tab("9:16");
-    rig.wait("9:16", |s| s.mode == AppMode::Studio);
+    rig.tab("Vertical");
+    rig.wait("Vertical", |s| s.mode == AppMode::Studio);
     assert!(rig.app.with_state(|s| s.active_source().is_none()));
     rig.wait("the clip", clip_settled);
     let state = rig.app.with_state(|s| s.live_clip.clone());
@@ -123,9 +123,9 @@ fn a_live_stream_is_clipped_recorded_and_made_vertical() {
     rig.wait("the cache", |s| buffered(s) > 8.0);
     rig.pump(Duration::from_millis(300));
     rig.shot("live-916");
-    rig.click("Save 9:16 Clip");
+    rig.click("Save vertical clip");
     rig.shot("live-916-saving");
-    rig.wait("the 9:16 clip", clip_settled);
+    rig.wait("the vertical clip", clip_settled);
     let state = rig.app.with_state(|s| s.live_clip.clone());
     assert!(matches!(state, LiveClipState::Saved { .. }), "{state:?}");
     rig.shot("live-916-saved");
@@ -141,7 +141,7 @@ fn a_live_stream_is_clipped_recorded_and_made_vertical() {
         s.playback.status == PlaybackStatus::Playing && buffered(s) > 2.0
     });
     rig.shot("live-record");
-    rig.click("Start Recording");
+    rig.click("Start recording");
     rig.pump(Duration::from_millis(5000));
     rig.shot("live-recording");
     assert!(rig.app.with_state(|s| s.recording.is_running()));
@@ -167,13 +167,13 @@ fn a_live_stream_is_clipped_recorded_and_made_vertical() {
         "Download never decodes a live stream"
     );
     assert!(rig.app.with_state(|s| s.recording.is_running()));
-    // Convey is only for videos on this computer: none is open there.
-    rig.tab("Convey");
+    // Cuts & Subtitles is only for videos on this computer: none is open there.
+    rig.tab("Cuts & Subtitles");
     rig.pump(Duration::from_millis(300));
     rig.shot("live-auto");
-    assert!(!rig.enabled("Close source"));
+    assert!(!rig.enabled("Close video"));
     let picture = || rig.id("PreviewTile::picture").is_some();
-    assert!(!picture(), "Convey shows Clip's stream");
+    assert!(!picture(), "Cuts & Subtitles shows Clip's stream");
     assert!(rig.app.with_state(|s| !s.playback.has_media()));
     rig.tab("Clip");
     rig.wait("the preview to come back", |s| {

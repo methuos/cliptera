@@ -1,11 +1,13 @@
 // Left sidebar: brand, navigation, Settings and the
-// real system status.
+// real system status. The only way between pages besides Ctrl+1…7; in a
+// narrow window, or with Ctrl+B, it is a strip of icons.
 
-import { Theme } from "../theme.slint";
+import { Theme, Metrics } from "../theme.slint";
 import { UiState, AppModeKind, StatusKind } from "../state.slint";
 import { EditUi } from "../edit-state.slint";
 import { Icon, Icons } from "icons.slint";
-import { SectionLabel } from "controls.slint";
+import { IconButton } from "controls.slint";
+import { Tip } from "tip.slint";
 import { CountBadge, WorkDot } from "badges.slint";
 
 // Cliptera's logo: the C of its name, the clip cut out of it, and play.
@@ -56,9 +58,11 @@ component NavItem inherits Rectangle {
     // Something is going on there.
     in property <bool> working;
     in property <int> badge;
+    // Only its icon, its name in a tooltip.
+    in property <bool> compact;
     callback clicked();
 
-    height: 29px;
+    height: compact ? 34px : 29px;
     border-radius: Theme.radius-sm + 1px;
     background: selected ? tone.transparentize(0.86)
         : touch.has-hover ? Theme.surface-raised
@@ -66,6 +70,7 @@ component NavItem inherits Rectangle {
     accessible-role: tab;
     accessible-label: label;
     accessible-item-selected: selected;
+    accessible-action-default => { root.clicked(); }
 
     touch := TouchArea {
         mouse-cursor: pointer;
@@ -83,7 +88,23 @@ component NavItem inherits Rectangle {
         background: root.tone;
     }
 
-    HorizontalLayout {
+    if root.compact: Icon {
+        source: root.icon;
+        tint: root.selected ? root.tone : root.tone.transparentize(0.25);
+        size: 18px;
+    }
+    // Something going on, or new, as a dot on the icon.
+    if root.compact && (root.working || root.badge > 0): Rectangle {
+        x: parent.width / 2 + 6px;
+        y: 6px;
+        width: 7px;
+        height: 7px;
+        border-radius: 3.5px;
+        background: root.tone;
+    }
+    if root.compact: Tooltip { Tip { text: root.label; } }
+
+    if !root.compact: HorizontalLayout {
         padding-left: 12px;
         padding-right: 8px;
         spacing: 10px;
@@ -118,12 +139,14 @@ component NavItem inherits Rectangle {
 }
 
 component StatusBlock inherits Rectangle {
+    // Only its light, what it says in a tooltip.
+    in property <bool> compact;
     property <color> tone: UiState.status.kind == StatusKind.ready ? Theme.success
         : UiState.status.kind == StatusKind.error ? Theme.danger
         : UiState.status.kind == StatusKind.missing-dependency ? Theme.warning
         : Theme.info;
 
-    height: layout.preferred-height;
+    height: root.compact ? 28px : layout.preferred-height;
     border-radius: Theme.radius;
     background: tone.transparentize(0.9);
     border-width: 1px;
@@ -131,7 +154,18 @@ component StatusBlock inherits Rectangle {
     accessible-role: text;
     accessible-label: UiState.status.headline + ": " + UiState.status.detail;
 
+    if root.compact: Rectangle {
+        width: 8px;
+        height: 8px;
+        border-radius: 4px;
+        background: root.tone;
+        drop-shadow-blur: 6px;
+        drop-shadow-color: root.tone.transparentize(0.4);
+    }
+    if root.compact: Tooltip { Tip { text: UiState.status.headline + ": " + UiState.status.detail; } }
+
     layout := HorizontalLayout {
+        visible: !root.compact;
         padding: 8px;
         padding-left: 10px;
         spacing: 9px;
@@ -169,7 +203,8 @@ component StatusBlock inherits Rectangle {
 }
 
 export component Sidebar inherits Rectangle {
-    width: 236px;
+    property <bool> compact: !Metrics.sidebar-open;
+    width: self.compact ? 60px : 236px;
     background: Theme.sidebar-bg;
 
     Rectangle {
@@ -181,27 +216,47 @@ export component Sidebar inherits Rectangle {
     VerticalLayout {
         padding-top: 12px;
         padding-bottom: 10px;
-        padding-left: 12px;
-        padding-right: 13px;
+        padding-left: root.compact ? 9px : 12px;
+        padding-right: root.compact ? 10px : 13px;
         spacing: 9px;
 
-        // Brand
-        VerticalLayout {
-            spacing: 5px;
+        // Brand, and the button that narrows or widens the sidebar.
+        if !root.compact: HorizontalLayout {
+            vertical-stretch: 0;
+            spacing: 10px;
             padding-left: 4px;
-            HorizontalLayout {
-                spacing: 10px;
-                alignment: start;
-                LogoMark {
+            LogoMark {
+                size: 28px;
+            }
+            Text {
+                text: @tr("Cliptera");
+                color: Theme.text;
+                font-size: Theme.font-xl;
+                font-weight: 800;
+                vertical-alignment: center;
+                horizontal-stretch: 1;
+            }
+            VerticalLayout {
+                alignment: center;
+                IconButton {
+                    icon: Icons.panel;
+                    label: @tr("Narrow the sidebar (Ctrl+B)");
                     size: 28px;
+                    clicked => { Metrics.sidebar-open = false; }
                 }
-                Text {
-                    text: @tr("Cliptera");
-                    color: Theme.text;
-                    font-size: Theme.font-xl;
-                    font-weight: 800;
-                    vertical-alignment: center;
-                }
+            }
+        }
+        if root.compact: HorizontalLayout {
+            alignment: center;
+            LogoMark { size: 28px; }
+        }
+        if root.compact: HorizontalLayout {
+            alignment: center;
+            IconButton {
+                icon: Icons.panel;
+                label: @tr("Widen the sidebar (Ctrl+B)");
+                size: 28px;
+                clicked => { Metrics.sidebar-open = true; }
             }
         }
 
@@ -218,10 +273,8 @@ export component Sidebar inherits Rectangle {
 
                 VerticalLayout {
                     spacing: 2px;
-                    SectionLabel {
-                        text: @tr("NAVIGATION");
-                    }
                     NavItem {
+                        compact: root.compact;
                         label: @tr("Clip");
                         working: UiState.work.clip;
                         icon: Icons.clip;
@@ -232,6 +285,7 @@ export component Sidebar inherits Rectangle {
                         }
                     }
                     NavItem {
+                        compact: root.compact;
                         label: @tr("Download");
                         working: UiState.work.download;
                         icon: Icons.download;
@@ -242,6 +296,7 @@ export component Sidebar inherits Rectangle {
                         }
                     }
                     NavItem {
+                        compact: root.compact;
                         label: @tr("Record");
                         working: UiState.work.record;
                         icon: Icons.record;
@@ -252,7 +307,8 @@ export component Sidebar inherits Rectangle {
                         }
                     }
                     NavItem {
-                        label: "9:16";
+                        compact: root.compact;
+                        label: @tr("Vertical");
                         working: UiState.work.vertical;
                         icon: Icons.watch;
                         tone: Theme.mode-watch;
@@ -262,7 +318,8 @@ export component Sidebar inherits Rectangle {
                         }
                     }
                     NavItem {
-                        label: @tr("Convey");
+                        compact: root.compact;
+                        label: @tr("Cuts & Subtitles");
                         working: UiState.work.auto;
                         icon: Icons.auto;
                         tone: Theme.mode-auto;
@@ -272,6 +329,18 @@ export component Sidebar inherits Rectangle {
                         }
                     }
                     NavItem {
+                        compact: root.compact;
+                        label: @tr("Speaker View");
+                        working: UiState.work.director;
+                        icon: Icons.person;
+                        tone: Theme.mode-director;
+                        selected: UiState.mode == AppModeKind.director;
+                        clicked => {
+                            UiState.set-mode(AppModeKind.director);
+                        }
+                    }
+                    NavItem {
+                        compact: root.compact;
                         label: @tr("Edit");
                         working: UiState.work.edit;
                         badge: EditUi.unseen;
@@ -283,12 +352,16 @@ export component Sidebar inherits Rectangle {
                         }
                     }
                 }
-
             }
         }
 
+        // Takes what room is left, so the sidebar is never what limits the
+        // window's height.
+        Rectangle { vertical-stretch: 1; }
+
         // Within reach however short the window is.
         NavItem {
+            compact: root.compact;
             label: @tr("Settings");
             icon: Icons.settings;
             tone: Theme.mode-settings;
@@ -298,6 +371,6 @@ export component Sidebar inherits Rectangle {
             }
         }
 
-        StatusBlock { }
+        StatusBlock { compact: root.compact; }
     }
 }

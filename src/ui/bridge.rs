@@ -12,7 +12,11 @@
 //! The window opens behind the loading screen, which the pump takes away
 //! once the tools have been checked (see [`super::loading`]).
 
+mod director;
+mod director_results;
 mod edit;
+mod people;
+mod project;
 mod sections;
 mod studio;
 
@@ -34,6 +38,7 @@ use super::generated::{
 };
 use super::loading::Loading;
 use super::{convert, dialogs, i18n};
+use crate::app::project::ProjectAction;
 use crate::app::state::{RemoteStatus, STUDIO_RANGE_SECONDS};
 use crate::app::{Action, AppController, Update};
 use crate::domain::{Language, Timecode};
@@ -75,18 +80,27 @@ struct Bridge {
     frame_shown: Cell<Option<Instant>>,
     /// The loading screen, while it covers the window.
     loading: RefCell<Option<Loading>>,
-    /// Convey's subtitle lines, changed row by row so the line being
+    /// The lines of Cuts & Subtitles, changed row by row so the line being
     /// corrected keeps the focus.
     subtitle_lines: Rc<VecModel<SubtitleLineView>>,
     edit: edit::EditModels,
-    /// 9:16's webcams, changed row by row.
+    director: director::DirectorModels,
+    /// Vertical's webcams, changed row by row.
     studio_cams: Rc<VecModel<super::generated::StudioCamView>>,
+    /// The people in those shown without their background.
+    looking: studio::Looking,
     /// Guards against stacking several open dialogs.
     dialog_open: Cell<bool>,
     /// Files from the current drop gesture; winit reports one event per file.
     pending_drops: RefCell<Vec<PathBuf>>,
+    /// The player's newest frame, on its way to the window.
+    player_frame: Arc<Mutex<Option<VideoFrame>>>,
+    /// The small pictures shown now: over the Clip Range, and as the preview.
+    look_shown: RefCell<[Option<Arc<VideoFrame>>; 2]>,
     /// The user wants to close the window while something is running.
     quit_asked: Cell<bool>,
+    /// The recent projects as Edit's menu lists them.
+    recent_shown: RefCell<Vec<slint::SharedString>>,
     /// The window is in front.
     focused: Cell<bool>,
     home: Option<PathBuf>,
@@ -181,6 +195,8 @@ impl App {
                 if !bridge.frames_flow() {
                     bridge.take_events();
                 }
+                bridge.look_for_people();
+                bridge.look_in_edit();
                 bridge.sync_loading();
             }
         });
@@ -225,10 +241,15 @@ fn connect(window: &AppWindow, controller: AppController, events: ServiceEvents)
         loading: RefCell::new(Some(Loading::new(Instant::now()))),
         subtitle_lines: Rc::new(VecModel::default()),
         edit: edit::EditModels::default(),
+        director: director::DirectorModels::default(),
         studio_cams: Rc::new(VecModel::default()),
+        looking: studio::Looking::default(),
         dialog_open: Cell::new(false),
         pending_drops: RefCell::new(Vec::new()),
+        player_frame: Arc::default(),
+        look_shown: RefCell::default(),
         quit_asked: Cell::new(false),
+        recent_shown: RefCell::default(),
         focused: Cell::new(true),
         home: directories::UserDirs::new().map(|dirs| dirs.home_dir().to_path_buf()),
     });
@@ -247,17 +268,25 @@ fn connect(window: &AppWindow, controller: AppController, events: ServiceEvents)
     bridge.connect_shell(window);
     bridge.connect_edit(window);
     bridge.sync_edit(window, true);
+    bridge.connect_director(window);
+    bridge.sync_director(window, true);
     bridge.connect_file_drops(window);
     bridge.controller.borrow_mut().set_frame_sink(frame_sink(
         window.as_weak(),
-        Video::Source,
-        |window, image, aspect| {
+        bridge.player_frame.clone(),
+        |window, frame| {
+            if !window.global::<UiState>().invoke_player_frame() {
+                return;
+            }
+            studio::picture_came(window, &frame);
+            let aspect = frame.width as f32 / frame.height.max(1) as f32;
+            let image = frame_textures::picture(Video::Source, frame);
             let ui = window.global::<UiState>();
             ui.set_video_frame(image);
             ui.set_has_frame(true);
             if (ui.get_video_aspect() - aspect).abs() > 0.001 {
                 ui.set_video_aspect(aspect);
-                // 9:16's webcams take the new video's shape.
+                // Vertical's webcams take the new video's shape.
                 ui.invoke_video_aspect_changed(aspect);
             }
         },
@@ -271,13 +300,16 @@ fn connect(window: &AppWindow, controller: AppController, events: ServiceEvents)
         .borrow_mut()
         .set_edit_frame_sink(frame_sink(
             window.as_weak(),
-            Video::Edit,
-            |window, image, _| {
-                let ui = window.global::<EditUi>();
-                ui.set_frame(image);
-                // A late frame of a timeline just emptied stays hidden.
-                ui.set_has_frame(ui.get_total() > 0.0 && ui.get_preview_text().is_empty());
-            },
+            Arc::default(),
+            edit::show_frame,
+        ));
+    bridge
+        .controller
+        .borrow_mut()
+        .set_director_frame_sink(frame_sink(
+            window.as_weak(),
+            Arc::default(),
+            director::show_frame,
         ));
     bridge
 }
@@ -286,10 +318,9 @@ fn connect(window: &AppWindow, controller: AppController, events: ServiceEvents)
 /// newest frame is kept; frames the UI had no time to show are dropped.
 fn frame_sink(
     window: slint::Weak<AppWindow>,
-    video: Video,
-    show: fn(&AppWindow, Image, f32),
+    latest: Arc<Mutex<Option<VideoFrame>>>,
+    show: fn(&AppWindow, VideoFrame),
 ) -> crate::services::playback::FrameSink {
-    let latest: Arc<Mutex<Option<VideoFrame>>> = Arc::default();
     let scheduled = Arc::new(AtomicBool::new(false));
     Box::new(move |frame| {
         *latest.lock().unwrap_or_else(|p| p.into_inner()) = Some(frame);
@@ -299,17 +330,44 @@ fn frame_sink(
         let (latest, scheduled) = (latest.clone(), scheduled.clone());
         let _ = window.upgrade_in_event_loop(move |window| {
             scheduled.store(false, Ordering::Release);
-            let Some(frame) = latest.lock().unwrap_or_else(|p| p.into_inner()).take() else {
+            let frame = latest.lock().unwrap_or_else(|p| p.into_inner()).take();
+            let Some(frame) = frame.filter(|frame| !frame.is_nothing()) else {
                 return;
             };
-            let aspect = frame.width as f32 / frame.height.max(1) as f32;
-            show(&window, frame_textures::picture(video, frame), aspect);
+            show(&window, frame);
             window.global::<UiState>().invoke_frame_came();
         });
     })
 }
 
 impl Bridge {
+    /// Has events that are waited for taken as soon as they come.
+    fn hurry_events(&self, window: &AppWindow) {
+        let (window, scheduled) = (window.as_weak(), Arc::new(AtomicBool::new(false)));
+        self.events.on_urgent(move || {
+            if scheduled.swap(true, Ordering::AcqRel) {
+                return;
+            }
+            let scheduled = scheduled.clone();
+            let _ = window.upgrade_in_event_loop(move |window| {
+                scheduled.store(false, Ordering::Release);
+                window.global::<UiState>().invoke_events_came();
+            });
+        });
+    }
+
+    /// Goes to another place in the video. What the player told until now is
+    /// taken first: it is of the place left.
+    fn go(&self, action: Action) {
+        self.take_events();
+        self.dispatch(action);
+        if self.controller.borrow().state().look.going_to.is_some() {
+            // So is a frame that was about to be shown.
+            let mut frame = self.player_frame.lock().unwrap_or_else(|p| p.into_inner());
+            *frame = None;
+        }
+    }
+
     fn take_events(&self) {
         for event in self.events.drain() {
             self.dispatch(Action::Service(event));
@@ -333,6 +391,29 @@ impl Bridge {
         let bridge = self.clone();
         state.on_frame_came(move || bridge.frame_came());
 
+        self.hurry_events(window);
+        let bridge = self.clone();
+        state.on_events_came(move || bridge.take_events());
+
+        let bridge = self.clone();
+        state.on_player_frame(move || {
+            let shown = bridge.controller.borrow_mut().player_picture_came();
+            if shown {
+                bridge.look_shown.borrow_mut()[1] = None;
+                if let Some(window) = bridge.window.upgrade() {
+                    bridge.sync_look(&window);
+                }
+            }
+            shown
+        });
+
+        let bridge = self.clone();
+        state.on_look_at(move |fraction, dragging| {
+            bridge.dispatch(Action::LookAt { fraction, dragging })
+        });
+        let bridge = self.clone();
+        state.on_look_away(move || bridge.dispatch(Action::LookAway));
+
         let bridge = self.clone();
         state.on_stop_recording(move || bridge.dispatch(Action::StopRecording));
         let bridge = self.clone();
@@ -351,6 +432,8 @@ impl Bridge {
                 bridge.sync_all(&window);
                 bridge.edit.forget_shown();
                 bridge.sync_edit(&window, true);
+                bridge.director.forget_shown();
+                bridge.sync_director(&window, true);
             }
         });
 
@@ -513,11 +596,11 @@ impl Bridge {
             if let Some(duration) = duration {
                 let seconds = duration.as_secs_f64() * f64::from(fraction.clamp(0.0, 1.0));
                 if let Ok(position) = Timecode::from_secs_f64(seconds) {
-                    bridge.dispatch(Action::SeekTo(position));
+                    bridge.go(Action::SeekTo(position));
                 }
             } else {
                 // A live stream's bar is its broadcast, where it is known.
-                bridge.dispatch(Action::SeekFraction(fraction));
+                bridge.go(Action::SeekFraction(fraction));
             }
         });
 
@@ -528,7 +611,7 @@ impl Bridge {
         state.on_toggle_mute(move || bridge.dispatch(Action::ToggleMute));
 
         let bridge = self.clone();
-        state.on_seek_timeline(move |fraction| bridge.dispatch(Action::SeekFraction(fraction)));
+        state.on_seek_timeline(move |fraction| bridge.go(Action::SeekFraction(fraction)));
 
         let bridge = self.clone();
         state.on_timeline_time(move |fraction| {
@@ -541,10 +624,10 @@ impl Bridge {
         });
 
         let bridge = self.clone();
-        state.on_show_selection_start(move || bridge.dispatch(Action::ShowSelectionStart));
+        state.on_show_selection_start(move || bridge.go(Action::ShowSelectionStart));
 
         let bridge = self.clone();
-        state.on_show_selection_end(move || bridge.dispatch(Action::ShowSelectionEnd));
+        state.on_show_selection_end(move || bridge.go(Action::ShowSelectionEnd));
 
         let bridge = self.clone();
         state.on_set_selection_start(move |fraction| {
@@ -557,7 +640,7 @@ impl Bridge {
         });
 
         let bridge = self.clone();
-        state.on_seek_by(move |seconds| bridge.dispatch(Action::SeekBy(f64::from(seconds))));
+        state.on_seek_by(move |seconds| bridge.go(Action::SeekBy(f64::from(seconds))));
 
         let bridge = self.clone();
         state.on_open_recent(move |target| bridge.dispatch(Action::OpenRecent(target.into())));
@@ -601,7 +684,7 @@ impl Bridge {
         });
 
         let bridge = self.clone();
-        state.on_play_selection(move || bridge.dispatch(Action::PlaySelection));
+        state.on_play_selection(move || bridge.go(Action::PlaySelection));
 
         let bridge = self.clone();
         state.on_start_clip(move || bridge.dispatch(Action::StartClip));
@@ -617,7 +700,7 @@ impl Bridge {
             AutoEditSettings, CaptionStyle, ClipLayout, CutMode, SubtitleLanguage,
         };
 
-        // Changes one Convey choice; out-of-range indices are ignored.
+        // Changes one Cuts & Subtitles choice; out-of-range indices are ignored.
         let edit = |change: fn(&mut AutoEditSettings, usize) -> Option<()>| {
             let bridge = self.clone();
             move |value: i32| {
@@ -719,7 +802,10 @@ impl Bridge {
         state.on_quit_save(move || bridge.dispatch(Action::SaveAndQuit));
 
         let bridge = self.clone();
-        state.on_quit_now(move || bridge.close_window());
+        state.on_quit_now(move || {
+            bridge.quit_asked.set(false);
+            bridge.leave();
+        });
 
         let bridge = self.clone();
         state.on_quit_cancel(move || {
@@ -729,9 +815,17 @@ impl Bridge {
 
         let bridge = self.clone();
         window.window().on_close_requested(move || {
-            let unfinished = bridge.controller.borrow().state().unfinished().is_some();
-            if !unfinished {
+            let (unfinished, unsaved) = {
+                let controller = bridge.controller.borrow();
+                let state = controller.state();
+                (state.unfinished().is_some(), state.project.unsaved)
+            };
+            if !unfinished && !unsaved {
                 return CloseRequestResponse::HideWindow;
+            }
+            if !unfinished {
+                bridge.leave();
+                return CloseRequestResponse::KeepWindowShown;
             }
             bridge.quit_asked.set(true);
             if let Some(window) = bridge.window.upgrade() {
@@ -745,13 +839,18 @@ impl Bridge {
     /// about work that closing would interrupt.
     fn ask_to_close(&self) {
         if self.controller.borrow().state().unfinished().is_none() {
-            self.close_window();
+            self.leave();
             return;
         }
         self.quit_asked.set(true);
         if let Some(window) = self.window.upgrade() {
             self.sync_shell(&window);
         }
+    }
+
+    /// Closes the window, after asking about a project that isn't saved.
+    fn leave(&self) {
+        self.dispatch(Action::Project(ProjectAction::Leave));
     }
 
     fn close_window(&self) {
@@ -879,6 +978,7 @@ impl Bridge {
 
     /// Takes a full-resolution picture and opens the webcam editor with it.
     fn capture_crop_still(&self) {
+        self.looking.still_asked();
         let Some(window) = self.window.upgrade() else {
             return;
         };
@@ -940,12 +1040,15 @@ impl Bridge {
         let notices = self.controller.borrow().state().notice_count;
         let update = self.controller.borrow_mut().dispatch(action);
         if !self.focused.get() && self.controller.borrow().state().notice_count != notices {
-            self.controller.borrow().notify_desktop();
+            self.controller.borrow().notify_desktop(i18n::translate);
         }
         let Some(window) = self.window.upgrade() else {
             return;
         };
+        self.sync_look(&window);
         match update {
+            // Many times a second, and nothing else changes with it.
+            Update::Look => return,
             Update::Nothing => {}
             Update::Settings => {
                 self.sync_settings(&window);
@@ -985,7 +1088,11 @@ impl Bridge {
                 self.sync_sources(&window);
             }
             // Synced below, by what changed.
-            Update::Edit | Update::EditPosition | Update::Notice => {}
+            Update::Edit
+            | Update::EditPosition
+            | Update::Director
+            | Update::DirectorPosition
+            | Update::Notice => {}
             Update::AppUpdate => self.sync_update(&window),
             Update::RestartForUpdate => {
                 self.sync_update(&window);
@@ -998,6 +1105,8 @@ impl Bridge {
             // Also what a video opened from Settings brings to Clip.
             Update::Mode => {
                 self.sync_mode(&window);
+                // Settings tells on which day the tools were checked.
+                self.sync_update(&window);
                 self.sync_render(&window);
                 self.sync_sources(&window);
                 self.sync_output_name(&window);
@@ -1012,10 +1121,11 @@ impl Bridge {
         self.sync_capabilities(&window);
         self.sync_auto(&window);
         self.sync_edit(&window, true);
+        self.sync_director(&window, true);
         self.sync_shell(&window);
     }
 
-    /// What is shown around every page: its dock, the marks on the tabs,
+    /// What is shown around every page: its dock, the marks in the sidebar,
     /// notices and the question before closing.
     fn sync_shell(&self, window: &AppWindow) {
         let quit = {
@@ -1034,10 +1144,20 @@ impl Bridge {
                 unfinished.as_ref().filter(|_| self.quit_asked.get()),
                 state.quit_when_saved,
             ));
-            state.quit_when_saved && !state.recording.is_running()
+            self.sync_project(&window.global::<EditUi>(), state);
+            if state.project.leave {
+                Some(true)
+            } else {
+                // The project is asked about once; its answer comes later.
+                let asked = state.project.asking.is_some() || state.project.saving;
+                let saved = state.quit_when_saved && !state.recording.is_running();
+                (saved && !asked).then_some(false)
+            }
         };
-        if quit {
-            self.close_window();
+        match quit {
+            Some(true) => self.close_window(),
+            Some(false) => self.leave(),
+            None => {}
         }
     }
 
@@ -1194,7 +1314,7 @@ impl Bridge {
         );
         ui.set_recording_stopping(state.recording_stopping);
         ui.set_recording_busy(state.recording.is_running());
-        ui.set_recording_status(i18n::tr(convert::recording_status(state)));
+        ui.set_recording_status(convert::recording_status(state).into());
         ui.set_download_notice(
             state
                 .download_notice
@@ -1205,15 +1325,53 @@ impl Bridge {
         );
     }
 
+    /// The small pictures of where the user looks on the Clip Range.
+    fn sync_look(&self, window: &AppWindow) {
+        let controller = self.controller.borrow();
+        let look = &controller.state().look;
+        let ui = window.global::<UiState>();
+        let same = |a: &Option<Arc<VideoFrame>>, b: &Option<Arc<VideoFrame>>| match (a, b) {
+            (Some(a), Some(b)) => Arc::ptr_eq(a, b),
+            (None, None) => true,
+            _ => false,
+        };
+        let [over, preview] = &mut *self.look_shown.borrow_mut();
+        ui.set_look_active(look.active);
+        ui.set_look_here(look.here);
+        ui.set_look_known(look.picture.is_some());
+        if !look.active {
+            // The next one may be of another video.
+            if over.take().is_some() {
+                ui.set_look_picture(slint::Image::default());
+            }
+        } else if !same(over, &look.picture) {
+            if let Some(picture) = &look.picture {
+                ui.set_look_picture(frame_textures::plain(picture));
+                *over = look.picture.clone();
+            }
+        }
+        if !same(preview, &look.preview) {
+            if let Some(picture) = &look.preview {
+                ui.set_video_frame(match same(over, &look.preview) {
+                    true => ui.get_look_picture(),
+                    false => frame_textures::plain(picture),
+                });
+                ui.set_has_frame(true);
+            }
+            *preview = look.preview.clone();
+        }
+    }
+
     fn sync_playback(&self, window: &AppWindow) {
         let controller = self.controller.borrow();
         let state = controller.state();
         let ui = window.global::<UiState>();
-        let mut playback = convert::playback_view(&state.playback);
+        ui.set_playback(convert::playback_view(&state.playback));
+        let mut played = convert::played_view(&state.playback);
         if state.live_range() {
-            convert::show_broadcast_time(&mut playback, state);
+            convert::show_broadcast_time(&mut played, state);
         }
-        ui.set_playback(playback);
+        ui.set_played(played);
         ui.set_preview_text(convert::preview_text(state));
 
         ui.set_preview_error(i18n::tr(state.preview_error.clone().unwrap_or_default()));
@@ -1268,13 +1426,13 @@ impl Bridge {
         ui.set_auto_can_cancel(auto.task.is_some());
         ui.set_auto_speech_ready(auto.speech_ready);
         ui.set_auto_setup_size(auto.speech_setup.size.as_str().into());
-        ui.set_auto_hint(i18n::tr(convert::auto_hint(state)));
+        ui.set_auto_hint(convert::auto_hint(state).into());
         let (check, lines) = convert::subtitle_check(state);
         ui.set_auto_check(check);
         edit::update(&self.subtitle_lines, lines);
         let kept = auto.transcript.as_ref();
-        let note = kept.and_then(|kept| kept.paste_note.clone());
-        ui.set_auto_paste_note(i18n::tr(note.unwrap_or_default()));
+        let note = kept.map(|kept| convert::said(&kept.paste_note));
+        ui.set_auto_paste_note(note.unwrap_or_default().into());
         ui.set_auto_can_write(
             auto.task.is_none()
                 && auto.speech_ready
@@ -1294,7 +1452,7 @@ impl Bridge {
         let source = state.active_source();
         let ui = window.global::<UiState>();
         ui.set_selection_notice(i18n::tr(state.selection_notice.clone().unwrap_or_default()));
-        ui.set_timeline(match state.live_range() {
+        let view = match state.live_range() {
             true => convert::broadcast_view(state),
             false => convert::timeline_view(
                 source.as_ref(),
@@ -1302,7 +1460,10 @@ impl Bridge {
                 state.playback.position,
                 state.playback.live_bounds(),
             ),
-        });
+        };
+        ui.set_timeline(view.timeline);
+        ui.set_range(view.range);
+        ui.set_live_kept(view.kept);
     }
 
     fn sync_render(&self, window: &AppWindow) {

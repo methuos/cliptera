@@ -10,16 +10,20 @@ use std::rc::Rc;
 use cliptera::domain::studio::Cam;
 use cliptera::domain::{Handle, Place, StudioCrop, StudioLayout};
 use cliptera::ui::{
-    AppModeKind, AppWindow, EditAssetView, EditClipView, EditCommand, EditKind, EditMusicView,
-    EditOverlayView, EditTextView, EditUi, LoadingView, NoticeView, SettingsSection, StudioCamView,
-    StudioHitView, StudioRectView, SubtitleCheck, SubtitleLineView, ThemeMode, UiState,
+    AppModeKind, AppWindow, DirectorCameraView, DirectorDoubtView, DirectorFaceView,
+    DirectorFactView, DirectorLevel, DirectorMeasureView, DirectorOnlookerView, DirectorOptions,
+    DirectorPaneView, DirectorShotProps, DirectorShotView, DirectorSpeakerView, DirectorTurnView,
+    DirectorUi, EditAssetView, EditBlurView, EditClipProps, EditClipView, EditCommand, EditKind,
+    EditMusicView, EditOverlayView, EditTextView, EditUi, LoadingView, NoticeView, PlayedView,
+    SettingsSection, StudioCamView, StudioHitView, StudioRectView, SubtitleCheck, SubtitleLineView,
+    ThemeMode, UiState, UpdateView,
 };
 use i_slint_backend_testing::{AccessibleRole, ElementHandle};
 use slint::platform::{PointerEventButton, WindowEvent};
 use slint::Model;
 use slint::{ComponentHandle, ModelRc, VecModel};
 
-/// A webcam's handles as the 9:16 page numbers them.
+/// A webcam's handles as the Vertical page numbers them.
 const HANDLES: [Handle; 5] = [
     Handle::Move,
     Handle::TopLeft,
@@ -129,22 +133,24 @@ fn clip_workspace_interactions() {
     assert_eq!(modes.borrow_mut().split_off(0), vec![AppModeKind::Clip]);
     show(&ui, AppModeKind::Clip);
 
-    // Typing into the Source URL field reports every edit.
-    find(&window, "Source URL", AccessibleRole::TextInput)
+    // Typing into the link field reports every edit.
+    find(&window, "Video link", AccessibleRole::TextInput)
         .mock_single_click(PointerEventButton::Left);
     type_text(&window, "youtu.be/abc");
     assert_eq!(*edited.borrow(), "youtu.be/abc");
 
     // Shortcuts work while typing in a field and type nothing into it.
     let shown = |label: &str| !find_all(&window, label, AccessibleRole::Button).is_empty();
-    assert!(shown("Hide sidebar (Ctrl+B)"));
+    assert!(shown("Narrow the sidebar (Ctrl+B)"));
     press_ctrl(&window, "b");
-    assert!(shown("Show sidebar (Ctrl+B)"));
+    assert!(shown("Widen the sidebar (Ctrl+B)"));
+    // Narrowed, its pages are still there to go to.
+    assert_eq!(find_all(&window, "Edit", AccessibleRole::Tab).len(), 1);
     press_ctrl(&window, "b");
-    assert!(shown("Hide sidebar (Ctrl+B)"));
+    assert!(shown("Narrow the sidebar (Ctrl+B)"));
     // Ctrl+J showed the Live Terminal, which is gone: it types nothing.
     press_ctrl(&window, "j");
-    for key in ["1", "2", "3", "4", "5", "6"] {
+    for key in ["1", "2", "3", "4", "5", "6", "7"] {
         press_ctrl(&window, key);
     }
     assert_eq!(
@@ -155,6 +161,7 @@ fn clip_workspace_interactions() {
             AppModeKind::Record,
             AppModeKind::Studio,
             AppModeKind::Auto,
+            AppModeKind::Director,
             AppModeKind::Edit
         ]
     );
@@ -175,7 +182,7 @@ fn clip_workspace_interactions() {
     press_ctrl(&window, "c");
     type_text(&window, "x");
     assert_eq!(*edited.borrow(), "x");
-    find(&window, "Paste link and validate", AccessibleRole::Button)
+    find(&window, "Paste a link and open it", AccessibleRole::Button)
         .mock_single_click(PointerEventButton::Left);
     assert_eq!(*edited.borrow(), "youtu.be/abc");
     assert_eq!(*validations.borrow(), 0, "not a link that can be validated");
@@ -187,18 +194,18 @@ fn clip_workspace_interactions() {
     type_text(&window, "\n");
     assert_eq!(*validations.borrow(), 1);
 
-    // The Validate button is a real button; disabled until allowed.
+    // Open link is a real button; disabled until allowed.
     ui.set_can_validate(false);
-    find(&window, "Validate", AccessibleRole::Button).mock_single_click(PointerEventButton::Left);
+    find(&window, "Open link", AccessibleRole::Button).mock_single_click(PointerEventButton::Left);
     assert_eq!(*validations.borrow(), 1);
     ui.set_can_validate(true);
-    find(&window, "Validate", AccessibleRole::Button).mock_single_click(PointerEventButton::Left);
+    find(&window, "Open link", AccessibleRole::Button).mock_single_click(PointerEventButton::Left);
     assert_eq!(*validations.borrow(), 2);
 
     // Clip rendering actions without a backend stay disabled. Playback
     // controls live inside the preview and are only present when media is
     // actually loaded, so there is no standalone Pause button here.
-    for label in ["Start Clip", "Stop / Cancel"] {
+    for label in ["Save clip", "Cancel"] {
         let button = find(&window, label, AccessibleRole::Button);
         assert_eq!(button.accessible_enabled(), Some(false), "{label}");
     }
@@ -214,6 +221,7 @@ fn clip_workspace_interactions() {
         AppModeKind::Record,
         AppModeKind::Studio,
         AppModeKind::Auto,
+        AppModeKind::Director,
         AppModeKind::Edit,
         AppModeKind::Settings,
     ] {
@@ -228,24 +236,21 @@ fn clip_workspace_interactions() {
     }
     show(&ui, AppModeKind::Clip);
 
-    // Sidebar and top tabs both switch mode through the same callback.
-    let tabs = find_all(&window, "9:16", AccessibleRole::Tab);
-    assert_eq!(tabs.len(), 2, "sidebar item and top tab");
-    for tab in &tabs {
-        tab.mock_single_click(PointerEventButton::Left);
-    }
-    assert_eq!(
-        *modes.borrow(),
-        vec![AppModeKind::Studio, AppModeKind::Studio]
-    );
+    // Only the sidebar goes between pages: there is no row of tabs.
+    let tabs = find_all(&window, "Vertical", AccessibleRole::Tab);
+    assert_eq!(tabs.len(), 1, "only the sidebar's");
+    tabs[0].mock_single_click(PointerEventButton::Left);
+    assert_eq!(*modes.borrow(), vec![AppModeKind::Studio]);
     let mut timeline = ui.get_timeline();
     timeline.active = true;
     timeline.has_duration = true;
     timeline.selectable = true;
     timeline.has_selection = true;
-    timeline.start_fraction = 0.2;
-    timeline.end_fraction = 0.8;
     ui.set_timeline(timeline);
+    let mut range = ui.get_range();
+    range.start_fraction = 0.2;
+    range.end_fraction = 0.8;
+    ui.set_range(range);
     let dragged = Rc::new(RefCell::new(None));
     let value = dragged.clone();
     ui.on_set_selection_start(move |fraction| *value.borrow_mut() = Some(fraction));
@@ -281,7 +286,7 @@ fn clip_workspace_interactions() {
     let events = actions.clone();
     // Download's Cancel is a different operation and must not be wired here.
     ui.on_cancel_online_operation(move || events.borrow_mut().push("download-cancel"));
-    find(&window, "Stop & Save", AccessibleRole::Button)
+    find(&window, "Stop and save", AccessibleRole::Button)
         .mock_single_click(PointerEventButton::Left);
     ui.set_recording_stopping(true);
     assert_eq!(
@@ -308,10 +313,12 @@ fn clip_workspace_interactions() {
         StudioCamView {
             crop: rect(0.25, 0.25, 0.25, 0.25),
             place: rect(0.0, 0.0, 0.5, 0.25),
+            ..Default::default()
         },
         StudioCamView {
             crop: rect(0.7, 0.1, 0.2, 0.2),
             place: rect(0.5, 0.0, 0.5, 0.25),
+            ..Default::default()
         },
     ]));
     ui.set_studio_cams(ModelRc::from(cams.clone()));
@@ -325,6 +332,7 @@ fn clip_workspace_interactions() {
                     .map(|cam| Cam {
                         crop: studio_crop(&cam.crop),
                         place: Place::FULL,
+                        cut_out: false,
                     })
                     .collect(),
                 ..Default::default()
@@ -574,7 +582,7 @@ fn clip_workspace_interactions() {
         .mock_single_click(PointerEventButton::Left);
     assert_eq!(actions.borrow().last(), Some(&"studio cancel"));
 
-    // Convey: local videos only, one button.
+    // Cuts & Subtitles: local videos only, one button.
     show(&ui, AppModeKind::Auto);
     ui.set_auto_can_start(true);
     let events = actions.clone();
@@ -594,17 +602,18 @@ fn clip_workspace_interactions() {
     find(&window, "Open video", AccessibleRole::Button).mock_single_click(PointerEventButton::Left);
     assert_eq!(actions.borrow().last(), Some(&"open local"));
     assert_eq!(
-        ElementHandle::find_by_accessible_label(&window, "Source URL").count(),
+        ElementHandle::find_by_accessible_label(&window, "Video link").count(),
         0
     );
 
     subtitle_check_interactions(&window);
     settings_interactions(&window, &modes);
+    director_interactions(&window);
     edit_interactions(&window);
     shortcut_interactions(&window);
 }
 
-/// Convey's subtitles: Song or Podcast, and the check, written on request,
+/// The subtitles of Cuts & Subtitles: Song or Podcast, and the check, written on request,
 /// then corrected line by line.
 fn subtitle_check_interactions(window: &AppWindow) {
     let ui = window.global::<UiState>();
@@ -834,11 +843,101 @@ fn track_interactions(window: &AppWindow) {
         close(*fraction, 0.6);
     }
     send(WindowEvent::PointerExited);
+    track_pictures(window, &at);
+}
+
+/// The picture over the Clip Range: told where the pointer is and whether it
+/// drags, it follows it, stays in the window and never takes the pointer.
+fn track_pictures(window: &AppWindow, at: &dyn Fn(f32) -> slint::LogicalPosition) {
+    let ui = window.global::<UiState>();
+    // Where it is and whether it drags; nothing once it has left.
+    type Look = Option<(f32, bool)>;
+    let looks: Rc<RefCell<Vec<Look>>> = Rc::default();
+    let seen = looks.clone();
+    ui.on_look_at(move |at, dragging| seen.borrow_mut().push(Some((at, dragging))));
+    let seen = looks.clone();
+    ui.on_look_away(move || seen.borrow_mut().push(None));
+    let send = |event| window.window().dispatch_event(event);
+    let last = || looks.borrow().last().copied().flatten();
+    let button = PointerEventButton::Left;
+    let picture = || {
+        let mut found = ElementHandle::find_by_element_id(window, "ClipRange::picture");
+        found.next().map(|e| (e.absolute_position(), e.size()))
+    };
+
+    send(WindowEvent::PointerMoved { position: at(0.4) });
+    let (fraction, dragging) = last().expect("told where it is");
+    assert!((fraction - 0.4).abs() < 0.005 && !dragging);
+    // A stream has none: the time alone, where it always was.
+    let time = find(window, "time 40", AccessibleRole::Text).absolute_position();
+    ui.set_look_active(true);
+    ui.set_look_known(true);
+    let moved = find(window, "time 40", AccessibleRole::Text).absolute_position();
+    assert!((moved.y - time.y).abs() < 0.6 && (moved.x - time.x).abs() < 0.6);
+
+    let width = window.window().size().width as f32 / window.window().scale_factor();
+    for (aspect, size) in [
+        (16.0 / 9.0, (160.0, 90.0)),
+        (9.0 / 16.0, (90.0, 160.0)),
+        (1.0, (160.0, 160.0)),
+        (4.0, (160.0, 40.0)),
+    ] {
+        ui.set_video_aspect(aspect);
+        for fraction in [0.0, 0.02, 0.4, 0.6, 0.98, 1.0] {
+            let pointer = at(fraction);
+            send(WindowEvent::PointerMoved { position: pointer });
+            let (place, shown) = picture().expect("a picture");
+            assert!((shown.width - size.0).abs() < 0.6 && (shown.height - size.1).abs() < 0.6);
+            assert!(place.x >= 0.0 && place.x + shown.width <= width + 0.1);
+            assert!(place.y >= 0.0);
+            // Above the pointer, so it hides neither the track nor a handle.
+            assert!(place.y + shown.height < pointer.y - 15.0);
+            if (0.3..0.7).contains(&fraction) {
+                let middle = place.x + shown.width / 2.0;
+                assert!((middle - pointer.x).abs() < 1.0, "{middle} {}", pointer.x);
+            }
+        }
+    }
+    ui.set_video_aspect(16.0 / 9.0);
+
+    // Dragged, the handle is told as such; let go, only the pointer is.
+    send(WindowEvent::PointerMoved { position: at(0.2) });
+    send(WindowEvent::PointerPressed {
+        position: at(0.2),
+        button,
+    });
+    for fraction in [0.25, 0.3, 0.35] {
+        send(WindowEvent::PointerMoved {
+            position: at(fraction),
+        });
+        let (told, dragging) = last().unwrap();
+        assert!((told - fraction).abs() < 0.005 && dragging);
+        assert!(picture().is_some());
+    }
+    send(WindowEvent::PointerReleased {
+        position: at(0.35),
+        button,
+    });
+    send(WindowEvent::PointerMoved { position: at(0.36) });
+    assert!(!last().unwrap().1);
+
+    // Left, by the pointer or for the picture above, it is gone.
+    let above = slint::LogicalPosition::new(at(0.36).x, at(0.36).y - 60.0);
+    send(WindowEvent::PointerMoved { position: above });
+    assert_eq!(looks.borrow().last(), Some(&None));
+    assert!(picture().is_none());
+    send(WindowEvent::PointerMoved { position: at(0.5) });
+    assert!(picture().is_some());
+    send(WindowEvent::PointerExited);
+    assert_eq!(looks.borrow().last(), Some(&None));
+    assert!(picture().is_none());
+    ui.set_look_active(false);
+    ui.set_look_known(false);
 }
 
 /// Every key in the shortcuts list does what the list says, on the pages it
 /// names: the player's wherever a video plays but Edit, the Clip Range's on
-/// Clip, and on 9:16 unless the stream is live, Edit's own on Edit, and none in
+/// Clip, and on Vertical unless the stream is live, Edit's own on Edit, and none in
 /// Settings.
 fn shortcut_interactions(window: &AppWindow) {
     use cliptera::ui::SourceStateKind;
@@ -877,6 +976,25 @@ fn shortcut_interactions(window: &AppWindow) {
         ui.set_timeline(timeline);
     };
     live(false);
+    // The time that goes on beside the player's buttons keeps its room, and
+    // gets more when it needs more.
+    show(&ui, AppModeKind::Clip);
+    let room = |time: &str| {
+        ui.set_played(PlayedView {
+            position: 0.5,
+            text: time.into(),
+        });
+        slint::platform::update_timers_and_animations();
+        let shown = find(window, time, AccessibleRole::Text).size().width;
+        let seek = find(window, "Seek", AccessibleRole::Slider);
+        (shown, seek.absolute_position().x)
+    };
+    let (short, beside) = room("00:00:01.500 / 00:00:20.000");
+    assert!(short > 60.0, "{short}");
+    let (long, after) = room("2010:00:01.500 / 2010:14:20.000");
+    assert!(long > short + 8.0, "{long} after {short}");
+    assert!((after - beside - (long - short)).abs() < 1.0);
+    assert_eq!(room("00:00:01.500 / 00:00:20.000"), (short, beside));
     // Each page is opened from another one: a page switch gives the keyboard
     // back to the window, as it does in the app.
     let keys = |page: AppModeKind, keys: &str| {
@@ -925,7 +1043,7 @@ fn shortcut_interactions(window: &AppWindow) {
     );
 
     // A live stream's Clip Range is only on Clip: I, O and P do nothing on
-    // 9:16.
+    // Vertical.
     live(true);
     assert_eq!(keys(AppModeKind::Studio, "iop "), ["play"]);
     assert_eq!(
@@ -946,6 +1064,34 @@ fn shortcut_interactions(window: &AppWindow) {
         ["TrimStart", "TrimEnd", "Split", "FullScreen", "Play"]
     );
 
+    let direct = log.clone();
+    window
+        .global::<DirectorUi>()
+        .on_do(move |command| direct.borrow_mut().push(format!("{command:?}")));
+    let mine = ["MarkStart", "MarkEnd", "Split", "Mute", "Play"];
+    assert_eq!(keys(AppModeKind::Director, "iosmp "), mine);
+    press(window, Key::LeftArrow);
+    press(window, Key::RightArrow);
+    shifted(Key::LeftArrow);
+    shifted(Key::RightArrow);
+    for key in ["z", "y", "e", "o"] {
+        press_ctrl(window, key);
+    }
+    assert_eq!(
+        log.borrow_mut().split_off(0),
+        [
+            "StepBack",
+            "StepForward",
+            "ShotBack",
+            "ShotForward",
+            "Undo",
+            "Redo",
+            "Render",
+            "AddVideo"
+        ]
+    );
+    assert_eq!(keys(AppModeKind::Director, "هخسة "), mine);
+
     // An Arabic keyboard writes other letters on the same keys: ه on I,
     // خ on O, ح on P, ة on M, س on S, ب on F. The keys still do the same,
     // with a video that plays again.
@@ -962,6 +1108,27 @@ fn shortcut_interactions(window: &AppWindow) {
     assert_eq!(
         keys(AppModeKind::Edit, "هخسب "),
         ["TrimStart", "TrimEnd", "Split", "FullScreen", "Play"]
+    );
+
+    // Saving and opening a project, where it writes a vowel sign and × with
+    // Shift.
+    let edit = window.global::<EditUi>();
+    let told = |what: &'static str| {
+        let log = log.clone();
+        move || log.borrow_mut().push(what.into())
+    };
+    edit.on_save_project(told("save"));
+    edit.on_save_project_as(told("save as"));
+    edit.on_open_project(told("open"));
+    for key in ["s", "س"] {
+        press_ctrl(window, key);
+    }
+    for key in ["S", "\u{64d}", "O", "×"] {
+        press_with(window, &[Key::Control, Key::Shift], key);
+    }
+    assert_eq!(
+        log.borrow_mut().split_off(0),
+        ["save", "save", "save as", "save as", "open", "open"]
     );
 }
 
@@ -1035,16 +1202,17 @@ fn settings_interactions(window: &AppWindow, modes: &RefCell<Vec<AppModeKind>>) 
     show(&ui, AppModeKind::Auto);
     modes.borrow_mut().clear();
 
-    // Only in the sidebar, not among the tabs at the top; Ctrl+, opens it
-    // from anywhere.
+    // Once, in the sidebar; Ctrl+, opens it from anywhere.
     let tabs = find_all(window, "Settings", AccessibleRole::Tab);
     assert_eq!(tabs.len(), 1, "only the sidebar item");
     assert!(tabs[0].absolute_position().x < 236.0, "in the sidebar");
     tabs[0].mock_single_click(PointerEventButton::Left);
     press_ctrl(window, ",");
+    // The same key with an Arabic keyboard.
+    press_ctrl(window, "و");
     assert_eq!(
         modes.borrow_mut().split_off(0),
-        vec![AppModeKind::Settings; 2]
+        vec![AppModeKind::Settings; 3]
     );
 
     show(&ui, AppModeKind::Download);
@@ -1102,13 +1270,13 @@ fn settings_interactions(window: &AppWindow, modes: &RefCell<Vec<AppModeKind>>) 
     assert_eq!(checked("Dark"), Some(false));
     ui.set_theme_mode(ThemeMode::Dark);
 
-    // Each page's own: 9:16's webcam corners, and its page a click away. The
+    // Each page's own: Vertical's webcam corners, and its page a click away. The
     // window is tall enough to show a whole section: what is scrolled out of
     // view can't be found.
     window
         .window()
         .set_size(slint::LogicalSize::new(1280.0, 1600.0));
-    section("9:16");
+    section("Vertical");
     let corners = Rc::new(RefCell::new(Vec::new()));
     let set = corners.clone();
     ui.on_set_studio_rounded(move |rounded| set.borrow_mut().push(rounded));
@@ -1116,7 +1284,8 @@ fn settings_interactions(window: &AppWindow, modes: &RefCell<Vec<AppModeKind>>) 
         find(window, name, AccessibleRole::RadioButton).mock_single_click(PointerEventButton::Left);
     }
     assert_eq!(*corners.borrow(), [true, false]);
-    find(window, "Open 9:16", AccessibleRole::Button).mock_single_click(PointerEventButton::Left);
+    find(window, "Open Vertical", AccessibleRole::Button)
+        .mock_single_click(PointerEventButton::Left);
     assert_eq!(modes.borrow_mut().split_off(0), [AppModeKind::Studio]);
 
     // Edit's fonts, one per language, and the colour of new texts.
@@ -1167,9 +1336,17 @@ fn settings_interactions(window: &AppWindow, modes: &RefCell<Vec<AppModeKind>>) 
     type_text(window, "#ff9f1c\n");
     assert_eq!(typed.borrow().last().map(String::as_str), Some("#ff9f1c"));
     assert!(typed.borrow().iter().any(|text| text == "#ff9f"));
+    // One picked takes the place of one half typed.
+    type_text(window, "\u{8}\u{8}");
+    let field = || find(window, "Custom text colour", AccessibleRole::TextInput).accessible_value();
+    assert_eq!(field().as_deref(), Some("#ff9f"));
+    ui.set_edit_text_hex("#FFE52C".into());
+    find(window, "Colour 3", AccessibleRole::RadioButton)
+        .mock_single_click(PointerEventButton::Left);
+    assert_eq!(field().as_deref(), Some("#FFE52C"));
 
-    // Convey's subtitles: the background behind them, and their own fonts.
-    section("Convey");
+    // The subtitles of Cuts & Subtitles: the background behind them, and their own fonts.
+    section("Cuts & Subtitles");
     let backgrounds = Rc::new(RefCell::new(Vec::new()));
     let set = backgrounds.clone();
     ui.on_set_subtitle_background(move |index| set.borrow_mut().push(index));
@@ -1185,7 +1362,8 @@ fn settings_interactions(window: &AppWindow, modes: &RefCell<Vec<AppModeKind>>) 
     find(window, "El Messiri", AccessibleRole::RadioButton)
         .mock_single_click(PointerEventButton::Left);
     assert_eq!(*fonts.borrow(), [(3, 0), (0, 5)]);
-    find(window, "Open Convey", AccessibleRole::Button).mock_single_click(PointerEventButton::Left);
+    find(window, "Open Cuts & Subtitles", AccessibleRole::Button)
+        .mock_single_click(PointerEventButton::Left);
     assert_eq!(modes.borrow_mut().split_off(0), [AppModeKind::Auto]);
     section("About");
     find(
@@ -1193,6 +1371,17 @@ fn settings_interactions(window: &AppWindow, modes: &RefCell<Vec<AppModeKind>>) 
         "Check for updates automatically",
         AccessibleRole::Checkbox,
     );
+    // The system's media tools are not Cliptera's to tell about.
+    let told = |label: &str| !find_all(window, label, AccessibleRole::Text).is_empty();
+    assert!(told("Updates") && !told("Media tools"));
+    let tools = "Up to date, checked today. They update by themselves after you close Cliptera.";
+    let update = ui.get_app_update();
+    ui.set_app_update(UpdateView {
+        tools: tools.into(),
+        ..update.clone()
+    });
+    assert!(told("Media tools") && told(tools));
+    ui.set_app_update(update);
 
     // General
     window
@@ -1279,7 +1468,11 @@ fn edit_interactions(window: &AppWindow) {
     let n = note();
     edit.on_move_clip(move |id, t| n(format!("move {id} {t:.1}")));
     let n = note();
-    edit.on_time_text_item(move |id, a, b| n(format!("time {id} {a:.1} {b:.1}")));
+    edit.on_grab(move |kind, id, grip, t| n(format!("grab {kind:?} {id} {grip:?} {t:.0}")));
+    let n = note();
+    edit.on_drag_to(move |t, _, snap| n(format!("to {t:.0} {snap}")));
+    let n = note();
+    edit.on_drop(move || n("drop".into()));
     let n = note();
     edit.on_move_text(move |id, x, y| n(format!("place {id} {x:.2} {y:.2}")));
     let n = note();
@@ -1289,7 +1482,15 @@ fn edit_interactions(window: &AppWindow) {
     let n = note();
     edit.on_place(move |id| n(format!("add {id}")));
     let n = note();
-    edit.on_text_edited(move |text| n(format!("text {text}")));
+    edit.on_type_text(move |id, text| n(format!("type {id} {text}")));
+    let n = note();
+    edit.on_start_typing(move |id| n(format!("start typing {id}")));
+    let n = note();
+    edit.on_stop_typing(move || n("stop typing".into()));
+    let n = note();
+    edit.on_size_text(move |id, x, y, size| n(format!("size {id} {x:.2} {y:.2} {size:.2}")));
+    let n = note();
+    edit.on_place_blur(move |id, x, y, w, h| n(format!("blur {id} {x:.2} {y:.2} {w:.2} {h:.2}")));
     let n = note();
     edit.on_add_to_hook(move |a, b| n(format!("hook {a:.1} {b:.1}")));
 
@@ -1314,14 +1515,28 @@ fn edit_interactions(window: &AppWindow) {
         selected: true,
     }])));
     edit.set_text_rows(1);
+    edit.set_hook_shown(true);
     edit.set_overlays(ModelRc::new(VecModel::from(vec![EditOverlayView {
         id: 7,
         text: "hello".into(),
         x: 0.5,
         y: 0.5,
         letters: 0.1 * 0.62,
+        size: 0.1,
+        smallest: 0.02,
+        largest: 0.4,
         family: "Montserrat ExtraBold".into(),
         em: 1.0 / 0.7,
+        selected: true,
+        ..Default::default()
+    }])));
+    edit.set_blurred(ModelRc::new(VecModel::from(vec![EditBlurView {
+        id: 9,
+        x: 0.2,
+        y: 0.2,
+        width: 0.2,
+        height: 0.2,
+        strength: 0.5,
         selected: true,
         ..Default::default()
     }])));
@@ -1336,11 +1551,26 @@ fn edit_interactions(window: &AppWindow) {
         ..Default::default()
     });
     edit.set_kind(EditKind::Clip);
+    edit.set_clip(EditClipProps {
+        id: 1,
+        ..Default::default()
+    });
     edit.set_total(20.0);
     show(&ui, AppModeKind::Edit);
     // Lays the page out.
     let button = |label: &str| find(window, label, AccessibleRole::Button);
-    button("Split (S)");
+    button("Zoom in (+)");
+    // The toolbar over the timeline: what is done most, one click away.
+    for label in [
+        "Select (V): a click on a clip selects it",
+        "Trim the start to the playhead (I)",
+        "Add text at the playhead",
+        "Add a blur at the playhead",
+        "Effects of the selected clip",
+        "More",
+    ] {
+        button(label);
+    }
 
     let at = |x: f32, y: f32| LogicalPosition::new(x, y);
     let drag = |from: LogicalPosition, to: LogicalPosition| {
@@ -1432,12 +1662,19 @@ fn edit_interactions(window: &AppWindow) {
     let text = button("hello");
     let from = middle(&text);
     drag(from, at(from.x + 2.0 * pps, from.y));
-    let seen = take();
-    assert_eq!(seen[0], "select Text 7");
-    assert!(
-        seen[1].starts_with("time 7 6.") || seen[1].starts_with("time 7 5.9"),
-        "{seen:?}"
+    assert_eq!(
+        take(),
+        ["grab Text 7 Body 7", "to 8 true", "to 9 true", "drop"]
     );
+    // Its end; and a press that hardly moves only selects it.
+    let edge = at(text.absolute_position().x + text.size().width - 3.0, from.y);
+    drag(edge, at(edge.x + 2.0 * pps, edge.y));
+    assert_eq!(
+        take(),
+        ["grab Text 7 End 10", "to 11 true", "to 12 true", "drop"]
+    );
+    drag(edge, at(edge.x + 2.0, edge.y));
+    assert_eq!(take(), ["select Text 7"]);
     let overlay = button("Text: hello");
     let canvas = ElementHandle::find_by_element_id(window, "EditPreview::canvas")
         .next()
@@ -1446,6 +1683,41 @@ fn edit_interactions(window: &AppWindow) {
     drag(from, at(from.x, from.y - canvas.size().height * 0.25));
     let seen = take();
     assert_eq!(seen, ["select Text 7", "place 7 0.50 0.25"]);
+    // Clicked again, selected, it is typed in.
+    drag(from, from);
+    assert_eq!(take(), ["start typing 7"]);
+    // Its lower right corner makes it larger, the upper left staying.
+    let corners = find_all(window, "Resize text", AccessibleRole::Slider);
+    assert_eq!(corners.len(), 4);
+    let corner = corners
+        .iter()
+        .map(middle)
+        .max_by(|a, b| (a.x + a.y).total_cmp(&(b.x + b.y)))
+        .unwrap();
+    drag(corner, at(corner.x + 30.0, corner.y + 10.0));
+    let seen = take();
+    assert_eq!(seen.len(), 1, "{seen:?}");
+    let size: Vec<f32> = seen[0]
+        .split(' ')
+        .skip(2)
+        .map(|v| v.parse().unwrap())
+        .collect();
+    assert!(size[0] > 0.5 && size[1] > 0.5 && size[2] > 0.11, "{seen:?}");
+
+    // A blur is moved and resized on the video.
+    let blur = find(window, "Blur", AccessibleRole::Button);
+    let from = middle(&blur);
+    let (cw, ch) = (canvas.size().width, canvas.size().height);
+    drag(from, at(from.x + cw * 0.1, from.y + ch * 0.1));
+    assert_eq!(take(), ["blur 9 0.30 0.30 0.20 0.20"]);
+    let corners = find_all(window, "Resize Blur", AccessibleRole::Slider);
+    let corner = corners
+        .iter()
+        .map(middle)
+        .min_by(|a, b| (a.x + a.y).total_cmp(&(b.x + b.y)))
+        .unwrap();
+    drag(corner, at(corner.x - cw * 0.06, corner.y - ch * 0.06));
+    assert_eq!(take(), ["blur 9 0.17 0.17 0.26 0.26"]);
 
     // The hook's row, under the clips, takes what is dragged across.
     let start = button("clip1").absolute_position();
@@ -1462,12 +1734,82 @@ fn edit_interactions(window: &AppWindow) {
         "{seen:?}"
     );
 
+    // Unused, it is gone; so are the effects, until a clip has some.
+    let rows = |role, label| find_all(window, label, role).len();
+    let hook = "Hook: drag under the best moments of the video to pick them";
+    assert_eq!(rows(AccessibleRole::Slider, hook), 1);
+    edit.set_hook_shown(false);
+    assert_eq!(rows(AccessibleRole::Slider, hook), 0);
+    // The word is on the toolbar, too.
+    let effects = || rows(AccessibleRole::Text, "Effects");
+    let elsewhere = effects();
+    let mut warm = clip(2, 10.0);
+    warm.effects = "Warm".into();
+    slint::Model::set_row_data(&*clips, 1, warm);
+    edit.set_has_effects(true);
+    assert!(effects() > elsewhere);
+    // They are under their clip, as long, and selected by themselves.
+    let (block, under) = (button("Effects: Warm"), button("clip2"));
+    assert_eq!(block.absolute_position().x, under.absolute_position().x);
+    assert_eq!(block.size().width, under.size().width);
+    assert!(block.absolute_position().y >= under.absolute_position().y + under.size().height);
+    drag(middle(&block), middle(&block));
+    assert_eq!(take(), ["select Effects 2"]);
+
     // The ruler moves the playhead.
     let ruler = at(start.x + 5.0 * pps, start.y - 9.0);
     drag(ruler, at(ruler.x + pps, ruler.y));
     let seen = take();
     assert!(seen.iter().all(|s| s.starts_with("seek ")), "{seen:?}");
     assert!(seen.last().unwrap().starts_with("seek 6.") || seen.last().unwrap() == "seek 5.9");
+
+    // A selected clip's settings are in the inspector; right-clicked, a clip
+    // is selected first, and what is chosen in its menu is done to it.
+    find(window, "Speed", AccessibleRole::Slider);
+    let right_click = |at: LogicalPosition| {
+        for event in [
+            WindowEvent::PointerMoved { position: at },
+            WindowEvent::PointerPressed {
+                position: at,
+                button: PointerEventButton::Right,
+            },
+            WindowEvent::PointerReleased {
+                position: at,
+                button: PointerEventButton::Right,
+            },
+        ] {
+            window.window().dispatch_event(event);
+        }
+    };
+    let entry = |title: &str| {
+        // The open menu is the last thing drawn: the inspector may show the
+        // same words.
+        let entry = ElementHandle::find_by_accessible_label(window, title)
+            .filter(|e| e.accessible_role() == Some(AccessibleRole::Text))
+            .last()
+            .unwrap_or_else(|| panic!("no menu entry {title}"));
+        // Where it is in its menu, not in the window.
+        entry.mock_single_click(PointerEventButton::Left);
+    };
+    let clip2 = middle(&button("clip2"));
+    right_click(clip2);
+    assert_eq!(take(), ["select Clip 2"]);
+    entry("Speed");
+    entry("2×");
+    assert_eq!(take(), ["select Clip 2", "Speed 2.00"]);
+    right_click(clip2);
+    entry("Mirror");
+    assert_eq!(take(), ["select Clip 2", "select Clip 2", "Flip"]);
+    let clip1 = middle(&button("clip1"));
+    edit.set_inspector_open(false);
+    right_click(clip1);
+    entry("Colour, sound and more…");
+    assert_eq!(take(), ["select Clip 1", "select Clip 1"]);
+    assert!(edit.get_inspector_open());
+    // The empty timeline, beside the text, offers what can be added.
+    right_click(at(start.x + pps, start.y + 54.0 + 29.0 + 10.0));
+    entry("Add blur");
+    assert_eq!(take(), ["AddBlur"]);
 
     // Sliders report once; a double click resets.
     let speed = find(window, "Speed", AccessibleRole::Slider);
@@ -1478,10 +1820,62 @@ fn edit_interactions(window: &AppWindow) {
         seen.len() == 1 && seen[0].starts_with("Speed 3.9") || seen[0] == "Speed 4.00",
         "{seen:?}"
     );
+    // Below the video's shape and quality: folded away, the filters show.
+    edit.set_video_open(false);
     find(window, "Warm", AccessibleRole::RadioButton).mock_single_click(PointerEventButton::Left);
+    // A box shows what the clip is, also after a click: here nothing took it
+    // over, then the clip was muted elsewhere, and then another was selected.
+    let sound = |id: i32, volume: f32| {
+        edit.set_clip(EditClipProps {
+            id,
+            volume,
+            ..Default::default()
+        });
+        find(window, "Mute", AccessibleRole::Checkbox).accessible_checked()
+    };
+    assert_eq!(sound(1, 1.0), Some(false));
+    find(window, "Mute", AccessibleRole::Checkbox).mock_single_click(PointerEventButton::Left);
+    assert_eq!(sound(1, 1.0), Some(false));
+    assert_eq!(sound(1, 0.0), Some(true));
+    assert_eq!(sound(2, 0.5), Some(false));
+    edit.set_video_open(true);
     button("Add a.mp4 to the timeline").mock_single_click(PointerEventButton::Left);
-    button("Delete (Del)").mock_single_click(PointerEventButton::Left);
-    assert_eq!(take(), ["Filter 2", "add 3", "Delete"]);
+    right_click(clip1);
+    entry("Delete");
+    assert_eq!(
+        take(),
+        [
+            "Filter 2",
+            "Volume 0.00",
+            "add 3",
+            "select Clip 1",
+            "select Clip 1",
+            "Delete"
+        ]
+    );
+
+    // A screen reader presses them, too.
+    edit.set_video_open(false);
+    for (label, role) in [
+        ("Cool", AccessibleRole::RadioButton),
+        ("Mute", AccessibleRole::Checkbox),
+        ("Add a.mp4 to the timeline", AccessibleRole::Button),
+        ("clip2", AccessibleRole::Button),
+    ] {
+        find(window, label, role).invoke_accessible_default_action();
+    }
+    find(window, "Speed", AccessibleRole::Slider).invoke_accessible_increment_action();
+    assert_eq!(
+        take(),
+        [
+            "Filter 3",
+            "Volume 0.00",
+            "add 3",
+            "select Clip 2",
+            "Speed 0.25"
+        ]
+    );
+    edit.set_video_open(true);
 
     // Keys work wherever the mouse was last; typing a text takes them.
     let empty = at(start.x + 5.0 * pps, start.y - 9.0);
@@ -1520,10 +1914,56 @@ fn edit_interactions(window: &AppWindow) {
         EditCommand::StepForward,
     ];
     assert_eq!(take(), expected.map(|c| format!("{c:?}")));
-    edit.set_kind(EditKind::Text);
-    find(window, "Text", AccessibleRole::TextInput).mock_single_click(PointerEventButton::Left);
+    // Seen closely, the end of a long clip has its pictures and its times
+    // too, and only what is in view is made.
+    clips.set_vec(vec![EditClipView {
+        length: 20.0,
+        ..clip(1, 0.0)
+    }]);
+    edit.set_zoom(24.0);
+    edit.set_position(19.9);
+    drag(empty, empty);
+    take();
+    let long = button("clip1");
+    let end = long.absolute_position().x + long.size().width;
+    assert!(long.size().width > 200.0 * 88.0, "{}", long.size().width);
+    let timeline = ElementHandle::find_by_element_type_name(window, "EditTimeline")
+        .next()
+        .unwrap();
+    let right = timeline.absolute_position().x + timeline.size().width;
+    assert!(end <= right, "scrolled to its end: {end} of {right}");
+    let across = |id: &str| -> Vec<(f32, f32)> {
+        ElementHandle::find_by_element_id(window, id)
+            .map(|e| {
+                let from = e.absolute_position().x;
+                (from, from + e.size().width)
+            })
+            .collect()
+    };
+    let pictures = across("ClipBlock::picture");
+    let last = pictures.iter().map(|p| p.1).fold(f32::MIN, f32::max);
+    assert!((last - end).abs() < 2.0, "{last} of {end}");
+    assert!(pictures.len() < 24, "{}", pictures.len());
+    let marks = across("EditTimeline::tick");
+    let last = marks.iter().map(|m| m.0).fold(f32::MIN, f32::max);
+    assert!((last - end).abs() < 4.0, "{last} of {end}");
+    assert!(marks.len() < 60, "{}", marks.len());
+    edit.set_position(0.0);
+    edit.set_zoom(1.0);
+    clips.set_vec(vec![clip(1, 0.0), clip(2, 10.0)]);
+
+    // A text is typed in its box on the video, its words chosen at first;
+    // Esc ends that.
+    edit.set_typing(7);
+    find(window, "Text", AccessibleRole::TextInput);
     type_text(window, "is");
-    assert_eq!(take(), ["text i", "text is"]);
+    assert_eq!(take(), ["type 7 i", "type 7 is"]);
+    type_text(
+        window,
+        &slint::SharedString::from(slint::platform::Key::Escape),
+    );
+    assert_eq!(take(), ["stop typing"]);
+    edit.set_typing(0);
 
     // A saved video is announced elsewhere, with a way to it.
     ui.set_notice(NoticeView {
@@ -1549,4 +1989,479 @@ fn edit_interactions(window: &AppWindow) {
     button("Show in folder").mock_single_click(PointerEventButton::Left);
     button("Dismiss").mock_single_click(PointerEventButton::Left);
     assert_eq!(*told.borrow(), ["folder", "dismiss"]);
+}
+
+/// Who is heard, who is only seen, and what is sure about them are apart.
+fn director_results(window: &AppWindow, director: &DirectorUi) {
+    let click = |label: &str| {
+        find(window, label, AccessibleRole::Button).mock_single_click(PointerEventButton::Left);
+    };
+    let there = |label: &str, role| !find_all(window, label, role).is_empty();
+    let counts = [("2", "speakers"), ("3", "detected people")];
+    let counts = counts.map(|(value, label)| DirectorFactView {
+        label: label.into(),
+        value: value.into(),
+    });
+    director.set_counts(ModelRc::new(VecModel::from(counts.to_vec())));
+    assert!(there("2 speakers", AccessibleRole::Text));
+    assert!(there("3 detected people", AccessibleRole::Text));
+    // Who isn't heard waits in a part of their own, which is closed.
+    assert!(there("Name of Speaker A", AccessibleRole::TextInput));
+    assert!(!there("Name of Face C", AccessibleRole::TextInput));
+    click("Other detected faces (1)");
+    assert!(there("Name of Face C", AccessibleRole::TextInput));
+    click("Other detected faces (1)");
+    assert!(!there("Name of Face C", AccessibleRole::TextInput));
+    // Each measure says a word, and what it means when it is asked.
+    let measure = |label: &str, level, word: &str| DirectorMeasureView {
+        label: label.into(),
+        level,
+        word: word.into(),
+        number: "0.57".into(),
+        value: 0.57,
+        about: format!("What {label} means").into(),
+    };
+    director.set_measures(ModelRc::new(VecModel::from(vec![
+        measure("Voice separation", DirectorLevel::High, "High"),
+        measure(
+            "Voice-to-face association",
+            DirectorLevel::Moderate,
+            "Moderate",
+        ),
+    ])));
+    assert!(there("Voice separation: High", AccessibleRole::Button));
+    let asked = "Voice-to-face association: Moderate";
+    let row = find(window, asked, AccessibleRole::Button);
+    assert_eq!(
+        row.accessible_description().as_deref(),
+        Some("What Voice-to-face association means")
+    );
+    let number = || there("Measured: 0.57", AccessibleRole::Text);
+    assert!(!number());
+    click(asked);
+    assert!(number());
+    click(asked);
+    click("How sure it is");
+    assert!(!there(asked, AccessibleRole::Button));
+    click("How sure it is");
+}
+
+/// The timeline is enlarged, moved along and read with the mouse.
+fn director_timeline(window: &AppWindow, director: &DirectorUi, take: &dyn Fn() -> Vec<String>) {
+    let click = |label: &str| {
+        find(window, label, AccessibleRole::Button).mock_single_click(PointerEventButton::Left);
+    };
+    let shot = |id: i32| {
+        let label = format!("Camera {id}, Who {id}");
+        let found = find(window, &label, AccessibleRole::Button);
+        (found.absolute_position(), found.size())
+    };
+    let wheel = |at: slint::LogicalPosition, x: f32, y: f32| {
+        window
+            .window()
+            .dispatch_event(WindowEvent::PointerMoved { position: at });
+        window
+            .window()
+            .dispatch_event(WindowEvent::PointerScrolled {
+                position: at,
+                delta_x: x,
+                delta_y: y,
+            });
+    };
+    let fitted = shot(2);
+    // Ctrl and the wheel enlarge what is under the pointer, where it is.
+    let at = slint::LogicalPosition::new(
+        fitted.0.x + fitted.1.width / 2.0,
+        fitted.0.y + fitted.1.height / 2.0,
+    );
+    let control: slint::SharedString = slint::platform::Key::Control.into();
+    let text = control.clone();
+    window
+        .window()
+        .dispatch_event(WindowEvent::KeyPressed { text });
+    for _ in 0..4 {
+        wheel(at, 0.0, 60.0);
+    }
+    let text = control;
+    window
+        .window()
+        .dispatch_event(WindowEvent::KeyReleased { text });
+    let zoom = director.get_zoom();
+    assert!((zoom - 1.25f32.powi(4)).abs() < 0.01, "{zoom}");
+    let near = shot(2);
+    assert!((near.1.width / fitted.1.width - zoom).abs() < 0.1);
+    let middle = near.0.x + near.1.width / 2.0;
+    assert!((middle - at.x).abs() < 6.0, "{middle}, not {}", at.x);
+    // The wheel alone moves along.
+    wheel(at, 0.0, -80.0);
+    assert!((shot(2).0.x - (near.0.x - 80.0)).abs() < 1.0);
+    click("Show the whole recording");
+    assert_eq!(director.get_zoom(), 1.0);
+    assert!((shot(2).0.x - fitted.0.x).abs() < 1.0);
+    // The selected one is brought near, in the middle.
+    director.set_shot(DirectorShotProps {
+        there: true,
+        id: 3,
+        from: 20.0,
+        length: 10.0,
+        ..Default::default()
+    });
+    click("Zoom to the selected shot");
+    assert!((director.get_zoom() - 1.5).abs() < 0.01);
+    assert!(shot(3).1.width > fitted.1.width * 1.4);
+    click("Show the whole recording");
+    director.set_shot(DirectorShotProps::default());
+    assert!(take().is_empty(), "nothing of it changes a shot");
+
+    // Uncertain parts are marked, and gone through.
+    let next = "Go to the next uncertain part";
+    assert!(find_all(window, next, AccessibleRole::Button).is_empty());
+    let doubt = DirectorDoubtView {
+        start: 12.0,
+        length: 4.0,
+    };
+    director.set_doubts(ModelRc::new(VecModel::from(vec![doubt])));
+    click(next);
+    assert_eq!(take(), ["NextDoubt"]);
+
+    // What a shot is, once the pointer rests on it.
+    let at = slint::LogicalPosition::new(
+        fitted.0.x + fitted.1.width / 2.0,
+        fitted.0.y + fitted.1.height / 2.0,
+    );
+    let told = || {
+        let found = ElementHandle::find_by_element_type_name(window, "WideTip");
+        found.count()
+    };
+    let before = told();
+    window
+        .window()
+        .dispatch_event(WindowEvent::PointerMoved { position: at });
+    i_slint_backend_testing::mock_elapsed_time(std::time::Duration::from_millis(400));
+    slint::platform::update_timers_and_animations();
+    assert_eq!(told(), before + 1);
+    let away = slint::LogicalPosition::new(at.x, 5.0);
+    window
+        .window()
+        .dispatch_event(WindowEvent::PointerMoved { position: away });
+    slint::platform::update_timers_and_animations();
+    assert_eq!(told(), before);
+}
+
+/// Everything in Speaker View is done with the mouse or the keyboard and
+/// reported once, and a control shows what Rust says, not what was clicked.
+fn director_interactions(window: &AppWindow) {
+    window
+        .window()
+        .set_size(slint::LogicalSize::new(1400.0, 1300.0));
+    let ui = window.global::<UiState>();
+    let director = window.global::<DirectorUi>();
+    let log: Rc<RefCell<Vec<String>>> = Rc::default();
+    let take = || log.borrow_mut().split_off(0);
+    let note = || {
+        let log = log.clone();
+        move |entry: String| log.borrow_mut().push(entry)
+    };
+    let n = note();
+    director.on_do(move |c| n(format!("{c:?}")));
+    let n = note();
+    director.on_choose(move |c, i| n(format!("{c:?} {i}")));
+    let n = note();
+    director.on_enable_camera(move |id, on| n(format!("show {id} {on}")));
+    let n = note();
+    director.on_set_master(move |id| n(format!("master {id}")));
+    let n = note();
+    director.on_set_start(move |id, text| n(format!("start {id} {text}")));
+    let n = note();
+    director.on_name_person(move |id, name| n(format!("name {id} {name}")));
+    let n = note();
+    director.on_seek(move |t| n(format!("seek {t:.1}")));
+    let n = note();
+    director.on_select(move |id| n(format!("select {id}")));
+    let n = note();
+    director.on_show_person(move |id| n(format!("person {id}")));
+    let n = note();
+    director.on_set_glide(move |id, on| n(format!("glide {id} {on}")));
+    let n = note();
+    director.on_move_start(move |id, at, on| n(format!("edge {id} {at:.1} {on}")));
+    let n = note();
+    director.on_move_frame(move |r, on| {
+        n(format!("frame {:.2} {:.2} {:.2} {on}", r.x, r.y, r.height));
+    });
+    let n = note();
+    director.on_set_time(move |id, end, text| n(format!("time {id} {end} {text}")));
+    let n = note();
+    director.on_give_face(move |track, owner| n(format!("face {track} {owner}")));
+    director.on_about_shot(|id| format!("About shot {id}").into());
+    let n = note();
+    director.on_set_by_hand(move |on| n(format!("by hand {on}")));
+
+    show(&ui, AppModeKind::Director);
+    director.set_preview_text("Open a podcast to start".into());
+    let click = |label: &str, role: AccessibleRole| {
+        find(window, label, role).mock_single_click(PointerEventButton::Left);
+    };
+    click("Open a podcast", AccessibleRole::Button);
+    assert_eq!(take(), ["AddVideo"]);
+    assert!(find_all(window, "Analyse video", AccessibleRole::Button)[0]
+        .accessible_enabled()
+        .is_some_and(|on| !on));
+
+    let camera = |number: i32| DirectorCameraView {
+        id: number,
+        number,
+        name: format!("camera{number}.mp4").into(),
+        master: number == 1,
+        enabled: true,
+        start: "4.37".into(),
+        ..Default::default()
+    };
+    director.set_several(true);
+    director.set_cameras(ModelRc::new(VecModel::from(vec![camera(1), camera(2)])));
+    director.set_options(DirectorOptions {
+        speakers: true,
+        ..Default::default()
+    });
+    click("Analyse video", AccessibleRole::Button);
+    click("Speaker detection", AccessibleRole::Checkbox);
+    click("4:5", AccessibleRole::Tab);
+    assert_eq!(take(), ["Analyze", "Speakers 0", "Shape 1"]);
+    // Nothing took the change over: it still shows what is.
+    let checked = |label: &str| find(window, label, AccessibleRole::Checkbox).accessible_checked();
+    assert_eq!(checked("Speaker detection"), Some(true));
+    click("Show camera 2", AccessibleRole::Checkbox);
+    click("Use the sound of camera 2", AccessibleRole::Checkbox);
+    assert_eq!(take(), ["show 2 false", "master 2"]);
+    assert_eq!(checked("Show camera 2"), Some(true));
+    assert_eq!(checked("Use the sound of camera 2"), Some(false));
+    let mut cameras = vec![camera(1), camera(2)];
+    cameras[1].enabled = false;
+    director.set_cameras(ModelRc::new(VecModel::from(cameras)));
+    assert_eq!(checked("Show camera 2"), Some(false));
+
+    // A time is told once it is typed, with Enter or by leaving the field.
+    let field = find(
+        window,
+        "When camera 2 starts, in seconds",
+        AccessibleRole::TextInput,
+    );
+    field.mock_single_click(PointerEventButton::Left);
+    press_ctrl(window, "a");
+    type_text(window, "12.5");
+    assert!(take().is_empty());
+    type_text(window, "\n");
+    assert_eq!(take(), ["start 2 12.5"]);
+
+    director.set_preview_text("".into());
+
+    // Analyzed: two people who speak, one who listens, and three shots.
+    director.set_analyzed(true);
+    let tone = slint::Color::from_rgb_u8(14, 116, 144);
+    let person = |id: i32, name: &str| DirectorSpeakerView {
+        id,
+        placeholder: name.into(),
+        tone,
+        shown: id == 1,
+        face: "No face was matched to this voice".into(),
+        match_word: "No face".into(),
+        ..Default::default()
+    };
+    let people = vec![person(1, "Speaker A"), person(2, "Speaker B")];
+    director.set_speakers(ModelRc::new(VecModel::from(people)));
+    director.set_onlookers(ModelRc::new(VecModel::from(vec![DirectorOnlookerView {
+        id: 3,
+        placeholder: "Face C".into(),
+        detail: "Not heard speaking · seen for 0:12.0".into(),
+        tone,
+        ..Default::default()
+    }])));
+    director_results(window, &director);
+    let name = find(window, "Name of Speaker B", AccessibleRole::TextInput);
+    name.mock_single_click(PointerEventButton::Left);
+    type_text(window, "سارة");
+    assert!(take().is_empty());
+    click("Name of Speaker A", AccessibleRole::TextInput);
+    assert_eq!(take(), ["name 2 سارة"], "left without Enter");
+
+    director.set_total(30.0);
+    director.set_position(12.0);
+    let shot = |id: i32| DirectorShotView {
+        id,
+        start: (id - 1) as f32 * 10.0,
+        length: 10.0,
+        camera: format!("Camera {id}").into(),
+        who: format!("Who {id}").into(),
+        tone,
+        first: id == 1,
+        ..Default::default()
+    };
+    director.set_shots(ModelRc::new(VecModel::from(vec![
+        shot(1),
+        shot(2),
+        shot(3),
+    ])));
+    director.set_turns(ModelRc::new(VecModel::from(vec![DirectorTurnView {
+        name: "Speaker A".into(),
+        start: 0.0,
+        length: 10.0,
+        row: 0,
+        tone,
+    }])));
+    director_timeline(window, &director, &take);
+    let second = find(window, "Camera 2, Who 2", AccessibleRole::Button);
+    second.mock_single_click(PointerEventButton::Left);
+    assert_eq!(take(), ["select 2"]);
+    let (at, size) = (second.absolute_position(), second.size());
+    let middle = |x: f32, y: f32| slint::LogicalPosition::new(x, y);
+    let drag = |from: slint::LogicalPosition, to: slint::LogicalPosition| {
+        let button = PointerEventButton::Left;
+        let events = [
+            WindowEvent::PointerMoved { position: from },
+            WindowEvent::PointerPressed {
+                position: from,
+                button,
+            },
+            WindowEvent::PointerMoved {
+                position: middle((from.x + to.x) / 2.0, (from.y + to.y) / 2.0),
+            },
+            WindowEvent::PointerMoved { position: to },
+            WindowEvent::PointerReleased {
+                position: to,
+                button,
+            },
+        ];
+        for event in events {
+            window.window().dispatch_event(event);
+        }
+    };
+    // Without permission its edge is only part of it.
+    let y = at.y + size.height / 2.0;
+    drag(
+        middle(at.x + 1.0, y),
+        middle(at.x + 1.0 + size.width / 5.0, y),
+    );
+    assert!(take().iter().all(|entry| !entry.starts_with("edge")));
+    director.set_edits(true);
+    director.set_can_edit(true);
+    drag(
+        middle(at.x + 1.0, y),
+        middle(at.x + 1.0 + size.width / 5.0, y),
+    );
+    assert_eq!(take(), ["edge 2 11.0 false", "edge 2 12.0 true"]);
+    click("Glide to Who 3", AccessibleRole::Button);
+    assert_eq!(take(), ["select 3", "glide 3 true"]);
+
+    // The shot's panel, and its frame on the picture.
+    director.set_tab(1);
+    let props = || DirectorShotProps {
+        there: true,
+        id: 2,
+        here: true,
+        one_frame: true,
+        can_glide: true,
+        can_join: true,
+        from: 10.0,
+        length: 10.0,
+        start: "0:10.0".into(),
+        end: "0:20.0".into(),
+        ..Default::default()
+    };
+    director.set_shot(props());
+    // When it starts and ends is typed; the last one ends with the video.
+    let started = find(window, "When this shot starts", AccessibleRole::TextInput);
+    started.mock_single_click(PointerEventButton::Left);
+    press_ctrl(window, "a");
+    type_text(window, "0:12.5\n");
+    let ended = find(window, "When this shot ends", AccessibleRole::TextInput);
+    ended.mock_single_click(PointerEventButton::Left);
+    press_ctrl(window, "a");
+    type_text(window, "22\n");
+    assert_eq!(take(), ["time 2 false 0:12.5", "time 2 true 22"]);
+    director.set_shot(DirectorShotProps {
+        can_join: false,
+        ..props()
+    });
+    let ended = find(window, "When this shot ends", AccessibleRole::TextInput);
+    assert_eq!(ended.accessible_enabled(), Some(false));
+    director.set_shot(props());
+    // Somebody who only listens can be shown too, but isn't offered first.
+    assert!(find_all(window, "Face C", AccessibleRole::Checkbox)
+        .iter()
+        .all(|chip| chip.size().height < 1.0));
+    click("Somebody who isn't heard", AccessibleRole::Button);
+    click("Face C", AccessibleRole::Checkbox);
+    assert_eq!(take(), ["person 3"]);
+    director.set_others_open(false);
+    click("Speaker B", AccessibleRole::Checkbox);
+    click("Glide into this shot", AccessibleRole::Checkbox);
+    click(
+        "The frame moves from the playhead on",
+        AccessibleRole::Button,
+    );
+    assert_eq!(take(), ["person 2", "glide 2 true", "AddKey"]);
+    director.set_has_frame(true);
+    let whole = StudioRectView {
+        x: 0.0,
+        y: 0.0,
+        width: 1.0,
+        height: 1.0,
+    };
+    director.set_panes(ModelRc::new(VecModel::from(vec![DirectorPaneView {
+        place: whole,
+        crop: rect(0.1, 0.2, 0.25, 0.5),
+    }])));
+    director.set_faces(ModelRc::new(VecModel::from(vec![DirectorFaceView {
+        label: "Speaker A".into(),
+        speaks: true,
+        known: true,
+        x: 0.6,
+        y: 0.3,
+        width: 0.1,
+        height: 0.2,
+        tone,
+        track: 7,
+        owner: 1,
+    }])));
+    assert_eq!(
+        find_all(window, "Speaker A speaks", AccessibleRole::Image).len(),
+        1
+    );
+    // Whose face it is can be said.
+    let owners = ["No speaker", "Speaker A", "Speaker B"].map(slint::SharedString::from);
+    director.set_owners(ModelRc::new(VecModel::from(owners.to_vec())));
+    let whose = "Whose face number 1 in the picture is";
+    let whose = find(window, whose, AccessibleRole::Combobox);
+    assert_eq!(whose.accessible_value().as_deref(), Some("Speaker A"));
+    whose.mock_single_click(PointerEventButton::Left);
+    for key in [
+        slint::platform::Key::DownArrow,
+        slint::platform::Key::Return,
+    ] {
+        type_text(window, slint::SharedString::from(key).as_str());
+    }
+    assert_eq!(take(), ["face 7 2"]);
+    let frame = find(window, "The frame of the result", AccessibleRole::Button);
+    let (at, size) = (frame.absolute_position(), frame.size());
+    let from = middle(at.x + size.width / 2.0, at.y + size.height / 2.0);
+    // Half its width to the right: an eighth of the picture.
+    drag(from, middle(from.x + size.width / 2.0, from.y));
+    let moved = take();
+    assert_eq!(moved.len(), 2, "{moved:?}");
+    assert!(
+        moved[0].ends_with("false") && moved[1].starts_with("frame 0.2"),
+        "{moved:?}"
+    );
+    assert!(moved[1].ends_with("0.20 0.50 true"), "{moved:?}");
+
+    // Who decides, and the toolbar.
+    click("Manual", AccessibleRole::Tab);
+    click("Split (S)", AccessibleRole::Button);
+    click("Bring back the automatic shots", AccessibleRole::Button);
+    assert_eq!(take(), ["by hand true", "Split", "Reset"]);
+    for button in find_all(window, "Export", AccessibleRole::Button) {
+        button.mock_single_click(PointerEventButton::Left);
+    }
+    assert_eq!(take(), ["Render"]);
+    assert_eq!(director.get_tab(), 2, "its progress is shown");
+    show(&ui, AppModeKind::Clip);
 }

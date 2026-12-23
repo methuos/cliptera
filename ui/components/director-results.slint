@@ -1,0 +1,841 @@
+// Speaker View's right side: what was found, the selected shot, and the
+// export.
+
+import { ScrollView } from "std-widgets.slint";
+import { Theme } from "../theme.slint";
+import { UiState } from "../state.slint";
+import { Panel } from "panel.slint";
+import { Icon, Icons } from "icons.slint";
+import { Segmented } from "segmented.slint";
+import { ProgressLine } from "dock.slint";
+import { WideTip } from "tip.slint";
+import { DisclosureHead, HeldField, HeldList } from "director-controls.slint";
+import { ButtonStyle, CheckRow, FieldLabel, IconButton, SectionLabel, SyncedField, ToneButton } from "controls.slint";
+import {
+    DirectorUi, DirectorCommand, DirectorChoice, DirectorLevel, DirectorMeasureView, DirectorFactView,
+    DirectorSpeakerView, DirectorOnlookerView
+} from "../director-state.slint";
+
+component Note inherits Text {
+    color: Theme.text-faint;
+    font-size: Theme.font-xs;
+    horizontal-alignment: left;
+    wrap: word-wrap;
+}
+
+global Levels {
+    pure public function tone(level: DirectorLevel) -> color {
+        return level == DirectorLevel.high ? Theme.success
+            : level == DirectorLevel.moderate ? Theme.text
+            : Theme.warning;
+    }
+}
+
+// How strong something is, in a word, with a dot beside it.
+component LevelWord inherits HorizontalLayout {
+    in property <string> text;
+    in property <DirectorLevel> level;
+    horizontal-stretch: 0;
+    spacing: 5px;
+    VerticalLayout {
+        alignment: center;
+        Rectangle {
+            width: 7px;
+            height: 7px;
+            border-radius: 3.5px;
+            background: root.level == DirectorLevel.unresolved ? transparent : Levels.tone(root.level);
+            border-width: root.level == DirectorLevel.unresolved ? 1.5px : 0px;
+            border-color: Levels.tone(root.level);
+        }
+    }
+    Text {
+        text: root.text;
+        color: Levels.tone(root.level);
+        font-size: Theme.font-xs;
+        font-weight: 600;
+        vertical-alignment: center;
+    }
+}
+
+// What a measure says; a click tells what it means.
+component Measure inherits VerticalLayout {
+    in property <DirectorMeasureView> measure;
+    property <bool> open;
+    spacing: 3px;
+    head := Rectangle {
+        height: 20px;
+        accessible-role: button;
+        accessible-label: root.measure.label + ": " + root.measure.word;
+        accessible-description: root.measure.about;
+        accessible-action-default => { root.open = !root.open; }
+        touch := TouchArea {
+            mouse-cursor: pointer;
+            clicked => { root.open = !root.open; }
+        }
+        HorizontalLayout {
+            spacing: 6px;
+            Text {
+                text: root.measure.label;
+                color: touch.has-hover ? Theme.text : Theme.text-muted;
+                font-size: Theme.font-xs;
+                horizontal-alignment: left;
+                vertical-alignment: center;
+                horizontal-stretch: 1;
+                min-width: 0px;
+                overflow: elide;
+            }
+            LevelWord { text: root.measure.word; level: root.measure.level; }
+        }
+        Tooltip { WideTip { text: root.measure.about; } }
+    }
+    Rectangle {
+        height: 3px;
+        border-radius: 1.5px;
+        background: Theme.track;
+        Rectangle {
+            x: 0;
+            width: parent.width * clamp(root.measure.value, 0, 1);
+            border-radius: 1.5px;
+            background: root.measure.level == DirectorLevel.low || root.measure.level == DirectorLevel.unresolved
+                ? Theme.warning : Theme.mode-director;
+        }
+    }
+    if root.open: Note { text: root.measure.about; }
+    if root.open: Note { text: @tr("Measured: {}", root.measure.number); color: Theme.text-muted; }
+}
+
+component Fact inherits HorizontalLayout {
+    in property <string> label;
+    in property <string> value;
+    spacing: 8px;
+    accessible-role: text;
+    accessible-label: root.label + ": " + root.value;
+    Text {
+        text: root.label;
+        color: Theme.text-faint;
+        font-size: Theme.font-xs;
+        horizontal-alignment: left;
+        min-width: 56px;
+    }
+    Text {
+        text: root.value;
+        color: Theme.text;
+        font-size: Theme.font-xs;
+        horizontal-alignment: right;
+        horizontal-stretch: 1;
+        min-width: 0px;
+        wrap: word-wrap;
+    }
+}
+
+component Warning inherits Rectangle {
+    in property <string> text;
+    border-radius: Theme.radius-sm;
+    background: Theme.warning.transparentize(0.88);
+    HorizontalLayout {
+        padding: 7px;
+        spacing: 7px;
+        VerticalLayout {
+            padding-top: 1px;
+            alignment: start;
+            Icon { source: Icons.alert; tint: Theme.warning; size: 14px; }
+        }
+        Text {
+            text: root.text;
+            color: Theme.text;
+            font-size: Theme.font-xs;
+            horizontal-alignment: left;
+            horizontal-stretch: 1;
+            min-width: 0px;
+            wrap: word-wrap;
+        }
+    }
+}
+
+component Chip inherits Rectangle {
+    in property <string> text;
+    in property <bool> on;
+    in property <color> tone: Theme.mode-director;
+    in property <bool> enabled: true;
+    callback clicked();
+    height: 26px;
+    border-radius: Theme.radius-sm;
+    border-width: 1px;
+    border-color: root.on ? root.tone : Theme.border;
+    background: root.on ? root.tone.transparentize(0.8) : touch.has-hover && root.enabled ? Theme.surface-raised : transparent;
+    opacity: root.enabled ? 1 : 0.5;
+    accessible-role: checkbox;
+    accessible-label: root.text;
+    accessible-checked: root.on;
+    accessible-enabled: root.enabled;
+    accessible-action-default => {
+        if (root.enabled) {
+            root.clicked();
+        }
+    }
+    touch := TouchArea {
+        enabled: root.enabled;
+        mouse-cursor: pointer;
+        clicked => { root.clicked(); }
+    }
+    HorizontalLayout {
+        padding-left: 8px;
+        padding-right: 8px;
+        Text {
+            text: root.text;
+            color: root.on ? Theme.text : Theme.text-muted;
+            font-size: Theme.font-xs;
+            font-weight: root.on ? 700 : 500;
+            vertical-alignment: center;
+            horizontal-alignment: center;
+            overflow: elide;
+        }
+    }
+}
+
+component Dot inherits VerticalLayout {
+    in property <color> tone;
+    in property <bool> hollow;
+    alignment: center;
+    Rectangle {
+        width: 12px;
+        height: 12px;
+        border-radius: 6px;
+        background: root.hollow ? transparent : root.tone;
+        border-width: 3px;
+        border-color: root.tone;
+    }
+}
+
+component SpeakerCard inherits Rectangle {
+    in property <DirectorSpeakerView> speaker;
+    border-radius: Theme.radius-sm;
+    border-width: 1px;
+    border-color: Theme.border;
+    background: Theme.surface-sunken;
+    clip: true;
+    // Their colour on the timeline.
+    Rectangle { x: 0; width: 3px; background: root.speaker.tone; }
+    VerticalLayout {
+        padding: 8px;
+        padding-left: 11px;
+        spacing: 5px;
+        HorizontalLayout {
+            spacing: 7px;
+            Dot { tone: root.speaker.tone; }
+            HeldField {
+                horizontal-stretch: 1;
+                field-height: 28px;
+                value: root.speaker.name;
+                placeholder: root.speaker.placeholder;
+                accessible-label: @tr("Name of {}", root.speaker.placeholder);
+                picked(text) => { DirectorUi.name-person(root.speaker.id, text); }
+            }
+        }
+        Note { text: root.speaker.detail; color: Theme.text-muted; }
+        HorizontalLayout {
+            Note { text: @tr("Voice"); horizontal-stretch: 1; }
+            LevelWord { text: root.speaker.voice-word; level: root.speaker.voice; }
+        }
+        HorizontalLayout {
+            Note { text: @tr("Face match"); horizontal-stretch: 1; }
+            LevelWord { text: root.speaker.match-word; level: root.speaker.match; }
+        }
+        why := Note {
+            text: root.speaker.face;
+            color: root.speaker.asks ? Theme.warning : Theme.text-faint;
+            Tooltip { WideTip { text: root.speaker.numbers; } }
+        }
+    }
+}
+
+component OnlookerCard inherits Rectangle {
+    in property <DirectorOnlookerView> onlooker;
+    border-radius: Theme.radius-sm;
+    border-width: 1px;
+    border-color: Theme.border;
+    VerticalLayout {
+        padding: 7px;
+        spacing: 4px;
+        HorizontalLayout {
+            spacing: 7px;
+            Dot { tone: root.onlooker.tone; hollow: true; }
+            HeldField {
+                horizontal-stretch: 1;
+                field-height: 26px;
+                value: root.onlooker.name;
+                placeholder: root.onlooker.placeholder;
+                accessible-label: @tr("Name of {}", root.onlooker.placeholder);
+                picked(text) => { DirectorUi.name-person(root.onlooker.id, text); }
+            }
+        }
+        Note {
+            text: root.onlooker.detail;
+            Tooltip { WideTip { text: root.onlooker.numbers; } }
+        }
+    }
+}
+
+component Tile inherits Rectangle {
+    in property <DirectorFactView> count;
+    horizontal-stretch: 1;
+    // All as wide as each other.
+    min-width: 0px;
+    preferred-width: 0px;
+    border-radius: Theme.radius-sm;
+    background: Theme.surface-sunken;
+    accessible-role: text;
+    accessible-label: root.count.value + " " + root.count.label;
+    VerticalLayout {
+        padding: 7px;
+        padding-left: 9px;
+        padding-right: 6px;
+        spacing: 0px;
+        Text {
+            text: root.count.value;
+            color: Theme.text;
+            font-size: Theme.font-lg;
+            font-weight: 700;
+            horizontal-alignment: left;
+        }
+        Text {
+            text: root.count.label;
+            color: Theme.text-muted;
+            font-size: Theme.font-xs;
+            horizontal-alignment: left;
+            min-width: 0px;
+            overflow: elide;
+        }
+    }
+}
+
+component Found inherits VerticalLayout {
+    alignment: start;
+    spacing: 9px;
+    if !DirectorUi.analyzed: Text {
+        text: DirectorUi.analyzing ? @tr("Results appear here when the analysis is done.")
+            : @tr("Add a podcast and analyse it: who speaks, and what is shown of them, appears here.");
+        color: Theme.text-faint;
+        font-size: Theme.font-sm;
+        wrap: word-wrap;
+    }
+    if DirectorUi.analyzed: VerticalLayout {
+        spacing: 9px;
+        // Two in a row.
+        VerticalLayout {
+            spacing: 6px;
+            for row in ceil(DirectorUi.counts.length / 2): HorizontalLayout {
+                spacing: 6px;
+                for column in 2: Tile { count: DirectorUi.counts[row * 2 + column]; }
+            }
+        }
+        VerticalLayout {
+            spacing: 5px;
+            HorizontalLayout {
+                spacing: 7px;
+                VerticalLayout {
+                    alignment: start;
+                    padding-top: 1px;
+                    Icon {
+                        source: DirectorUi.stale ? Icons.alert : Icons.check;
+                        tint: DirectorUi.stale ? Theme.warning : Theme.success;
+                        size: 14px;
+                    }
+                }
+                Note {
+                    text: DirectorUi.analyzing ? @tr("Analysing again")
+                        : DirectorUi.stale ? @tr("Something changed since the analysis") : @tr("Analysed");
+                    color: Theme.text;
+                    horizontal-stretch: 1;
+                    min-width: 0px;
+                }
+            }
+            HorizontalLayout {
+                spacing: 7px;
+                VerticalLayout {
+                    alignment: start;
+                    padding-top: 1px;
+                    Icon { source: Icons.person; tint: Levels.tone(DirectorUi.matched-level); size: 14px; }
+                }
+                Note {
+                    text: DirectorUi.matched;
+                    color: Theme.text;
+                    horizontal-stretch: 1;
+                    min-width: 0px;
+                }
+            }
+        }
+        if DirectorUi.uncertain != "": VerticalLayout {
+            spacing: 5px;
+            Warning { text: DirectorUi.uncertain; }
+            ToneButton {
+                text: @tr("Check the next one");
+                icon: Icons.right;
+                button-style: ButtonStyle.outline;
+                button-height: 28px;
+                clicked => { DirectorUi.do(DirectorCommand.next-doubt); }
+            }
+        }
+
+        SectionLabel { text: @tr("SPEAKERS"); }
+        if DirectorUi.speakers.length == 0: Note { text: @tr("Nobody was heard speaking."); }
+        for speaker in DirectorUi.speakers: SpeakerCard { speaker: speaker; }
+
+        if DirectorUi.onlookers.length > 0 || DirectorUi.brief != "": DisclosureHead {
+            text: DirectorUi.onlookers.length > 0 ? @tr("Other detected faces ({})", DirectorUi.onlookers.length)
+                : @tr("Other detected faces");
+            open <=> DirectorUi.others-open;
+        }
+        if DirectorUi.others-open && (DirectorUi.onlookers.length > 0 || DirectorUi.brief != ""): VerticalLayout {
+            spacing: 6px;
+            Note { text: @tr("Seen, but not heard speaking. They aren't counted as speakers, and nobody cuts to them."); }
+            for onlooker in DirectorUi.onlookers: OnlookerCard { onlooker: onlooker; }
+            if DirectorUi.brief != "": Note { text: DirectorUi.brief; }
+        }
+
+        DisclosureHead { text: @tr("How sure it is"); open <=> DirectorUi.measures-open; }
+        if DirectorUi.measures-open: VerticalLayout {
+            spacing: 8px;
+            for measure in DirectorUi.measures: Measure { measure: measure; }
+            Note { text: @tr("This is how clear the evidence was, not how often it is right. Click one to see what it means."); }
+        }
+
+        if DirectorUi.restless != "": Warning { text: DirectorUi.restless; }
+        DisclosureHead { text: @tr("Shots in numbers"); open <=> DirectorUi.shots-open; }
+        if DirectorUi.shots-open: VerticalLayout {
+            spacing: 5px;
+            for fact in DirectorUi.shot-facts: Fact { label: fact.label; value: fact.value; }
+        }
+    }
+    SectionLabel { text: @tr("MODELS"); }
+    HorizontalLayout {
+        spacing: 7px;
+        VerticalLayout {
+            alignment: center;
+            Icon {
+                source: DirectorUi.ready ? Icons.check : Icons.download;
+                tint: DirectorUi.ready ? Theme.success : Theme.text-muted;
+                size: 15px;
+            }
+        }
+        Text {
+            text: DirectorUi.ready ? @tr("Installed. They run on this computer, without the internet.")
+                : @tr("Not installed yet: {} MB", DirectorUi.download);
+            color: Theme.text-muted;
+            font-size: Theme.font-xs;
+            horizontal-alignment: left;
+            horizontal-stretch: 1;
+            vertical-alignment: center;
+            wrap: word-wrap;
+        }
+    }
+    if !DirectorUi.ready && !DirectorUi.setting-up: ToneButton {
+        text: @tr("Install now");
+        icon: Icons.download;
+        tone: Theme.mode-director;
+        button-style: ButtonStyle.soft;
+        button-height: 30px;
+        clicked => { DirectorUi.do(DirectorCommand.set-up); }
+    }
+}
+
+component TimeRow inherits HorizontalLayout {
+    in property <string> label;
+    in property <string> value;
+    in property <string> about;
+    in property <bool> enabled;
+    in property <bool> end;
+    spacing: 8px;
+    FieldLabel { text: root.label; vertical-alignment: center; horizontal-stretch: 1; }
+    HeldField {
+        width: 92px;
+        field-height: 26px;
+        mono: true;
+        value: root.value;
+        enabled: root.enabled;
+        accessible-label: root.about;
+        picked(text) => { DirectorUi.set-time(DirectorUi.shot.id, root.end, text); }
+    }
+}
+
+component ShotPanel inherits VerticalLayout {
+    alignment: start;
+    spacing: 10px;
+    if !DirectorUi.shot.there: Text {
+        text: DirectorUi.analyzed ? @tr("Click a shot on the timeline to see why it was chosen, and to change it.")
+            : @tr("Shots appear here once the video was analysed.");
+        color: Theme.text-faint;
+        font-size: Theme.font-sm;
+        wrap: word-wrap;
+    }
+    if DirectorUi.shot.there: VerticalLayout {
+        spacing: 9px;
+        Text {
+            text: DirectorUi.shot.title;
+            color: Theme.text;
+            font-size: Theme.font-sm;
+            font-weight: 700;
+            wrap: word-wrap;
+        }
+        Text {
+            text: DirectorUi.shot.reason;
+            color: Theme.text-muted;
+            font-size: Theme.font-sm;
+            wrap: word-wrap;
+        }
+        HorizontalLayout {
+            spacing: 6px;
+            Note { text: @tr("Confidence"); }
+            LevelWord { text: DirectorUi.shot.word; level: DirectorUi.shot.level; }
+            Note { text: DirectorUi.shot.number; horizontal-alignment: right; horizontal-stretch: 1; }
+        }
+        if DirectorUi.shot.warning != "": Warning { text: DirectorUi.shot.warning; }
+        for fact in DirectorUi.shot.facts: Fact { label: fact.label; value: fact.value; }
+        if !DirectorUi.edits: ToneButton {
+            text: @tr("Allow manual edits");
+            icon: Icons.edit;
+            tone: Theme.mode-director;
+            button-style: ButtonStyle.soft;
+            button-height: 30px;
+            clicked => { DirectorUi.allow-edits(true); }
+        }
+        SectionLabel { text: @tr("TIME"); }
+        VerticalLayout {
+            spacing: 5px;
+            TimeRow {
+                label: @tr("Starts at");
+                about: @tr("When this shot starts");
+                value: DirectorUi.shot.start;
+                enabled: DirectorUi.can-edit && !DirectorUi.shot.first;
+            }
+            TimeRow {
+                label: @tr("Ends at");
+                about: @tr("When this shot ends");
+                value: DirectorUi.shot.end;
+                enabled: DirectorUi.can-edit && DirectorUi.shot.can-join;
+                end: true;
+            }
+        }
+        if DirectorUi.shot.same-next: Note { text: @tr("The next shot shows the same. Merge makes one of them."); }
+        SectionLabel { text: @tr("SHOWS"); }
+        VerticalLayout {
+            spacing: 4px;
+            for person in DirectorUi.speakers: Chip {
+                text: person.name == "" ? person.placeholder : person.name;
+                tone: person.tone;
+                on: person.shown;
+                enabled: DirectorUi.can-edit;
+                clicked => { DirectorUi.show-person(person.id); }
+            }
+            Chip {
+                text: @tr("Whole scene");
+                on: DirectorUi.shot.whole;
+                enabled: DirectorUi.can-edit;
+                clicked => { DirectorUi.show-whole(); }
+            }
+            if DirectorUi.onlookers.length > 0: DisclosureHead {
+                text: @tr("Somebody who isn't heard");
+                open <=> DirectorUi.others-open;
+            }
+            for person in DirectorUi.onlookers: Chip {
+                // One that is shown is always there to be taken out.
+                visible: DirectorUi.others-open || person.shown;
+                height: self.visible ? 26px : 0px;
+                text: person.name == "" ? person.placeholder : person.name;
+                tone: person.tone;
+                on: person.shown;
+                enabled: DirectorUi.can-edit && self.visible;
+                clicked => { DirectorUi.show-person(person.id); }
+            }
+        }
+        if DirectorUi.cameras.length > 1: VerticalLayout {
+            spacing: 3px;
+            FieldLabel { text: @tr("Camera"); }
+            HeldList {
+                accessible-label: @tr("Camera of this shot");
+                enabled: DirectorUi.can-edit;
+                model: DirectorUi.camera-names;
+                value: DirectorUi.shot.camera;
+                picked(index) => { DirectorUi.show-camera(index); }
+            }
+        }
+        if DirectorUi.shot.here && DirectorUi.faces.length > 0 && DirectorUi.speakers.length > 0: VerticalLayout {
+            spacing: 5px;
+            SectionLabel { text: @tr("WHOSE FACE IS IT"); }
+            for face[index] in DirectorUi.faces: HorizontalLayout {
+                spacing: 6px;
+                Dot { tone: face.tone; hollow: !face.known; }
+                HeldList {
+                    horizontal-stretch: 1;
+                    min-width: 90px;
+                    accessible-label: @tr("Whose face number {} in the picture is", index + 1);
+                    enabled: !DirectorUi.playing && !DirectorUi.analyzing && !DirectorUi.rendering;
+                    model: DirectorUi.owners;
+                    value: face.owner;
+                    picked(owner) => { DirectorUi.give-face(face.track, owner); }
+                }
+            }
+            Note { text: @tr("In the order they are in the original picture, from left to right. What you choose counts more than anything found."); }
+        }
+        CheckRow {
+            label: @tr("Glide into this shot");
+            sublabel: DirectorUi.shot.can-glide ? "" : @tr("Only from the same camera, without a cut in between");
+            checked: DirectorUi.shot.glide;
+            enabled: DirectorUi.can-edit && (DirectorUi.shot.can-glide || DirectorUi.shot.glide);
+            toggled(on) => { DirectorUi.set-glide(DirectorUi.shot.id, on); }
+        }
+        SectionLabel { text: @tr("FRAME"); }
+        Text {
+            text: !DirectorUi.shot.here ? @tr("Put the playhead in this shot to change its frame.")
+                : DirectorUi.shot.one-frame ? @tr("Drag the white frame on the original picture. Drag its corner to come closer.")
+                : @tr("This shot shows several pictures at once.");
+            color: Theme.text-faint;
+            font-size: Theme.font-xs;
+            wrap: word-wrap;
+        }
+        if !DirectorUi.shot.one-frame: ToneButton {
+            text: @tr("Use one frame");
+            icon: Icons.crop;
+            button-style: ButtonStyle.outline;
+            button-height: 30px;
+            enabled: DirectorUi.can-edit && DirectorUi.shot.here;
+            clicked => { DirectorUi.do(DirectorCommand.one-frame); }
+        }
+        if DirectorUi.shot.one-frame: ToneButton {
+            text: DirectorUi.shot.on-key ? @tr("Remove this move") : @tr("Move from here on");
+            accessible-label: DirectorUi.shot.on-key ? @tr("Remove the frame's move at the playhead")
+                : @tr("The frame moves from the playhead on");
+            icon: DirectorUi.shot.on-key ? Icons.minus : Icons.plus;
+            button-style: ButtonStyle.outline;
+            button-height: 30px;
+            enabled: DirectorUi.can-edit && DirectorUi.shot.here;
+            clicked => { DirectorUi.do(DirectorUi.shot.on-key ? DirectorCommand.remove-key : DirectorCommand.add-key); }
+        }
+        if DirectorUi.shot.framed: ToneButton {
+            text: @tr("Automatic frame");
+            icon: Icons.reset;
+            button-style: ButtonStyle.outline;
+            button-height: 30px;
+            enabled: DirectorUi.can-edit;
+            clicked => { DirectorUi.do(DirectorCommand.automatic-frame); }
+        }
+    }
+}
+
+component Pick inherits VerticalLayout {
+    in property <string> label;
+    in property <[string]> options;
+    in property <int> selected;
+    in property <DirectorChoice> choice;
+    horizontal-stretch: 1;
+    spacing: 3px;
+    FieldLabel { text: root.label; overflow: elide; }
+    HeldList {
+        min-width: 70px;
+        accessible-label: root.label;
+        enabled: !DirectorUi.rendering;
+        model: root.options;
+        value: root.selected;
+        picked(index) => { DirectorUi.choose(root.choice, index); }
+    }
+}
+
+component ExportPanel inherits VerticalLayout {
+    callback focus-keys();
+    alignment: start;
+    spacing: 10px;
+    if DirectorUi.output.length > 0: SectionLabel { text: @tr("WHAT IS MADE"); }
+    if DirectorUi.output.length > 0: Rectangle {
+        border-radius: Theme.radius-sm;
+        background: Theme.surface-sunken;
+        VerticalLayout {
+            padding: 9px;
+            spacing: 5px;
+            for fact in DirectorUi.output: Fact { label: fact.label; value: fact.value; }
+            Fact {
+                label: @tr("Made by");
+                value: UiState.hardware-encoding ? @tr("Graphics card") : @tr("Processor");
+            }
+        }
+    }
+    SectionLabel { text: @tr("PICTURE AND SOUND"); }
+    HorizontalLayout {
+        spacing: 8px;
+        Pick {
+            label: @tr("Resolution");
+            options: ["720p", "1080p", "1440p"];
+            selected: DirectorUi.options.short;
+            choice: short;
+        }
+        Pick {
+            label: @tr("Frame rate");
+            options: [@tr("As filmed"), "24", "25", "30", "60"];
+            selected: DirectorUi.options.rate;
+            choice: rate;
+        }
+    }
+    VerticalLayout {
+        spacing: 3px;
+        FieldLabel { text: @tr("Quality"); }
+        HorizontalLayout {
+            alignment: start;
+            Segmented {
+                accessible-label: @tr("Quality");
+                options: [@tr("Best"), @tr("Smaller file")];
+                selected: DirectorUi.options.quality;
+                enabled: !DirectorUi.rendering;
+                activated(index) => { DirectorUi.choose(DirectorChoice.quality, index); }
+            }
+        }
+    }
+    CheckRow {
+        label: @tr("Even out the loudness");
+        sublabel: @tr("As loud as videos online usually are");
+        checked: DirectorUi.options.even-sound;
+        enabled: !DirectorUi.rendering;
+        toggled(on) => { DirectorUi.choose(DirectorChoice.even-sound, on ? 1 : 0); }
+    }
+    CheckRow {
+        label: @tr("Encode on the graphics card");
+        sublabel: @tr("For every export. Where it can't, the processor does it");
+        checked: UiState.hardware-encoding;
+        enabled: !DirectorUi.rendering;
+        toggled(on) => { UiState.set-hardware-encoding(on); }
+    }
+    SectionLabel { text: @tr("FILE"); }
+    VerticalLayout {
+        spacing: 3px;
+        FieldLabel { text: @tr("File name"); }
+        SyncedField {
+            value: DirectorUi.output-name;
+            placeholder: DirectorUi.output-placeholder;
+            enabled: !DirectorUi.rendering;
+            accessible-label: @tr("File name");
+            edited(text) => { DirectorUi.name-edited(text); }
+            accepted => { root.focus-keys(); }
+        }
+    }
+    HorizontalLayout {
+        spacing: 6px;
+        Text {
+            text: DirectorUi.output-note;
+            color: Theme.text-faint;
+            font-size: Theme.font-xs;
+            horizontal-alignment: left;
+            vertical-alignment: center;
+            horizontal-stretch: 1;
+            min-width: 0px;
+            overflow: elide;
+            Tooltip { WideTip { text: DirectorUi.output-note; } }
+        }
+        IconButton {
+            icon: Icons.folder;
+            label: @tr("Choose output folder");
+            size: 28px;
+            enabled: !DirectorUi.rendering;
+            clicked => { UiState.choose-output-directory(); }
+        }
+    }
+    if DirectorUi.rendering: VerticalLayout {
+        spacing: 6px;
+        Text {
+            text: DirectorUi.progress-text;
+            color: Theme.text-muted;
+            font-size: Theme.font-sm;
+        }
+        ProgressLine { progress: DirectorUi.progress; tone: Theme.start; }
+        ToneButton {
+            text: @tr("Cancel export");
+            icon: Icons.close;
+            tone: Theme.danger-strong;
+            button-style: ButtonStyle.soft;
+            clicked => { DirectorUi.do(DirectorCommand.cancel-render); }
+        }
+    }
+    if !DirectorUi.rendering && DirectorUi.saved-path == "": ToneButton {
+        text: @tr("Export");
+        icon: Icons.download;
+        tone: Theme.start;
+        enabled: DirectorUi.analyzed && !DirectorUi.analyzing;
+        clicked => { DirectorUi.do(DirectorCommand.render); }
+    }
+    if DirectorUi.saved-path != "": VerticalLayout {
+        spacing: 6px;
+        HorizontalLayout {
+            spacing: 7px;
+            VerticalLayout {
+                alignment: center;
+                Icon { source: Icons.check; tint: Theme.success; size: 16px; }
+            }
+            Text {
+                text: @tr("Saved {}", DirectorUi.saved-name);
+                color: Theme.text;
+                font-size: Theme.font-sm;
+                font-weight: 600;
+                horizontal-alignment: left;
+                horizontal-stretch: 1;
+                min-width: 0px;
+                overflow: elide;
+            }
+        }
+        ToneButton {
+            text: @tr("Show in folder");
+            icon: Icons.folder;
+            button-style: ButtonStyle.outline;
+            button-height: 30px;
+            clicked => { UiState.show-in-folder(DirectorUi.saved-path); }
+        }
+        ToneButton {
+            text: @tr("Open in Edit");
+            icon: Icons.edit;
+            tone: Theme.mode-edit;
+            button-style: ButtonStyle.soft;
+            button-height: 30px;
+            clicked => { DirectorUi.open-in-edit(); }
+        }
+        ToneButton {
+            text: @tr("Make another version");
+            icon: Icons.reset;
+            button-style: ButtonStyle.outline;
+            button-height: 30px;
+            clicked => { DirectorUi.do(DirectorCommand.another); }
+        }
+    }
+}
+
+export component DirectorResults inherits Panel {
+    in property <bool> stacked;
+    callback focus-keys();
+    min-height: self.stacked ? content.preferred-height + 52px : 0px;
+
+    VerticalLayout {
+        HorizontalLayout {
+            padding: 10px;
+            padding-bottom: 6px;
+            alignment: center;
+            Segmented {
+                accessible-label: @tr("What this side shows");
+                options: [@tr("Results"), @tr("Shot"), @tr("Export")];
+                selected: DirectorUi.tab;
+                segment-width: 62px;
+                activated(index) => { DirectorUi.tab = index; }
+            }
+        }
+        scroll := ScrollView {
+            vertical-stretch: 1;
+            min-height: 0px;
+            content-width: self.visible-width;
+            content-height: max(self.visible-height, content.preferred-height);
+            horizontal-scrollbar-policy: always-off;
+            content := VerticalLayout {
+                width: scroll.content-width;
+                padding: 12px;
+                padding-top: 6px;
+                alignment: start;
+                if DirectorUi.tab == 0: Found { }
+                if DirectorUi.tab == 1: ShotPanel { }
+                if DirectorUi.tab == 2: ExportPanel { focus-keys => { root.focus-keys(); } }
+            }
+        }
+    }
+}

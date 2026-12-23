@@ -40,7 +40,7 @@ fn a_part_from_before_the_link_was_opened_is_chosen_and_clipped_to_the_frame() {
         return;
     };
     rig.resize(1280.0, 900.0);
-    rig.click_element(&rig.find("Source URL", AccessibleRole::TextInput));
+    rig.click_element(&rig.find("Video link", AccessibleRole::TextInput));
     rig.type_text("https://www.twitch.tv/wholestreamer\n");
     rig.wait("the broadcast", |s| {
         matches!(s.broadcast.past, Past::Whole(_))
@@ -83,7 +83,7 @@ fn a_part_from_before_the_link_was_opened_is_chosen_and_clipped_to_the_frame() {
         s.broadcast.going_to.is_none() && (shown(s) - 5.25).abs() < 0.05
     });
 
-    rig.click("Start Clip");
+    rig.click("Save clip");
     rig.wait("the clip", clip_settled);
     let state = rig.app.with_state(|s| s.live_clip.clone());
     let LiveClipState::Saved { output } = state else {
@@ -97,12 +97,22 @@ fn a_part_from_before_the_link_was_opened_is_chosen_and_clipped_to_the_frame() {
     // part chosen stays.
     let part = |s: &AppState| (s.broadcast.start, s.broadcast.end);
     let chosen = rig.app.with_state(part);
-    let end = rig.middle(&rig.find("Clip end", AccessibleRole::Slider));
-    let start = rig.middle(&rig.find("Clip start", AccessibleRole::Slider));
+    let edges = || {
+        let middle = |name| rig.middle(&rig.find(name, AccessibleRole::Slider));
+        (middle("Clip start"), middle("Clip end"))
+    };
     let (first, last) = (1.5, 5.25);
     let want = 9.0;
-    let x = start.x + (end.x - start.x) * ((want - first) / (last - first)) as f32;
-    rig.click_at(slint::LogicalPosition::new(x, start.y));
+    // The broadcast grows all the time, and with it what the track spans: on
+    // a busy computer by many seconds just before the press.
+    loop {
+        let (start, end) = edges();
+        let x = start.x + (end.x - start.x) * ((want - first) / (last - first)) as f32;
+        rig.click_at(slint::LogicalPosition::new(x, start.y));
+        if edges() == (start, end) {
+            break;
+        }
+    }
     rig.wait("the moment pressed", |s| {
         s.broadcast.going_to.is_none() && (shown(s) - want).abs() < 0.5
     });

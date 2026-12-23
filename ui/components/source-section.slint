@@ -1,4 +1,4 @@
-// Source URL: the primary way to bring in an online video, with local files
+// The link field: the primary way to bring in an online video, with local files
 // as a secondary option next to it. Platform detection and validation
 // results come from Rust; this component only displays them.
 
@@ -66,7 +66,7 @@ component UrlStatusLine inherits HorizontalLayout {
     }
 }
 
-// The link, the button that pastes one, Validate and Open local file.
+// The link, the button that pastes one, Open link and Open local file.
 component UrlRow inherits HorizontalLayout {
     in property <bool> show-local-file: true;
     spacing: 8px;
@@ -81,7 +81,7 @@ component UrlRow inherits HorizontalLayout {
                 : @tr("Paste a video link");
             invalid: UiState.url-status == UrlStatusKind.invalid;
             accessible-role: text-input;
-            accessible-label: @tr("Source URL");
+            accessible-label: @tr("Video link");
             edited(text) => {
                 UiState.url-edited(text);
             }
@@ -94,7 +94,7 @@ component UrlRow inherits HorizontalLayout {
 
         IconButton {
             icon: Icons.paste;
-            label: @tr("Paste link and validate");
+            label: @tr("Paste a link and open it");
             size: 36px;
             enabled: !UiState.player-busy;
             clicked => {
@@ -106,8 +106,8 @@ component UrlRow inherits HorizontalLayout {
         }
 
         ToneButton {
-            text: UiState.validating ? @tr("Validating…") : @tr("Validate");
-            icon: Icons.check;
+            text: UiState.validating ? @tr("Opening…") : @tr("Open link");
+            icon: Icons.globe;
             tone: Theme.accent;
             button-height: 36px;
             enabled: UiState.can-validate;
@@ -177,7 +177,7 @@ export component SourceHeader inherits VerticalLayout {
             alignment: center;
             IconButton {
                 icon: Icons.close;
-                label: @tr("Close source");
+                label: @tr("Close video");
                 size: 28px;
                 enabled: UiState.source.state != SourceStateKind.none || UiState.url-text != "";
                 clicked => { UiState.clear-source(); }

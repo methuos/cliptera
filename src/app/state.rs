@@ -4,17 +4,22 @@
 //! mutated through actions and never shared globally.
 
 use std::path::{Path, PathBuf};
+use std::sync::Arc;
 
+use super::director::DirectorState;
 use super::editor::EditorState;
+use super::project::ProjectState;
 use crate::domain::correction::{self, Line};
 use crate::domain::source::{RemoteMediaSource, SourceUrl, UrlError};
-use crate::domain::update::UpdateStatus;
+use crate::domain::update::{MediaTools, UpdateStatus};
 use crate::domain::{
     Broadcast, JobId, Media, MediaSource, Playback, Progress, Settings, StudioComposition,
     TimeRange, Timecode,
 };
 use crate::services::auto_edit::{SpeechSetup, Transcript};
+use crate::services::cutout::Still;
 use crate::services::media::{MediaLoadError, MediaRequestId};
+use crate::services::playback::VideoFrame;
 use crate::services::source::{SourceError, SourceRequestId};
 use crate::services::tools::{ToolAvailability, ToolKind, ToolStatus};
 
@@ -27,24 +32,27 @@ pub enum AppMode {
     Record,
     Studio,
     Auto,
+    /// Keeps its own cameras and project.
+    Director,
     Edit,
-    /// Shows no source: what plays there waits, as on Convey and Edit.
+    /// Shows no source: what plays there waits, as on Cuts & Subtitles and Edit.
     Settings,
 }
 
 impl AppMode {
     /// Pages that open videos. Each keeps its own: what is opened on one is
-    /// not shown on another. Edit and Settings show none.
+    /// not shown on another. Speaker View, Edit and Settings show none.
     pub fn opens_sources(self) -> bool {
-        !matches!(self, Self::Edit | Self::Settings)
+        !matches!(self, Self::Director | Self::Edit | Self::Settings)
     }
 
-    pub const ALL: [AppMode; 7] = [
+    pub const ALL: [AppMode; 8] = [
         AppMode::Clip,
         AppMode::Download,
         AppMode::Record,
         AppMode::Studio,
         AppMode::Auto,
+        AppMode::Director,
         AppMode::Edit,
         AppMode::Settings,
     ];
@@ -54,8 +62,9 @@ impl AppMode {
             AppMode::Clip => "Clip",
             AppMode::Download => "Download",
             AppMode::Record => "Record",
-            AppMode::Studio => "9:16",
-            AppMode::Auto => "Convey",
+            AppMode::Studio => "Vertical",
+            AppMode::Auto => "Cuts & Subtitles",
+            AppMode::Director => "Speaker View",
             AppMode::Edit => "Edit",
             AppMode::Settings => "Settings",
         }
@@ -131,8 +140,8 @@ pub struct KeptTranscript {
     /// The lines as heard (and corrected) while a song's lyrics are shown in
     /// their place; back when the box is emptied or Podcast is chosen.
     pub before_paste: Option<Vec<Line>>,
-    /// How the lyrics were timed, shown under them.
-    pub paste_note: Option<String>,
+    /// How the lyrics were timed, shown under them: a sentence each.
+    pub paste_note: Vec<String>,
     /// The lyrics the lines show, if any.
     pub matched_text: Option<String>,
 }
@@ -146,7 +155,7 @@ impl KeptTranscript {
             lines,
             span: (0.0, duration),
             before_paste: None,
-            paste_note: None,
+            paste_note: Vec::new(),
             matched_text: None,
         }
     }
@@ -183,6 +192,18 @@ pub struct AutoEditState {
     pub real_for: Option<PathBuf>,
     pub speech_ready: bool,
     pub speech_setup: SpeechSetup,
+}
+
+/// Taking the background away behind the people in Vertical's webcams.
+#[derive(Debug, Clone, Default)]
+pub struct CutoutState {
+    pub ready: bool,
+    /// What the running setup does, e.g. "Downloading… — 42%".
+    pub setup: Option<String>,
+    /// What the webcams last looked like without it.
+    pub stills: Vec<Still>,
+    /// Counts them, so the window shows each once.
+    pub stills_count: u64,
 }
 
 #[derive(Debug, Clone, PartialEq, Default)]
@@ -320,7 +341,7 @@ pub enum RenderState {
     Cancelled,
 }
 
-/// The Source URL field: the raw text and what offline parsing made of it.
+/// The link field: the raw text and what offline parsing made of it.
 #[derive(Debug, Clone, PartialEq)]
 pub struct UrlField {
     pub text: String,
@@ -529,6 +550,28 @@ pub struct PageSource {
     pub position: Timecode,
 }
 
+/// Where the user looks on the Clip Range of a video on this computer: with
+/// the pointer over it, or dragging its mark or a handle.
+#[derive(Debug, Clone, Default)]
+pub struct Look {
+    /// There are pictures of it, though the first may still be on its way.
+    pub active: bool,
+    /// The time there.
+    pub at: Timecode,
+    /// The preview stands there: its own picture is shown above the pointer,
+    /// and none is taken for it.
+    pub here: bool,
+    /// The best one so far, shown above the pointer.
+    pub picture: Option<Arc<VideoFrame>>,
+    /// Something is dragged: the preview follows it, with these pictures. The
+    /// player's frames are of where it still is.
+    pub dragging: bool,
+    /// Shown as the preview until the player has its own of the place.
+    pub preview: Option<Arc<VideoFrame>>,
+    /// Where the player is going, until its picture of it comes.
+    pub going_to: Option<Timecode>,
+}
+
 #[derive(Debug)]
 pub struct AppState {
     pub settings: Settings,
@@ -554,6 +597,7 @@ pub struct AppState {
     pub render_state: RenderState,
     pub next_render_id: u64,
     pub playback: Playback,
+    pub look: Look,
     /// The live stream open on Clip, from its start on, and the part of it
     /// chosen there.
     pub broadcast: Broadcast,
@@ -574,7 +618,13 @@ pub struct AppState {
     pub studio_range: usize,
     pub auto: AutoEditState,
     pub edit: EditorState,
+    /// The file Edit's project is saved in.
+    pub project: ProjectState,
+    pub director: DirectorState,
+    pub cutout: CutoutState,
     pub live_progress: String,
+    /// What to know about the last clip made from a live stream or a file.
+    pub live_note: Option<String>,
     pub remote_progress: String,
     pub recording_stopping: bool,
     pub live_cancelling: bool,
@@ -586,7 +636,7 @@ pub struct AppState {
     pub notice_count: u64,
     /// What to know about the last finished clip.
     pub render_note: Option<String>,
-    /// The clip being made, or the last one, is for 9:16.
+    /// The clip being made, or the last one, is for Vertical.
     pub render_vertical: bool,
     /// Why the online preview doesn't play.
     pub preview_error: Option<String>,
@@ -596,6 +646,8 @@ pub struct AppState {
     pub app_update: UpdateStatus,
     /// The update card was put away for this run.
     pub update_dismissed: bool,
+    /// The media tools, unless the system's are used.
+    pub media_tools: Option<MediaTools>,
     /// Why embedded playback is unavailable, if it is.
     pub player_unavailable: Option<String>,
     pub tools: Vec<ToolStatus>,
@@ -620,6 +672,7 @@ impl AppState {
             render_state: RenderState::Idle,
             next_render_id: 0,
             playback: Playback::new(),
+            look: Look::default(),
             broadcast: Broadcast::default(),
             live_clip: LiveClipState::Idle,
             downloads: Vec::new(),
@@ -631,7 +684,11 @@ impl AppState {
             studio_range: 0,
             auto: AutoEditState::default(),
             edit: EditorState::default(),
+            project: ProjectState::default(),
+            director: DirectorState::default(),
+            cutout: CutoutState::default(),
             live_progress: String::new(),
+            live_note: None,
             remote_progress: String::new(),
             recording_stopping: false,
             live_cancelling: false,
@@ -644,6 +701,7 @@ impl AppState {
             quit_when_saved: false,
             app_update: UpdateStatus::default(),
             update_dismissed: false,
+            media_tools: None,
             player_unavailable: None,
             tools: Vec::new(),
         }
@@ -708,14 +766,18 @@ impl AppState {
             (self.saving_live(), "a live clip"),
             (
                 self.auto.task == Some(AutoTask::Editing),
-                "a video in Convey",
+                "a video in Cuts & Subtitles",
             ),
             (self.auto.task == Some(AutoTask::Writing), "subtitles"),
             (
                 self.auto.task == Some(AutoTask::Installing),
                 "the subtitle setup",
             ),
+            (self.cutout.setup.is_some(), "the background removal setup"),
             (self.edit.export.is_some(), "an export"),
+            (self.director.setup.is_some(), "the Speaker View setup"),
+            (self.director.analyzing(), "an analysis in Speaker View"),
+            (self.director.rendering.is_some(), "a video in Speaker View"),
         ]
         .into_iter()
         .filter_map(|(running, name)| running.then_some(name))
@@ -727,7 +789,7 @@ impl AppState {
     pub fn studio_seconds(&self) -> u32 {
         STUDIO_RANGE_SECONDS[self.studio_range.min(STUDIO_RANGE_SECONDS.len() - 1)]
     }
-    /// Of a live stream 9:16 takes what is cached when saving; of a video the
+    /// Of a live stream Vertical takes what is cached when saving; of a video the
     /// selected part.
     pub fn can_save_studio(&self) -> bool {
         let ready = match self.active_source() {
@@ -802,16 +864,12 @@ impl AppState {
             return SystemStatus::new(Kind::Loading, "Exporting", "Writing the edited video");
         }
         if self.auto.task.is_some() {
-            return SystemStatus::new(Kind::Loading, "Convey", self.auto.status.clone());
+            return SystemStatus::new(Kind::Loading, "Cuts & Subtitles", self.auto.status.clone());
         }
         match self.running_downloads() {
             0 => {}
             1 => {
-                return SystemStatus::new(
-                    Kind::Loading,
-                    "Downloading",
-                    "Online media transfer in progress",
-                );
+                return SystemStatus::new(Kind::Loading, "Downloading", "1 download in progress");
             }
             n => {
                 return SystemStatus::new(
@@ -829,10 +887,11 @@ impl AppState {
                 } else {
                     "Recording"
                 },
+                // One of them, so that the progress can be translated.
                 if self.recording_progress.is_empty() {
                     title.clone()
                 } else {
-                    format!("{} · {title}", self.recording_progress)
+                    self.recording_progress.clone()
                 },
             );
         }
@@ -880,7 +939,7 @@ impl AppState {
         if checking || self.tools.is_empty() {
             return SystemStatus::new(Kind::Loading, "Loading", "Checking dependencies");
         }
-        SystemStatus::new(Kind::Ready, "Ready", "System is ready to clip")
+        SystemStatus::new(Kind::Ready, "Ready", "Everything is ready")
     }
 
     /// How far the tool checks are; see [`Startup`].
@@ -1035,7 +1094,7 @@ mod tests {
         fn ready_when_every_required_tool_works() {
             let status = ready_state().system_status();
             assert_eq!(status.kind, SystemStatusKind::Ready);
-            assert_eq!(status.detail, "System is ready to clip");
+            assert_eq!(status.detail, "Everything is ready");
         }
 
         #[test]

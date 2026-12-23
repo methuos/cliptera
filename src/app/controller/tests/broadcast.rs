@@ -301,7 +301,7 @@ fn the_broadcast_goes_with_its_link_and_stays_off_other_pages() {
     let mut live = Live::new(Some(0.0));
     live.act(Action::MarkSelectionStart);
     live.act(Action::SetMode(AppMode::Studio));
-    // 9:16 has nothing open, and Clip's is there when it is shown again.
+    // Vertical has nothing open, and Clip's is there when it is shown again.
     live.act(Action::MarkSelectionStart);
     live.act(Action::SetMode(AppMode::Clip));
     assert!(matches!(live.state().broadcast.past, Past::Whole(_)));

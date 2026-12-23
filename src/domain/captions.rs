@@ -1,4 +1,4 @@
-//! Burned-in captions (ASS) and the output layouts of Convey. Pure text
+//! Burned-in captions (ASS) and the output layouts of Cuts & Subtitles. Pure text
 //! and arithmetic.
 
 use serde::{Deserialize, Serialize};
@@ -120,7 +120,7 @@ struct Colours {
     glow: Option<String>,
 }
 
-/// How subtitles look: Settings → Convey.
+/// How subtitles look: Settings → Cuts & Subtitles.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
 pub struct CaptionLook {
     pub background: CaptionBackground,

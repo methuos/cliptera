@@ -17,17 +17,23 @@ mod frame_textures;
 pub mod i18n;
 mod loading;
 pub mod setup;
+mod soften;
 pub mod waiting;
 
 pub use bridge::App;
 pub use generated::{
-    AppModeKind, AppWindow, AutoOptionsView, CropSnapView, DockView, DownloadBoxView, DownloadView,
-    EditAssetView, EditChoice, EditClipProps, EditClipView, EditCommand, EditHookView, EditKind,
-    EditLayerProps, EditLayerView, EditMomentView, EditMusicView, EditNumber, EditOnTopView,
-    EditOverlayView, EditTextProps, EditTextView, EditUi, FontView, LoadingView, Metrics,
-    NoticeView, QuitView, SettingsSection, SetupWindow, SourceStateKind, SourceView, StudioCamView,
-    StudioDragView, StudioHitView, StudioRectView, SubtitleCheck, SubtitleLineView, Theme,
-    ThemeMode, UiState, UpdateStage, UpdateView, WaitWindow,
+    AppModeKind, AppWindow, AutoOptionsView, CropSnapView, DirectorCameraView, DirectorChoice,
+    DirectorCommand, DirectorDoubtView, DirectorFaceView, DirectorFactView, DirectorKeyView,
+    DirectorLevel, DirectorMeasureView, DirectorOnlookerView, DirectorOptions, DirectorPaneView,
+    DirectorShotProps, DirectorShotView, DirectorSpeakerView, DirectorStageView, DirectorTurnView,
+    DirectorUi, DockView, DownloadBoxView, DownloadView, EditAssetView, EditBlurView, EditChoice,
+    EditChosenView, EditClipProps, EditClipView, EditCommand, EditDragView, EditFoundView,
+    EditGrip, EditHookView, EditKind, EditLayerProps, EditLayerView, EditMomentView, EditMusicView,
+    EditNumber, EditOnTopView, EditOverlayView, EditPlaceView, EditProjectView, EditTextProps,
+    EditTextView, EditTool, EditUi, FontView, LoadingView, Metrics, NoticeView, PlayedView,
+    ProjectAsk, QuitView, RangeView, SettingsSection, SetupWindow, SourceStateKind, SourceView,
+    StudioCamView, StudioDragView, StudioHitView, StudioRectView, SubtitleCheck, SubtitleLineView,
+    Theme, ThemeMode, TimelineView, UiState, UpdateStage, UpdateView, WaitWindow,
 };
 
 /// The name Linux desktops know Cliptera's windows by (the Wayland app ID,

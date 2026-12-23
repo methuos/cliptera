@@ -1,0 +1,343 @@
+// Edit's toolbar over the timeline: what a click on a clip does, trimming at
+// the playhead, what can be added, the selected clip's effects and the
+// timeline's zoom. What is done less often is in the right-click menus.
+
+import { Theme } from "../theme.slint";
+import { Icon, Icons } from "icons.slint";
+import { Tip } from "tip.slint";
+import { EffectsMenu } from "edit-menus.slint";
+import { EditUi, EditCommand, EditKind, EditTool } from "../edit-state.slint";
+
+// A toolbar button: hovered, pressed, active (the tool in use or a menu
+// open) and disabled each look their own.
+export component BarButton inherits Rectangle {
+    in property <image> icon;
+    // Shown beside the icon when there is room.
+    in property <string> text;
+    in property <bool> show-text: true;
+    // What it does and its key, in its tooltip and for screen readers.
+    in property <string> label;
+    in property <bool> enabled: true;
+    in property <bool> active: false;
+    // It opens a menu.
+    in property <bool> menu: false;
+    out property <bool> pressed: touch.pressed;
+    callback clicked();
+
+    property <bool> labelled: self.text != "" && self.show-text;
+    width: self.labelled || self.menu ? content.preferred-width + 14px : 30px;
+    height: 30px;
+    border-radius: Theme.radius-sm;
+    background: !self.enabled ? transparent
+        : touch.pressed ? Theme.mode-edit.transparentize(0.62)
+        : self.active ? Theme.mode-edit.transparentize(0.8)
+        : touch.has-hover ? Theme.surface-raised : transparent;
+    border-width: self.active && self.enabled ? 1px : 0px;
+    border-color: Theme.mode-edit.transparentize(0.35);
+    opacity: self.enabled ? 1 : 0.38;
+    accessible-role: button;
+    accessible-label: self.label;
+    accessible-enabled: self.enabled;
+    accessible-checked: self.active;
+    accessible-action-default => {
+        if (self.enabled) {
+            EditUi.keys-back += 1;
+            self.clicked();
+        }
+    }
+
+    touch := TouchArea {
+        enabled: root.enabled;
+        mouse-cursor: root.enabled ? pointer : default;
+        // What is typed in a field is kept before the button does its work.
+        pointer-event(event) => {
+            if (event.kind == PointerEventKind.down) {
+                EditUi.keys-back += 1;
+            }
+        }
+        clicked => { root.clicked(); }
+    }
+    content := HorizontalLayout {
+        alignment: center;
+        spacing: 5px;
+        VerticalLayout {
+            alignment: center;
+            Icon {
+                source: root.icon;
+                tint: root.active && root.enabled ? Theme.mode-edit
+                    : touch.has-hover && root.enabled ? Theme.text : Theme.text-muted;
+                size: 16px;
+            }
+        }
+        if root.labelled: Text {
+            text: root.text;
+            color: touch.has-hover && root.enabled ? Theme.text : Theme.text-muted;
+            font-size: Theme.font-sm;
+            vertical-alignment: center;
+        }
+        if root.menu: VerticalLayout {
+            alignment: center;
+            Icon { source: Icons.down; tint: Theme.text-faint; size: 12px; }
+        }
+    }
+    Tooltip { Tip { text: root.label; } }
+}
+
+component Divider inherits Rectangle {
+    width: 9px;
+    Rectangle {
+        x: 4px;
+        y: 7px;
+        width: 1px;
+        height: parent.height - 14px;
+        background: Theme.border-strong;
+    }
+}
+
+// The timeline's zoom, as a bar: from the whole video to 24 times closer.
+component ZoomBar inherits Rectangle {
+    property <float> most: 24;
+    property <float> share: clamp(ln(max(EditUi.zoom, 1)) / ln(self.most), 0, 1);
+    width: 76px;
+    height: 30px;
+    accessible-role: slider;
+    accessible-label: @tr("Timeline zoom");
+    accessible-value: round(EditUi.zoom * 10) / 10 + "×";
+    accessible-enabled: EditUi.total > 0;
+    accessible-action-increment => { EditUi.set-zoom(min(EditUi.zoom * 1.25, root.most)); }
+    accessible-action-decrement => { EditUi.set-zoom(max(EditUi.zoom / 1.25, 1)); }
+    opacity: EditUi.total > 0 ? 1 : 0.38;
+    function at(x: length) -> float {
+        return pow(self.most, clamp(x / self.width, 0, 1));
+    }
+    Rectangle {
+        y: (parent.height - self.height) / 2;
+        height: 4px;
+        border-radius: 2px;
+        background: Theme.track;
+        Rectangle {
+            x: 0;
+            width: root.share * parent.width;
+            border-radius: 2px;
+            background: Theme.mode-edit.transparentize(0.3);
+        }
+    }
+    Rectangle {
+        x: clamp(root.share * parent.width - 6px, 0px, parent.width - 12px);
+        y: (parent.height - self.height) / 2;
+        width: 12px;
+        height: 12px;
+        border-radius: 6px;
+        background: area.pressed ? Theme.mode-edit : Theme.text-muted;
+        border-width: 2px;
+        border-color: Theme.surface;
+    }
+    area := TouchArea {
+        enabled: EditUi.total > 0;
+        mouse-cursor: pointer;
+        changed pressed => {
+            if (self.pressed) {
+                EditUi.set-zoom(root.at(self.mouse-x));
+            }
+        }
+        moved => {
+            if (self.pressed) {
+                EditUi.set-zoom(root.at(self.mouse-x));
+            }
+        }
+    }
+    Tooltip { Tip { text: @tr("Timeline zoom (+ and −)"); } }
+}
+
+export component EditToolbar inherits Rectangle {
+    // Room for the words beside the add buttons' icons.
+    in property <bool> roomy: true;
+    callback focus-keys();
+
+    property <bool> clip-chosen: EditUi.kind == EditKind.clip;
+    // A clip's effects are changed with it selected, or their own block.
+    property <bool> effects-chosen: self.clip-chosen || EditUi.kind == EditKind.effects;
+    property <bool> has-video: EditUi.total > 0;
+    function run(command: EditCommand) {
+        EditUi.do(command);
+        root.focus-keys();
+    }
+
+    height: 38px;
+    border-radius: Theme.radius;
+    background: Theme.surface;
+    border-width: 1px;
+    border-color: Theme.border;
+
+    // The selected clip's effects, under its button.
+    effects-menu := EffectsMenu { }
+    // What is done less often.
+    more-menu := ContextMenuArea {
+        enabled: false;
+        Menu {
+            MenuItem {
+                title: @tr("Cut out a part of the video…");
+                enabled: root.has-video && !EditUi.picking;
+                activated => { EditUi.keys-back += 1; EditUi.do(EditCommand.pick-part); }
+            }
+            MenuItem {
+                title: EditUi.hook.count > 0 ? @tr("Play the hook ({} s)", round(EditUi.hook.length * 10) / 10)
+                    : @tr("Play the hook");
+                enabled: EditUi.hook.count > 0;
+                activated => { EditUi.keys-back += 1; EditUi.do(EditCommand.play-hook); }
+            }
+            MenuSeparator { }
+            MenuItem {
+                title: @tr("Move earlier");
+                enabled: root.clip-chosen && EditUi.clip.start > 0;
+                activated => { EditUi.keys-back += 1; EditUi.do(EditCommand.nudge-left); }
+            }
+            MenuItem {
+                title: @tr("Move later");
+                enabled: root.clip-chosen && EditUi.clip.start + EditUi.clip.length < EditUi.total - 0.01;
+                activated => { EditUi.keys-back += 1; EditUi.do(EditCommand.nudge-right); }
+            }
+            MenuSeparator { }
+            MenuItem {
+                title: @tr("Clear timeline");
+                enabled: EditUi.clips.length > 0;
+                activated => { EditUi.keys-back += 1; EditUi.do(EditCommand.clear-timeline); }
+            }
+            MenuItem {
+                title: @tr("Remove unused media");
+                enabled: EditUi.assets.length > 0;
+                activated => { EditUi.keys-back += 1; EditUi.do(EditCommand.clear-unused); }
+            }
+        }
+    }
+
+    HorizontalLayout {
+        padding-left: 4px;
+        padding-right: 4px;
+        padding-top: 3px;
+        padding-bottom: 3px;
+        spacing: 2px;
+
+        BarButton {
+            icon: Icons.pointer;
+            label: @tr("Select (V): a click on a clip selects it");
+            active: EditUi.tool == EditTool.select;
+            clicked => {
+                EditUi.tool = EditTool.select;
+                root.focus-keys();
+            }
+        }
+        BarButton {
+            icon: Icons.blade;
+            label: @tr("Split (B): a click on a clip splits it there; S splits at the playhead");
+            active: EditUi.tool == EditTool.split;
+            enabled: root.has-video;
+            clicked => {
+                EditUi.tool = EditUi.tool == EditTool.split ? EditTool.select : EditTool.split;
+                root.focus-keys();
+            }
+        }
+        BarButton {
+            icon: Icons.trim-start;
+            label: @tr("Trim the start to the playhead (I)");
+            enabled: root.has-video;
+            clicked => { root.run(EditCommand.trim-start); }
+        }
+        BarButton {
+            icon: Icons.trim-end;
+            label: @tr("Trim the end to the playhead (O)");
+            enabled: root.has-video;
+            clicked => { root.run(EditCommand.trim-end); }
+        }
+        Divider { }
+        BarButton {
+            icon: Icons.text;
+            text: @tr("Text");
+            show-text: root.roomy;
+            label: @tr("Add text at the playhead");
+            enabled: root.has-video;
+            clicked => { root.run(EditCommand.add-text); }
+        }
+        BarButton {
+            icon: Icons.blur;
+            text: @tr("Blur");
+            show-text: root.roomy;
+            label: @tr("Add a blur at the playhead");
+            enabled: root.has-video;
+            clicked => { root.run(EditCommand.add-blur); }
+        }
+        BarButton {
+            icon: Icons.layers;
+            text: @tr("On top");
+            show-text: root.roomy;
+            label: @tr("Put a video, picture or GIF on top of the video");
+            enabled: root.has-video;
+            clicked => { EditUi.add-layers(); }
+        }
+        BarButton {
+            icon: Icons.music;
+            text: @tr("Music");
+            show-text: root.roomy;
+            label: EditUi.music.active ? @tr("Change the music") : @tr("Add music");
+            clicked => { EditUi.add-music(); }
+        }
+        // Its row shows under the video once it is wanted, or used.
+        BarButton {
+            icon: Icons.hook;
+            text: @tr("Hook");
+            show-text: root.roomy;
+            label: EditUi.hook.count > 0 ? @tr("Play the hook ({} s)", round(EditUi.hook.length * 10) / 10)
+                : EditUi.moments.length > 0 ? @tr("Play the hook")
+                : EditUi.hook-shown ? @tr("Close the Hook row")
+                : @tr("Hook: pick the best moments, to play them first");
+            enabled: root.has-video;
+            active: EditUi.hook-shown;
+            clicked => { root.run(EditCommand.hook); }
+        }
+        Divider { }
+        effects := BarButton {
+            icon: Icons.effects;
+            text: @tr("Effects");
+            show-text: root.roomy;
+            menu: true;
+            label: root.effects-chosen ? @tr("Effects of the selected clip") : @tr("Effects: select a clip first");
+            enabled: root.effects-chosen;
+            clicked => { effects-menu.open(self.x, self.y + self.height + 2px); }
+        }
+        more := BarButton {
+            icon: Icons.more;
+            label: @tr("More");
+            clicked => { more-menu.show({ x: self.x, y: self.y + self.height + 2px }); }
+        }
+        Rectangle { horizontal-stretch: 1; }
+        BarButton {
+            icon: Icons.magnet;
+            label: EditUi.magnet ? @tr("Snapping is on (N): what is dragged stops at what is near; hold Shift to pass it")
+                : @tr("Snapping is off (N)");
+            active: EditUi.magnet;
+            clicked => {
+                EditUi.magnet = !EditUi.magnet;
+                root.focus-keys();
+            }
+        }
+        BarButton {
+            icon: Icons.zoom-out;
+            label: @tr("Zoom out (−)");
+            enabled: EditUi.zoom > 1.001;
+            clicked => { EditUi.set-zoom(EditUi.zoom / 1.5); }
+        }
+        ZoomBar { }
+        BarButton {
+            icon: Icons.zoom-in;
+            label: @tr("Zoom in (+)");
+            enabled: root.has-video && EditUi.zoom < 24;
+            clicked => { EditUi.set-zoom(EditUi.zoom * 1.5); }
+        }
+        BarButton {
+            icon: Icons.fit;
+            label: @tr("Fit the whole video (0)");
+            enabled: EditUi.zoom > 1.001;
+            clicked => { EditUi.set-zoom(1); }
+        }
+    }
+}

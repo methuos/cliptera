@@ -2,8 +2,11 @@
 
 mod broadcast;
 mod json;
+pub(crate) mod outline;
 mod preview;
 pub mod record;
+pub mod section;
+mod small;
 mod stamps;
 mod tiktok;
 mod youtube_live;
@@ -14,18 +17,21 @@ use std::time::Duration;
 pub use json::{classify_error, parse_info};
 
 use super::{
+    cutout::{self, Footage},
     encoder::{Tries, VideoEncoder},
     job_process,
     output::{self, OutputWorkspace},
 };
 use crate::domain::media::Rational;
-use crate::domain::source::{RemoteMediaInfo, SourceUrl};
+use crate::domain::source::{RemoteMediaInfo, SourcePlatform, SourceUrl};
+use crate::domain::studio::Masks;
 use crate::domain::{Anchor, BroadcastInfo, StudioComposition, Timecode};
 use crate::infrastructure::process::{self, ProcessError, ProcessSpec};
 use crate::services::background::BoxFuture;
 use crate::services::operation::{CachedCut, OperationControl};
+use crate::services::playback::CopySource;
 use crate::services::source::{
-    BroadcastClipRequest, OnlineClipRequest, OnlineOperationKind, OnlineSourceBackend,
+    BroadcastClipRequest, CopyReady, OnlineClipRequest, OnlineOperationKind, OnlineSourceBackend,
     OnlineTransferRequest, SavedFile, SourceError,
 };
 
@@ -45,6 +51,25 @@ pub struct YtDlp {
 /// What a download reports, read by [`job_process`].
 const PROGRESS: &str =
     "download:CLIPTERA_PROGRESS:%(progress._percent_str)s|%(progress._speed_str)s|%(progress._eta_str)s";
+
+/// How it writes the names of files. Left to itself, on Windows it takes an
+/// encoding that lacks most of the world's letters, and leaves them out.
+const ENCODING: &str = "utf-8";
+
+/// Starts `tool`, which is yt-dlp. The one conda-forge has for Windows is a
+/// small program that only starts Python, and passes everything on in the
+/// system's code page: a folder named in letters it lacks becomes another
+/// one. Python knows them all, so it is started without that program.
+pub(crate) fn program(tool: &Path) -> ProcessSpec {
+    let script = tool.with_file_name("yt-dlp-script.py");
+    let python = tool.ancestors().nth(2).map(|env| env.join("python.exe"));
+    match python {
+        Some(python) if python.is_file() && script.is_file() => {
+            ProcessSpec::new(python).arg(script)
+        }
+        _ => ProcessSpec::new(tool),
+    }
+}
 
 impl YtDlp {
     pub fn new(binary: PathBuf) -> Self {
@@ -70,7 +95,7 @@ impl YtDlp {
     ///   from resolving every entry; it's then reported as not a video.
     /// * `--` ends option parsing, so the URL is never read as an option.
     pub fn inspect_command(&self, url: &str) -> ProcessSpec {
-        ProcessSpec::new(&self.binary)
+        program(&self.binary)
             .args([
                 "--ignore-config",
                 "--dump-single-json",
@@ -88,11 +113,11 @@ impl YtDlp {
 
     /// `yt-dlp --version`, used to verify the binary runs.
     pub fn version_command(&self) -> ProcessSpec {
-        ProcessSpec::new(&self.binary).args(["--ignore-config", "--version"])
+        program(&self.binary).args(["--ignore-config", "--version"])
     }
 
     pub fn transfer_command(&self, url: &str, request: &OnlineTransferRequest) -> ProcessSpec {
-        let mut spec = ProcessSpec::new(&self.binary)
+        let mut spec = program(&self.binary)
             .args([
                 "--ignore-config",
                 "--no-playlist",
@@ -105,6 +130,8 @@ impl YtDlp {
                 "--progress-template",
                 "postprocess:CLIPTERA_PHASE:processing",
                 "--no-warnings",
+                "--encoding",
+                ENCODING,
                 // Streams come in many small pieces.
                 "--concurrent-fragments",
                 "4",
@@ -139,7 +166,12 @@ impl YtDlp {
         spec.arg("--").arg(url)
     }
 
-    pub fn clip_command(&self, url: &str, request: &OnlineClipRequest) -> ProcessSpec {
+    pub fn clip_command(
+        &self,
+        url: &str,
+        request: &OnlineClipRequest,
+        way: &section::Way,
+    ) -> ProcessSpec {
         let section = format!(
             "*{}-{}",
             request.range.start().to_hms_millis(),
@@ -151,7 +183,7 @@ impl YtDlp {
             .and_then(|ext| ext.to_str())
             .unwrap_or("mp4");
 
-        let mut spec = ProcessSpec::new(&self.binary)
+        let mut spec = program(&self.binary)
             .args([
                 "--ignore-config",
                 "--no-playlist",
@@ -164,6 +196,8 @@ impl YtDlp {
                 "--progress-template",
                 "postprocess:CLIPTERA_PHASE:processing",
                 "--no-warnings",
+                "--encoding",
+                ENCODING,
                 "--force-overwrites",
                 "--download-sections",
             ])
@@ -177,6 +211,7 @@ impl YtDlp {
         if let Some(format) = request.quality.yt_dlp_format() {
             spec = spec.args(["-f", format]);
         }
+        spec = way.apply(spec, &request.output, request.studio.is_some());
         spec = spec
             .arg("--merge-output-format")
             .arg(container)
@@ -233,7 +268,7 @@ impl OnlineSourceBackend for YtDlpBackend {
         } else {
             quality.mpv_vod_format()
         };
-        let spec = ProcessSpec::new(tool).args([
+        let spec = program(tool).args([
             "--ignore-config",
             "--dump-single-json",
             "--skip-download",
@@ -271,6 +306,16 @@ impl OnlineSourceBackend for YtDlpBackend {
             }
             Ok(media)
         })
+    }
+
+    fn copy_small(
+        &self,
+        tool: &Path,
+        from: CopySource,
+        ready: CopyReady,
+    ) -> BoxFuture<Result<(), SourceError>> {
+        let tool = tool.to_owned();
+        Box::pin(async move { small::copy(&tool, &from, &ready).await })
     }
 
     fn find_broadcast(
@@ -372,9 +417,16 @@ impl OnlineSourceBackend for YtDlpBackend {
                     .to_str()
                     .unwrap_or("clip.mp4"),
             );
-            let spec = YtDlp::new(tool).clip_command(url.as_str(), &request);
             control.report("Downloading selected range…", None);
-            job_process::run(&spec, &control, None, false, TRANSFER_TIMEOUT)
+            let ffmpeg = request.ffmpeg.clone().unwrap_or_else(|| "ffmpeg".into());
+            let tries = Tries::start(&ffmpeg).await;
+            let ways = section::Way::all(
+                tries.encoder(),
+                tries.falls_back(),
+                url.platform() == SourcePlatform::YouTube,
+                &request.output,
+            );
+            make_section(&YtDlp::new(tool), &url, &request, &ways, &control)
                 .await
                 .map_err(SourceError::Transfer)?;
             control.report("Verifying clip…", None);
@@ -387,7 +439,6 @@ impl OnlineSourceBackend for YtDlpBackend {
             .await
             .map_err(SourceError::Transfer)?;
             if let Some(studio) = request.studio {
-                let ffmpeg = request.ffmpeg.unwrap_or_else(|| "ffmpeg".into());
                 let mut control = control;
                 control.expected_duration = Some(request.range.duration());
                 return export_cached(
@@ -461,6 +512,33 @@ impl OnlineSourceBackend for YtDlpBackend {
         })
     }
 }
+/// Has yt-dlp make the clip, in the first of `ways` that works.
+async fn make_section(
+    tool: &YtDlp,
+    url: &SourceUrl,
+    request: &OnlineClipRequest,
+    ways: &[section::Way],
+    control: &OperationControl,
+) -> Result<(), String> {
+    let mut ways = ways.iter().peekable();
+    while let Some(way) = ways.next() {
+        let spec = tool.clip_command(url.as_str(), request, way);
+        match job_process::run(&spec, control, None, false, TRANSFER_TIMEOUT).await {
+            Ok(_) => {
+                tracing::info!("The clip was encoded on {}", way.describe());
+                return Ok(());
+            }
+            // The card isn't given up for good, as `Tries` would: a site that
+            // stopped answering looks the same from here.
+            Err(error) if ways.peek().is_some() && section::another_may_work(&error) => {
+                tracing::warn!("Encoding the clip on {} failed: {error}", way.describe());
+            }
+            Err(error) => return Err(error),
+        }
+    }
+    Err("There is no way to encode the clip".into())
+}
+
 async fn transfer(
     tool: &Path,
     url: &SourceUrl,
@@ -552,7 +630,7 @@ fn processing_command(ffmpeg: &Path, input: &Path) -> ProcessSpec {
     processing_start(ffmpeg).arg("-i").arg(input)
 }
 fn processing_start(ffmpeg: &Path) -> ProcessSpec {
-    ProcessSpec::new(ffmpeg).args([
+    ProcessSpec::new(ffmpeg).in_background().args([
         "-hide_banner",
         "-n",
         "-nostdin",
@@ -652,17 +730,18 @@ async fn start_times(ffprobe: &Path, input: &Path) -> Option<(f64, f64)> {
     Some((time(&json["streams"][0])?, time(&json["format"])?))
 }
 
-/// `studio` lays out the 9:16 frame: webcams and gameplay.
+/// `studio` lays out the 9:16 frame: webcams and gameplay, with the masks of
+/// those shown without their background.
 fn video_options(
     mut spec: ProcessSpec,
-    studio: Option<&StudioComposition>,
+    studio: Option<(&StudioComposition, Option<&Masks>)>,
     vertical: bool,
     rate: Option<Rational>,
     encoder: &VideoEncoder,
 ) -> ProcessSpec {
     spec = spec.args(encoder.global_args());
-    if let Some(studio) = studio {
-        let mut graph = studio.filter("0:v", "v");
+    if let Some((studio, masks)) = studio {
+        let mut graph = studio.filter_with("0:v", "v", masks);
         let video = encoder.finish_graph(&mut graph);
         spec = spec
             .arg("-filter_complex")
@@ -736,6 +815,27 @@ pub async fn export_cached(
             .to_str()
             .unwrap_or("clip.mp4"),
     );
+    let (masks, people) = match studio.filter(|studio| studio.layout.cuts_out()) {
+        Some(studio) => {
+            let footage = Footage {
+                ffmpeg,
+                input: &input,
+                part: trim.map(|(start, length)| (start, length.as_secs_f64())),
+                length: result.map(|d| d.as_secs_f64()),
+                resolution: media.resolution(),
+                rate: media.frame_rate().unwrap_or(Rational {
+                    numerator: 30,
+                    denominator: 1,
+                }),
+            };
+            control.report("Removing the background", None);
+            let folder = work.directory.path();
+            let (masks, people) = cutout::masks(&footage, &studio.layout, folder, control).await?;
+            (Some(masks), people)
+        }
+        None => (None, Vec::new()),
+    };
+    let studio = studio.map(|studio| (studio, masks.as_ref()));
     let process = async |encoder: &VideoEncoder| {
         let spec = if encoded {
             let spec = match trim {
@@ -748,7 +848,11 @@ pub async fn export_cached(
                 ]),
                 None => processing_start(ffmpeg),
             };
-            let spec = spec.arg("-i").arg(&input);
+            let spec = people
+                .iter()
+                .fold(spec.arg("-i").arg(&input), |spec, video| {
+                    spec.arg("-i").arg(video)
+                });
             video_options(spec, studio, vertical, media.frame_rate(), encoder)
         } else {
             processing_command(ffmpeg, &input)
@@ -828,6 +932,30 @@ mod tests {
     }
 
     #[test]
+    fn conda_forges_yt_dlp_for_windows_is_started_by_its_python() {
+        let env = tempfile::tempdir().unwrap();
+        let scripts = env.path().join("Scripts");
+        std::fs::create_dir(&scripts).unwrap();
+        let tool = scripts.join("yt-dlp.exe");
+        let started = |tool: &Path| {
+            let spec = YtDlp::new(tool.to_owned()).version_command();
+            (spec.program, spec.args)
+        };
+        let options = ["--ignore-config", "--version"].map(OsString::from);
+        // A yt-dlp of the user's own.
+        assert_eq!(started(&tool), (tool.clone(), options.to_vec()));
+        let bare = PathBuf::from("yt-dlp");
+        assert_eq!(started(&bare), (bare.clone(), options.to_vec()));
+        let python = env.path().join("python.exe");
+        std::fs::write(&python, "").unwrap();
+        assert_eq!(started(&tool), (tool.clone(), options.to_vec()));
+        let script = scripts.join("yt-dlp-script.py");
+        std::fs::write(&script, "").unwrap();
+        let args = [&[script.into_os_string()], &options[..]].concat();
+        assert_eq!(started(&tool), (python, args));
+    }
+
+    #[test]
     fn transfer_command_applies_quality_and_audio_modes() {
         let tool = YtDlp::new(PathBuf::from("/usr/bin/yt-dlp"));
         let video = OnlineTransferRequest {
@@ -881,7 +1009,7 @@ mod tests {
             studio: None,
         };
         let args: Vec<String> = tool
-            .clip_command("https://youtu.be/x", &request)
+            .clip_command("https://youtu.be/x", &request, &section::Way::processor())
             .args
             .iter()
             .map(|a| a.to_string_lossy().into_owned())
@@ -891,6 +1019,53 @@ mod tests {
         assert!(args.contains(&"--force-keyframes-at-cuts".to_owned()));
         assert!(args.contains(&"/tmp/out/clip.mp4".to_owned()));
         assert_eq!(args.last().unwrap(), "https://youtu.be/x");
+    }
+
+    #[cfg(unix)]
+    #[test]
+    fn a_clip_the_card_fails_is_made_another_way() {
+        use crate::services::background::Background;
+        use crate::services::operation::Operation;
+        use std::os::unix::fs::PermissionsExt;
+
+        let dir = tempfile::tempdir().unwrap();
+        let runtime = tokio::runtime::Runtime::new().unwrap();
+        // A yt-dlp whose FFmpeg fails on the card, and one that can't have
+        // the video at all; both note how often they were asked.
+        let attempts = |name: &str, script: &str| {
+            let (tool, asked) = (
+                dir.path().join(name),
+                dir.path().join(format!("{name}.log")),
+            );
+            let script = format!("#!/bin/sh\necho x >> '{}'\n{script}\n", asked.display());
+            std::fs::write(&tool, script).unwrap();
+            std::fs::set_permissions(&tool, std::fs::Permissions::from_mode(0o755)).unwrap();
+            let request = OnlineClipRequest {
+                output: dir.path().join("clip.mp4"),
+                range: crate::domain::TimeRange::new(Timecode::ZERO, Timecode::from_millis(1000))
+                    .unwrap(),
+                quality: crate::domain::VideoQuality::Best,
+                ffmpeg: None,
+                ffprobe: "ffprobe".into(),
+                studio: None,
+            };
+            let ways = section::Way::all(&VideoEncoder::Nvenc, true, true, &request.output);
+            let (background, _events) = Background::new(runtime.handle().clone());
+            let (_stop, control) = OperationControl::new(Operation::Transfer(9), background.sink());
+            let url = SourceUrl::parse("https://youtu.be/x").unwrap();
+            let tool = YtDlp::new(tool);
+            let made = runtime.block_on(make_section(&tool, &url, &request, &ways, &control));
+            let asked = std::fs::read_to_string(asked).unwrap().lines().count();
+            (made, asked)
+        };
+        let failing = "case \"$*\" in *h264_nvenc*) echo 'ERROR: ffmpeg exited with code 69' >&2; exit 1;; esac";
+        assert_eq!(attempts("card-fails", failing), (Ok(()), 3));
+        let (made, asked) = attempts(
+            "site-refuses",
+            "echo 'ERROR: [youtube] x: Video unavailable' >&2; exit 1",
+        );
+        assert!(made.unwrap_err().contains("Video unavailable"));
+        assert_eq!(asked, 1);
     }
 
     #[test]

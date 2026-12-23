@@ -195,6 +195,22 @@ pub(crate) mod tests {
         }
     }
 
+    /// `media` with a 16:9 picture, so many frames a second.
+    pub(crate) fn with_picture(mut media: Media, rate: u32) -> Media {
+        media.video.push(VideoStream {
+            index: 0,
+            codec: Some("h264".into()),
+            codec_long_name: None,
+            profile: None,
+            width: Some(1920),
+            height: Some(1080),
+            pixel_format: Some("yuv420p".into()),
+            frame_rate: Rational::new(rate, 1),
+            bit_rate: None,
+        });
+        media
+    }
+
     #[test]
     fn rational_rejects_zero_parts() {
         assert!(Rational::new(0, 0).is_none());

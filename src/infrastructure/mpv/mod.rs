@@ -15,8 +15,13 @@
 
 mod ffi;
 #[cfg(test)]
+#[path = "../../../tests/support/files.rs"]
+mod files_fixture;
+#[cfg(test)]
 #[path = "../../../tests/support/http.rs"]
 mod http_fixture;
+mod seeks;
+mod stills;
 
 use std::ffi::{c_char, c_int, c_void, CStr, CString};
 use std::path::{Path, PathBuf};
@@ -32,8 +37,11 @@ use crate::services::playback::{
     BackendInfo, CaptureSink, FrameSink, PlaybackBackend, PlaybackError, PlaybackEvent,
     SequenceCut, Standing, VideoFrame,
 };
+use crate::services::thumbnails::Online;
 
 use ffi::Api;
+use seeks::{Seeks, Target};
+pub use stills::MpvStills;
 
 /// Largest frame rendered for the preview. Rendering is done on the CPU, so
 /// the preview is rendered small and scaled by the UI.
@@ -44,12 +52,16 @@ const MAX_FRAME: (i64, i64) = (640, 360);
 /// stream, 2026-12-18).
 const SMALL_FRAME_SCALER: (&str, &str) = ("sws-scaler", "fast-bilinear");
 /// Edit's preview is larger and may be upright; its filters already make the
-/// picture small.
-const MAX_EDIT_FRAME: (i64, i64) = (960, 640);
+/// picture small, also where they draw the clip's whole picture beside it.
+const MAX_EDIT_FRAME: (i64, i64) = (1920, 1920);
+/// And before its size is known.
+const FIRST_EDIT_FRAME: (i64, i64) = (640, 360);
 /// How the filters of Edit's preview shrink its picture; an export has its
 /// own. Their default, bicubic split over every core, made a 1080p60 video
 /// cost a whole core, and two with the blurred background. This way, on one
-/// thread, it costs about a fifth of one (measured 2026-12-18).
+/// thread, it costs about a fifth of one (measured 2026-12-18). It puts what it
+/// shrinks up to a fifth of a percent of the picture's width off; where it
+/// would enlarge, `editor::ENLARGING` takes its place.
 const EDIT_SCALER: &str = "sws_flags=fast_bilinear;";
 /// Largest still captured for precise editing.
 const MAX_CAPTURE: (i64, i64) = (1920, 1080);
@@ -65,11 +77,20 @@ const DUMP_CACHE_REPLY: u64 = 10_001;
 const ALIGN_REPLY: u64 = 10_002;
 const ALIGNED_START_REPLY: u64 = 10_003;
 const ALIGNED_END_REPLY: u64 = 10_004;
+/// mpv has taken a file to open.
+const LOAD_REPLY: u64 = 10_005;
+/// Of an option that not every mpv has: a refusal is nobody's concern.
+const TRY_REPLY: u64 = 10_006;
+/// mpv has taken a seek that is followed: this and its number.
+const SEEK_REPLY: u64 = 1 << 32;
 
 /// Rendering through the render API needs this; failing to set it is fatal.
 const REQUIRED_OPTION: (&str, &str) = ("vo", "libmpv");
 /// libavformat's options for a source.
 const LAVF: &str = "fflags=+discardcorrupt";
+/// How much is asked for at a time (see `ask_by_piece`): 4 MB is there in a
+/// moment and plays for half a minute.
+const BY_PIECE: &[u8] = b"request_size=4194304";
 /// What is kept in memory of what has played: a file can be read again.
 const LOCAL_BACK_BYTES: &str = "384MiB";
 /// With the cache on disk mpv counts only each packet's bookkeeping against
@@ -191,6 +212,11 @@ enum Role {
     /// A video on top of the edited sequence: small frames, reports
     /// nothing; Edit moves it along with the playhead.
     Layer,
+    /// Speaker View's cameras, cut from one to the next, with one sound.
+    Directed,
+    /// Small pictures along a file, for the Clip Range: no sound, nothing
+    /// played, one picture for each seek.
+    Stills,
 }
 
 impl Role {
@@ -200,6 +226,13 @@ impl Role {
             Self::Source => &[SMALL_FRAME_SCALER],
             // Local files need no network buffering, and the last frame of a
             // trim has to be exact.
+            Self::Directed => &[
+                SMALL_FRAME_SCALER,
+                ("hr-seek", "yes"),
+                ("cache", "no"),
+                ("demuxer-max-bytes", "64MiB"),
+                ("demuxer-max-back-bytes", "32MiB"),
+            ],
             Self::Edit => &[
                 ("hr-seek", "yes"),
                 ("cache", "no"),
@@ -223,6 +256,25 @@ impl Role {
                 ("demuxer-max-bytes", "16MiB"),
                 ("demuxer-max-back-bytes", "16MiB"),
             ],
+            // It goes from place to place: reading ahead would be for nothing.
+            Self::Stills => &[
+                SMALL_FRAME_SCALER,
+                ("aid", "no"),
+                ("sid", "no"),
+                ("cache", "no"),
+                ("demuxer-readahead-secs", "0"),
+                ("demuxer-max-bytes", "16MiB"),
+                ("demuxer-max-back-bytes", "0"),
+            ],
+        }
+    }
+
+    /// The largest picture it makes.
+    fn largest(self) -> (i64, i64) {
+        match self {
+            Self::Edit => MAX_EDIT_FRAME,
+            Self::Stills => stills::LARGEST,
+            _ => MAX_FRAME,
         }
     }
 
@@ -230,7 +282,8 @@ impl Role {
         match self {
             Self::Source => Some(ServiceEvent::Playback(event)),
             Self::Edit => Some(ServiceEvent::EditPlayback(event)),
-            Self::Music | Self::Layer => None,
+            Self::Directed => Some(ServiceEvent::DirectorPlayback(event)),
+            Self::Music | Self::Layer | Self::Stills => None,
         }
     }
 }
@@ -240,6 +293,8 @@ impl Role {
 struct Frames {
     due: Mutex<bool>,
     wake: Condvar,
+    /// mpv handed over a frame since the render thread last looked.
+    handed: AtomicBool,
     quit: AtomicBool,
     sink: Mutex<Option<FrameSink>>,
     capture: Mutex<Option<CaptureSink>>,
@@ -254,6 +309,15 @@ struct Frames {
     /// Parked behind another page's player: nothing is reported.
     quiet: AtomicBool,
     standing: Mutex<Standing>,
+    /// What is loaded isn't a live stream: its seeks are followed, and only
+    /// the picture of the last one is shown.
+    followed: AtomicBool,
+    seeks: Mutex<Seeks>,
+    /// The picture of the last seek is there, and is to be drawn at once.
+    arrived: AtomicBool,
+    /// Another place was asked for since the render thread last looked, and
+    /// what it may be drawing isn't wanted any more.
+    overtaken: AtomicBool,
 }
 
 impl Frames {
@@ -268,10 +332,33 @@ impl Frames {
         }
     }
 
+    /// Hands over a frame, unless its page was left while it was drawn.
+    fn show(&self, frame: VideoFrame) {
+        let sink = lock(&self.sink);
+        if self.hidden.load(Ordering::SeqCst) {
+            return;
+        }
+        if let Some(sink) = sink.as_ref() {
+            sink(frame);
+        }
+    }
+
+    /// Hidden, no frame comes any more once this is done.
+    fn hide(&self, hidden: bool) {
+        self.hidden.store(hidden, Ordering::SeqCst);
+        // One may be on its way.
+        drop(lock(&self.sink));
+    }
+
     /// Wakes the render thread.
     fn wake(&self) {
         *lock(&self.due) = true;
         self.wake.notify_one();
+    }
+
+    /// What mpv draws now is of another place than the one asked for.
+    fn elsewhere(&self) -> bool {
+        lock(&self.seeks).waiting(Instant::now())
     }
 }
 
@@ -281,7 +368,10 @@ impl Frames {
 #[derive(Default)]
 struct Opening {
     since: Option<Instant>,
-    seek: Option<String>,
+    seek: Option<Target>,
+    /// Files asked for that mpv has yet to take: until it has, what it says
+    /// is about the file before.
+    asked: u32,
 }
 
 /// After this a file that never said it opened is taken as open: a seek is
@@ -289,11 +379,35 @@ struct Opening {
 const OPENING_PATIENCE: Duration = Duration::from_secs(10);
 
 impl Opening {
-    /// Keeps `seconds` for when the file is open; `false` if it is open.
-    fn hold(&mut self, seconds: &str) -> bool {
+    /// Another file is asked for.
+    fn ask(&mut self) {
+        self.since = Some(Instant::now());
+        self.seek = None;
+        self.asked += 1;
+    }
+
+    /// mpv took one of the files asked for, or refused it.
+    fn taken(&mut self, well: bool) {
+        self.asked = self.asked.saturating_sub(1);
+        if !well && self.asked == 0 {
+            self.done();
+        }
+    }
+
+    /// A file opened, or failed to: where to go now, if anywhere. Nowhere
+    /// yet when it is not the last one asked for.
+    fn opened(&mut self) -> Option<Target> {
+        match self.asked {
+            0 => self.done(),
+            _ => None,
+        }
+    }
+
+    /// Keeps `target` for when the file is open; `false` if it is open.
+    fn hold(&mut self, target: &Target) -> bool {
         match self.since {
             Some(since) if since.elapsed() < OPENING_PATIENCE => {
-                self.seek = Some(seconds.to_owned());
+                self.seek = Some(target.clone());
                 true
             }
             _ => {
@@ -303,8 +417,8 @@ impl Opening {
         }
     }
 
-    /// The file opened: where to go now, if anywhere.
-    fn opened(&mut self) -> Option<String> {
+    /// Nothing is opening any more.
+    fn done(&mut self) -> Option<Target> {
         self.since = None;
         self.seek.take()
     }
@@ -348,6 +462,7 @@ pub struct MpvPlayer {
     event_thread: Option<JoinHandle<()>>,
     render_thread: Option<JoinHandle<()>>,
     pending_dump: Arc<Mutex<Option<PathBuf>>>,
+    role: Role,
     /// mpv's `hwdec`: which decoders it may use.
     decoder: String,
     /// mpv's `vid`: `no` while the picture is hidden and not decoded.
@@ -374,6 +489,11 @@ impl MpvPlayer {
     /// A player for a video on top of the edited sequence.
     pub fn for_layer(events: EventSink) -> Result<Self, PlaybackError> {
         Self::start(events, audio_output().as_deref(), Role::Layer)
+    }
+
+    /// Speaker View's preview.
+    pub fn for_directing(events: EventSink) -> Result<Self, PlaybackError> {
+        Self::start(events, audio_output().as_deref(), Role::Directed)
     }
 
     #[cfg(test)]
@@ -413,6 +533,8 @@ impl MpvPlayer {
                 Arc::as_ptr(&frames) as *mut c_void,
             )
         };
+        // Set, it is called once, before there is any frame.
+        frames.handed.store(false, Ordering::SeqCst);
         let quit_events = Arc::new(AtomicBool::new(false));
         let pending_dump = Arc::new(Mutex::new(None));
 
@@ -442,7 +564,8 @@ impl MpvPlayer {
                             events.send(event);
                         }
                     };
-                    event_loop(&core, &frames, &quit, &send, &pending_dump)
+                    let stills = (role == Role::Stills).then_some(&events);
+                    event_loop(&core, &frames, &quit, &send, stills, &pending_dump)
                 }
             })
             .map_err(|err| PlaybackError::Backend(err.to_string()))?;
@@ -454,6 +577,7 @@ impl MpvPlayer {
             event_thread: Some(event_thread),
             render_thread: Some(render_thread),
             pending_dump,
+            role,
             decoder: "no".into(),
             vid: "auto",
         })
@@ -536,8 +660,50 @@ impl Core {
         self.check(code)
     }
 
-    fn seek(&self, seconds: &str) -> Result<(), PlaybackError> {
-        self.command(0, &[b"seek", seconds.as_bytes(), b"absolute+exact"])
+    /// Goes to `target`. In a file the seek is followed: see [`Seeks`].
+    fn go_to(&self, frames: &Frames, target: Target) -> Result<(), PlaybackError> {
+        if !frames.followed.load(Ordering::SeqCst) {
+            return self.seek(0, &target);
+        }
+        let mut seeks = lock(&frames.seeks);
+        let seek = seeks.ask(target, Instant::now());
+        self.send(&mut seeks, seek)
+    }
+
+    /// Sends `seek`, if there is one. `seeks` stays locked until mpv has it
+    /// (it isn't waited for): they reach mpv in the order they were asked for,
+    /// whichever thread sends them.
+    fn send(&self, seeks: &mut Seeks, seek: Option<seeks::Seek>) -> Result<(), PlaybackError> {
+        let Some(seek) = seek else { return Ok(()) };
+        let sent = self.seek(SEEK_REPLY + seek.number, &seek.to);
+        if sent.is_err() {
+            seeks.forget();
+        }
+        sent
+    }
+
+    fn seek(&self, reply_userdata: u64, to: &Target) -> Result<(), PlaybackError> {
+        let how: &[u8] = match to.exact {
+            true => b"absolute+exact",
+            false => b"absolute+keyframes",
+        };
+        self.command(reply_userdata, &[b"seek", to.seconds.as_bytes(), how])
+    }
+
+    /// A number mpv knows by `name`, read from its core: not for the UI or the
+    /// render thread, which must not wait for it.
+    fn number(&self, name: &CStr) -> Option<f64> {
+        let mut value = 0.0_f64;
+        // SAFETY: valid handle and string; mpv writes one double.
+        let code = unsafe {
+            (self.api.get_property)(
+                self.handle,
+                name.as_ptr(),
+                ffi::FORMAT_DOUBLE,
+                (&raw mut value).cast(),
+            )
+        };
+        (code >= 0 && value.is_finite()).then_some(value)
     }
 
     fn check(&self, code: c_int) -> Result<(), PlaybackError> {
@@ -562,10 +728,16 @@ impl Core {
         self.set_option(name, value).map_err(|err| {
             PlaybackError::Unavailable(format!("cannot set mpv option {name}={value}: {err}"))
         })?;
-        for (name, value) in OPTIONS.iter().chain(role.options()) {
+        let set = |name: &str, value: &str| {
             if let Err(err) = self.set_option(name, value) {
                 tracing::debug!(target: "cliptera::playback", "mpv option {name}={value} skipped: {err}");
             }
+        };
+        for (name, value) in OPTIONS.iter().chain(role.options()) {
+            set(name, value);
+        }
+        if role == Role::Stills {
+            set("vd-lavc-threads", &stills::threads().to_string());
         }
         // SAFETY: valid, not yet initialised handle.
         self.check(unsafe { (self.api.initialize)(self.handle) })
@@ -634,19 +806,20 @@ impl PlaybackBackend for MpvPlayer {
             (false, false) => LAVF,
         };
         self.count_from_start(!media.own_clock)?;
+        self.ask_by_piece(media.by_piece);
         match (&media.audio_url, media.live) {
             // Played as one, so the footage kept of a live stream has its
             // sound: an audio file of its own isn't kept with it.
             (Some(audio), true) => {
                 self.set_string_list(c"audio-files", &[])?;
-                self.open_url(&together(&media.video_url, audio), lavf)
+                self.open_url(&together(&media.video_url, audio), lavf, true)
             }
             _ => {
                 self.set_string_list(
                     c"audio-files",
                     &media.audio_url.iter().cloned().collect::<Vec<_>>(),
                 )?;
-                self.open_url(&media.video_url, lavf)
+                self.open_url(&media.video_url, lavf, media.live)
             }
         }
     }
@@ -664,7 +837,7 @@ impl PlaybackBackend for MpvPlayer {
     }
 
     fn hide_picture(&mut self, hidden: bool, keep_decoding: bool) {
-        self.frames.hidden.store(hidden, Ordering::SeqCst);
+        self.frames.hide(hidden);
         let vid = if hidden && !keep_decoding {
             "no"
         } else {
@@ -712,6 +885,8 @@ impl PlaybackBackend for MpvPlayer {
         self.set_flag(c"pause", true)?;
         self.count_from_start(true)?;
         self.keep_on_disk(false);
+        let follows = matches!(self.role, Role::Source | Role::Stills);
+        self.follow_seeks(follows.then_some(seeks::PATIENCE));
         self.open(&path_bytes(path))
     }
 
@@ -794,7 +969,9 @@ impl PlaybackBackend for MpvPlayer {
     }
     fn load_url(&mut self, url: &str) -> Result<(), PlaybackError> {
         self.count_from_start(true)?;
-        self.open_url(url, LAVF)
+        self.ask_by_piece(false);
+        // mpv looks it up itself, and may find a live stream.
+        self.open_url(url, LAVF, true)
     }
 
     fn save_cached_range(
@@ -864,7 +1041,8 @@ impl PlaybackBackend for MpvPlayer {
     }
     fn stop(&mut self) -> Result<(), PlaybackError> {
         *lock(&self.frames.capture) = None;
-        lock(&self.frames.opening).opened();
+        lock(&self.frames.opening).done();
+        lock(&self.frames.seeks).forget();
         self.frames.card.set(false);
         self.command(&[b"stop"])
     }
@@ -878,11 +1056,11 @@ impl PlaybackBackend for MpvPlayer {
     }
 
     fn seek(&mut self, position: Timecode) -> Result<(), PlaybackError> {
-        let seconds = format!("{:.6}", position.as_secs_f64());
-        if lock(&self.frames.opening).hold(&seconds) {
-            return Ok(());
-        }
-        self.core.seek(&seconds)
+        self.seek_to(position, true, false, 0)
+    }
+
+    fn step(&mut self, position: Timecode) -> Result<(), PlaybackError> {
+        self.seek_to(position, true, true, 0)
     }
 
     fn set_volume(&mut self, volume: f32) -> Result<(), PlaybackError> {
@@ -916,6 +1094,25 @@ impl PlaybackBackend for MpvPlayer {
         self.load_at(&list, start)
     }
 
+    fn load_directed(
+        &mut self,
+        cuts: &[SequenceCut],
+        sound: Option<&Path>,
+        start: f64,
+    ) -> Result<(), PlaybackError> {
+        self.command(&[b"change-list", b"audio-files", b"clr", b""])?;
+        if let Some(sound) = sound {
+            // Appended, a name is taken as it is, whatever is in it.
+            self.command(&[
+                b"change-list",
+                b"audio-files",
+                b"append",
+                &path_bytes(sound),
+            ])?;
+        }
+        self.load_sequence(cuts, start)
+    }
+
     fn load_loop(&mut self, path: &Path, start: f64) -> Result<(), PlaybackError> {
         self.command(&[b"set", b"loop-file", b"inf"])?;
         self.load_at(&path_bytes(path), start)
@@ -935,7 +1132,12 @@ impl PlaybackBackend for MpvPlayer {
         let filter = match graph {
             "" => String::new(),
             graph => {
-                let graph = format!("{EDIT_SCALER}{graph}");
+                // One that chose its own scaler keeps it: `editor::ENLARGING`.
+                let scaler = match graph.starts_with("sws_flags=") {
+                    true => "",
+                    false => EDIT_SCALER,
+                };
+                let graph = format!("{scaler}{graph}");
                 format!("lavfi=graph=%{}%{graph}:o=%9%threads=1", graph.len())
             }
         };
@@ -944,6 +1146,45 @@ impl PlaybackBackend for MpvPlayer {
 }
 
 impl MpvPlayer {
+    /// Goes to `position` once the file is open.
+    fn seek_to(
+        &self,
+        position: Timecode,
+        exact: bool,
+        patient: bool,
+        ticket: u64,
+    ) -> Result<(), PlaybackError> {
+        let target = Target {
+            seconds: format!("{:.6}", position.as_secs_f64()),
+            exact,
+            patient,
+            ticket,
+        };
+        if lock(&self.frames.opening).hold(&target) {
+            return Ok(());
+        }
+        if !patient {
+            // Of the place left: it isn't wanted any more.
+            self.frames.arrived.store(false, Ordering::SeqCst);
+            self.frames.overtaken.store(true, Ordering::SeqCst);
+        }
+        self.core.go_to(&self.frames, target)
+    }
+
+    /// Whether the seeks of what is loaded next are followed, and for how
+    /// long a picture is waited for. A live stream's aren't: what it shows
+    /// meanwhile is shown.
+    fn follow_seeks(&self, patience: Option<Duration>) {
+        let mut seeks = lock(&self.frames.seeks);
+        seeks.forget();
+        seeks.wait_for(patience.unwrap_or(seeks::PATIENCE));
+        drop(seeks);
+        self.frames.arrived.store(false, Ordering::SeqCst);
+        self.frames
+            .followed
+            .store(patience.is_some(), Ordering::SeqCst);
+    }
+
     /// Whether positions count from where what is loaded next starts, or are
     /// its own timestamps.
     fn count_from_start(&self, on: bool) -> Result<(), PlaybackError> {
@@ -952,25 +1193,43 @@ impl MpvPlayer {
     }
 
     /// Loads online media paused, read with the libavformat options `lavf`.
-    fn open_url(&self, url: &str, lavf: &str) -> Result<(), PlaybackError> {
+    fn open_url(&self, url: &str, lavf: &str, live: bool) -> Result<(), PlaybackError> {
         *lock(&self.frames.capture) = None;
         self.set_flag(c"pause", true)?;
         self.command(&[b"set", b"demuxer-lavf-o", lavf.as_bytes()])?;
         self.keep_on_disk(true);
+        self.follow_seeks((!live).then_some(seeks::ONLINE_PATIENCE));
         self.open(url.as_bytes())
+    }
+
+    /// Whether what is loaded next over the network is asked for a few
+    /// megabytes at a time. YouTube slows a request for all that follows down
+    /// to twice the speed it plays at: a seek took seconds. FFmpeg before 8
+    /// can't, and mpv then only says so.
+    fn ask_by_piece(&self, on: bool) {
+        self.try_set(b"stream-lavf-o", if on { BY_PIECE } else { b"" });
+    }
+
+    /// Opens a small version of an online video, to take pictures of it. What
+    /// it reads isn't kept.
+    fn load_small(&self, small: &Online) -> Result<(), PlaybackError> {
+        *lock(&self.frames.capture) = None;
+        self.set_string_list(c"http-header-fields", &small.headers)?;
+        self.ask_by_piece(small.by_piece);
+        self.set_flag(c"pause", true)?;
+        self.count_from_start(true)?;
+        self.follow_seeks(Some(seeks::ONLINE_PATIENCE));
+        self.open(small.url.as_bytes())
     }
 
     /// Opens `media` with the options already set.
     fn open(&self, media: &[u8]) -> Result<(), PlaybackError> {
         // Starting a card's decoder is when a driver is likeliest to fail.
         self.frames.card.set(self.decoder != "no");
-        *lock(&self.frames.opening) = Opening {
-            since: Some(Instant::now()),
-            seek: None,
-        };
-        let opened = self.command(&[b"loadfile", media]);
+        lock(&self.frames.opening).ask();
+        let opened = self.command_with_reply(LOAD_REPLY, &[b"loadfile", media]);
         if opened.is_err() {
-            lock(&self.frames.opening).opened();
+            lock(&self.frames.opening).taken(false);
         }
         opened
     }
@@ -981,8 +1240,11 @@ impl MpvPlayer {
     /// memory.
     fn keep_on_disk(&self, online: bool) {
         let on_disk = online
-            && live_cache_dir().is_some_and(|dir| {
-                self.try_set(b"demuxer-cache-dir", &path_bytes(&dir))
+            && online_cache_dir().is_some_and(|dir| {
+                let dir = path_bytes(&dir);
+                // Its name before mpv 0.37, and since. Each mpv refuses one.
+                self.try_set(b"cache-dir", &dir)
+                    && self.try_set(b"demuxer-cache-dir", &dir)
                     && self.try_set(b"cache-on-disk", b"yes")
             });
         if !on_disk {
@@ -996,8 +1258,9 @@ impl MpvPlayer {
         self.try_set(b"demuxer-max-back-bytes", back.as_bytes());
     }
 
+    /// Whether mpv was asked: it says later, in the log, if it refuses.
     fn try_set(&self, name: &[u8], value: &[u8]) -> bool {
-        self.command(&[b"set", name, value])
+        self.command_with_reply(TRY_REPLY, &[b"set", name, value])
             .inspect_err(|error| {
                 tracing::debug!(target: "cliptera::playback", "mpv {}: {error}", String::from_utf8_lossy(name))
             })
@@ -1063,8 +1326,8 @@ unsafe extern "C" fn on_render_update(context: *mut c_void) {
     // SAFETY: non-null `context` is the `Frames` registered in
     // `MpvPlayer::new`.
     let frames = unsafe { &*(context as *const Frames) };
-    *lock(&frames.due) = true;
-    frames.wake.notify_one();
+    frames.handed.store(true, Ordering::SeqCst);
+    frames.wake();
 }
 
 /// 64-byte aligned storage, as mpv's software renderer prefers.
@@ -1077,10 +1340,7 @@ fn render_loop(core: &Core, frames: &Frames, role: Role) {
     let mut last_render: Option<Instant> = None;
     let mut last_size = None;
     let mut skipped = false;
-    let max = match role {
-        Role::Edit => MAX_EDIT_FRAME,
-        _ => MAX_FRAME,
-    };
+    let max = role.largest();
     loop {
         // A skipped frame that turns out to be the last one, as at the end of
         // a seek, is drawn after all.
@@ -1107,6 +1367,7 @@ fn render_loop(core: &Core, frames: &Frames, role: Role) {
         if frames.quit.load(Ordering::SeqCst) {
             return;
         }
+        let handed = frames.handed.swap(false, Ordering::SeqCst);
         // SAFETY: the render context is valid until this thread is joined.
         let flags = unsafe { (core.api.render_context_update)(core.render) };
         if frames.hidden.load(Ordering::SeqCst) && lock(&frames.capture).is_none() {
@@ -1117,7 +1378,18 @@ fn render_loop(core: &Core, frames: &Frames, role: Role) {
             skipped = false;
             continue;
         }
-        let forced = frames.redraw.swap(false, Ordering::SeqCst);
+        frames.overtaken.store(false, Ordering::SeqCst);
+        let arrived = frames.arrived.swap(false, Ordering::SeqCst);
+        if !arrived && frames.elsewhere() {
+            // Of the place left, or of one nobody wants any more. The right
+            // one is asked for once mpv says it is there.
+            if flags & ffi::RENDER_UPDATE_FRAME != 0 {
+                skip_frame(core);
+            }
+            skipped = false;
+            continue;
+        }
+        let forced = frames.redraw.swap(false, Ordering::SeqCst) || arrived;
         let video = (
             frames.video_width.load(Ordering::Relaxed),
             frames.video_height.load(Ordering::Relaxed),
@@ -1125,19 +1397,35 @@ fn render_loop(core: &Core, frames: &Frames, role: Role) {
         let capture = lock(&frames.capture).take();
         if let Some(capture) = capture {
             // Without a new frame (paused) mpv draws the current one again.
-            let size = frame_size(video.0, video.1, MAX_CAPTURE);
+            let largest = match role {
+                Role::Stills => max,
+                _ => MAX_CAPTURE,
+            };
+            let size = frame_size(video.0, video.1, largest);
             capture(render_frame(core, &mut target, size));
+            if role == Role::Stills {
+                // Nothing else is drawn of them.
+                continue;
+            }
             // The preview keeps its small buffer.
             target = Vec::new();
         }
-        let size = frame_size(video.0, video.1, max);
+        let size = match role {
+            Role::Edit if video.0 <= 0 || video.1 <= 0 => {
+                frame_size(video.0, video.1, FIRST_EDIT_FRAME)
+            }
+            _ => frame_size(video.0, video.1, max),
+        };
         // The first frame arrives before its size is known; paused, there
         // would be no second one.
-        let resized = matches!(role, Role::Edit | Role::Layer)
+        let resized = matches!(role, Role::Edit | Role::Layer | Role::Directed)
             && video.0 > 0
             && video.1 > 0
             && last_size.is_some_and(|last| last != size);
         if flags & ffi::RENDER_UPDATE_FRAME == 0 && !late && !resized && !forced {
+            // mpv waits 0.2 s for this thread to take a frame, then goes past
+            // it, as on a busy computer. It may be the last one, too.
+            skipped |= handed;
             continue;
         }
         let redraw = late || resized || forced;
@@ -1158,8 +1446,16 @@ fn render_loop(core: &Core, frames: &Frames, role: Role) {
         last_size = Some(size);
 
         let frame = render_frame(core, &mut target, size);
-        if let (Some(frame), Some(sink)) = (frame, lock(&frames.sink).as_ref()) {
-            sink(frame);
+        // Locked until it is shown: once another place is asked for, no
+        // picture of the one left comes any more.
+        let seeks = lock(&frames.seeks);
+        let unwanted = !arrived || frames.overtaken.load(Ordering::SeqCst);
+        if unwanted && seeks.waiting(Instant::now()) {
+            // Another place was asked for while it was drawn.
+            continue;
+        }
+        if let Some(frame) = frame {
+            frames.show(frame);
         }
     }
 }
@@ -1195,7 +1491,9 @@ fn render_frame(
     let mut stride_param: usize = stride;
     target.resize((stride * height).div_ceil(64), Block([0; 64]));
     let mut size = [width as c_int, height as c_int];
-    let mut format = *b"rgb0\0";
+    // FFmpeg turns video into this order of colours in half the time it
+    // takes for the other (measured 2026-12-22), and as exactly.
+    let mut format = *b"bgr0\0";
     let mut params = [
         ffi::RenderParam {
             kind: ffi::RENDER_PARAM_SW_SIZE,
@@ -1267,18 +1565,13 @@ fn decoder(card: bool) -> String {
         .unwrap_or_else(|| if card { "auto-copy-safe" } else { "no" }.to_owned())
 }
 
-/// Copies `height` rows of `row` bytes out of a strided "rgb0" surface in a
-/// single pass, forcing the undefined fourth byte to opaque.
+/// Copies `height` rows of `row` bytes out of a strided "bgr0" surface in a
+/// single pass: red first, and the undefined fourth byte made opaque.
 fn pack_rgba(bytes: &[u8], stride: usize, row: usize, height: usize) -> Vec<u8> {
     let mut rgba = Vec::with_capacity(row * height);
     for line in bytes.chunks_exact(stride).take(height) {
-        let start = rgba.len();
-        rgba.extend_from_slice(&line[..row]);
-        // Fix alpha while the row is still in cache.
-        rgba[start + 3..]
-            .iter_mut()
-            .step_by(4)
-            .for_each(|a| *a = 255);
+        let (pixels, _) = line[..row].as_chunks::<4>();
+        rgba.extend(pixels.iter().flat_map(|[b, g, r, _]| [*r, *g, *b, 255]));
     }
     rgba
 }
@@ -1400,6 +1693,7 @@ fn event_loop(
     frames: &Frames,
     quit: &AtomicBool,
     send: &dyn Fn(PlaybackEvent),
+    stills: Option<&EventSink>,
     pending_dump: &Mutex<Option<PathBuf>>,
 ) {
     let mut paused = true;
@@ -1443,6 +1737,10 @@ fn event_loop(
                 }
                 let value = PropertyValue::read(property);
                 match (event.reply_userdata, value) {
+                    (1, PropertyValue::Double(_)) if lock(&frames.seeks).ahead(Instant::now()) => {
+                        // Of the place left; the new one is told next.
+                        pending_position = None;
+                    }
                     (1, PropertyValue::Double(secs)) => {
                         if let Ok(position) = Timecode::from_secs_f64(secs.max(0.0)) {
                             if paused || last_position.elapsed() >= POSITION_INTERVAL {
@@ -1493,10 +1791,35 @@ fn event_loop(
             ffi::EVENT_FILE_LOADED => {
                 // A seek asked for while it was opening.
                 let seek = lock(&frames.opening).opened();
-                if let Some(seconds) = seek {
-                    if let Err(error) = core.seek(&seconds) {
+                if let Some(target) = seek {
+                    if let Err(error) = core.go_to(frames, target) {
                         tracing::warn!(target: "cliptera::playback", "Seek after opening failed: {error}");
                     }
+                }
+            }
+            ffi::EVENT_SEEK => {
+                let mut seeks = lock(&frames.seeks);
+                let next = seeks.began();
+                if let Err(error) = core.send(&mut seeks, next) {
+                    tracing::warn!(target: "cliptera::playback", "Seek failed: {error}");
+                }
+            }
+            ffi::EVENT_PLAYBACK_RESTART => {
+                let arrived = lock(&frames.seeks).arrived();
+                match (arrived, stills) {
+                    (Some(target), Some(sink)) => stills::take(core, frames, &target, sink),
+                    // Only sound has no picture to draw.
+                    (Some(_), None) if core.number(c"dwidth").is_some_and(|w| w > 0.0) => {
+                        // Drawn now, not when a next one comes.
+                        frames.arrived.store(true, Ordering::SeqCst);
+                        frames.wake();
+                    }
+                    _ => {}
+                }
+                let mut seeks = lock(&frames.seeks);
+                let later = seeks.later(Instant::now());
+                if let Err(error) = core.send(&mut seeks, later) {
+                    tracing::warn!(target: "cliptera::playback", "Seek failed: {error}");
                 }
             }
             ffi::EVENT_END_FILE => {
@@ -1508,7 +1831,11 @@ fn event_loop(
                 // mpv_event_end_file.
                 let end = unsafe { &*(event.data as *const ffi::EventEndFile) };
                 if end.reason == ffi::END_FILE_REASON_ERROR {
-                    lock(&frames.opening).opened();
+                    let held = lock(&frames.opening).opened();
+                    let asked = lock(&frames.seeks).forget();
+                    if let (Some(sink), Some(target)) = (stills, held.or(asked)) {
+                        stills::fail(&target, sink);
+                    }
                     send(PlaybackEvent::Failed(core.api.error_text(end.error)));
                 }
             }
@@ -1531,6 +1858,25 @@ fn event_loop(
                     _ => {}
                 }
             }
+            ffi::EVENT_COMMAND_REPLY if event.reply_userdata == LOAD_REPLY => {
+                lock(&frames.opening).taken(event.error >= 0);
+                if event.error < 0 {
+                    send(PlaybackEvent::Error(core.api.error_text(event.error)));
+                }
+            }
+            ffi::EVENT_COMMAND_REPLY if event.reply_userdata >= SEEK_REPLY => {
+                if event.error >= 0 {
+                    lock(&frames.seeks).taken(event.reply_userdata - SEEK_REPLY);
+                    continue;
+                }
+                let error = core.api.error_text(event.error);
+                let refused = lock(&frames.seeks).refused(event.reply_userdata - SEEK_REPLY);
+                match (stills, refused) {
+                    (Some(sink), Some(target)) => stills::fail(&target, sink),
+                    (None, Some(_)) => send(PlaybackEvent::Error(error)),
+                    (_, None) => {}
+                }
+            }
             ffi::EVENT_COMMAND_REPLY if event.reply_userdata == ALIGN_REPLY => {
                 if event.error < 0 {
                     tracing::debug!(target: "cliptera::playback", "Cache range not aligned: {}", core.api.error_text(event.error));
@@ -1548,6 +1894,12 @@ fn event_loop(
                     ));
                 } else if let Some(output) = output {
                     send(PlaybackEvent::CacheDumpFinished { output, copied });
+                }
+            }
+            ffi::EVENT_COMMAND_REPLY if event.reply_userdata == TRY_REPLY => {
+                if event.error < 0 {
+                    let error = core.api.error_text(event.error);
+                    tracing::debug!(target: "cliptera::playback", "mpv doesn't have an option: {error}");
                 }
             }
             ffi::EVENT_COMMAND_REPLY | ffi::EVENT_SET_PROPERTY_REPLY if event.error < 0 => {
@@ -1668,8 +2020,8 @@ fn path_bytes(path: &Path) -> Vec<u8> {
 
 /// Where online media is kept while it plays: `CLIPTERA_CACHE_DIR` or the
 /// user's cache folder. mpv removes each file as soon as it has opened it,
-/// so nothing is left behind.
-fn live_cache_dir() -> Option<PathBuf> {
+/// so nothing is left behind. `None` without enough room.
+pub(crate) fn online_cache_dir() -> Option<PathBuf> {
     let base = match std::env::var_os("CLIPTERA_CACHE_DIR").filter(|dir| !dir.is_empty()) {
         Some(dir) => PathBuf::from(dir),
         // Unit tests never write to the user's folders.
@@ -1750,6 +2102,32 @@ unsafe fn node_field<'a>(node: &'a ffi::Node, key: &str) -> Option<&'a ffi::Node
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn a_seek_waits_for_the_last_file_asked_for() {
+        let to = |seconds: &str| Target {
+            seconds: seconds.into(),
+            exact: true,
+            patient: false,
+            ticket: 0,
+        };
+        let mut opening = Opening::default();
+        assert!(!opening.hold(&to("1")), "nothing is opening");
+        opening.ask();
+        opening.taken(true);
+        opening.ask();
+        assert!(opening.hold(&to("2")));
+        // The first one opened: the second is still to.
+        assert_eq!(opening.opened(), None);
+        assert!(opening.hold(&to("3")));
+        opening.taken(true);
+        assert_eq!(opening.opened(), Some(to("3")));
+        assert!(!opening.hold(&to("4")));
+        // Refused: nothing is opening.
+        opening.ask();
+        opening.taken(false);
+        assert!(!opening.hold(&to("5")));
+    }
 
     #[test]
     fn damaged_h264_packets_are_summarised_not_logged_per_line() {
@@ -1872,6 +2250,8 @@ mod tests {
                 whole_playlist: false,
                 from_start: false,
                 own_clock: false,
+                by_piece: false,
+                small: None,
             })
             .unwrap();
         player.play().unwrap();
@@ -1905,6 +2285,8 @@ mod tests {
                 whole_playlist: false,
                 from_start: false,
                 own_clock: false,
+                by_piece: false,
+                small: None,
             })
             .unwrap();
         player.play().unwrap();
@@ -1934,6 +2316,45 @@ mod tests {
             super::together("https://v/a;b", "https://a/c"),
             "edl://!no_clip;!no_chapters;%13%https://v/a;b;!new_stream;!no_clip;!no_chapters;%11%https://a/c"
         );
+    }
+
+    /// An older mpv lacks some options, a newer one others.
+    #[test]
+    fn real_mpv_may_refuse_an_option_that_is_only_tried() {
+        use crate::services::background::tests::background;
+        let (_runtime, background, events) = background();
+        let player = match MpvPlayer::with_audio_output(background.sink(), Some("null")) {
+            Ok(player) => player,
+            Err(error) => {
+                assert!(
+                    std::env::var_os("CLIPTERA_REQUIRE_MPV").is_none(),
+                    "{error}"
+                );
+                eprintln!("Skipping real mpv test: {error}");
+                return;
+            }
+        };
+        let errors = |wait: Duration| {
+            let until = Instant::now() + wait;
+            let mut found = 0;
+            while Instant::now() < until && found == 0 {
+                for event in events.drain() {
+                    if let ServiceEvent::Playback(PlaybackEvent::Error(_)) = event {
+                        found += 1;
+                    }
+                }
+                std::thread::sleep(Duration::from_millis(10));
+            }
+            found
+        };
+        assert!(player.try_set(b"no-such-option", b"yes"));
+        player.keep_on_disk(true);
+        assert_eq!(errors(Duration::from_millis(500)), 0);
+        // One that has to work is reported.
+        player
+            .command(&[b"set", b"no-such-option", b"yes"])
+            .unwrap();
+        assert_eq!(errors(Duration::from_secs(5)), 1);
     }
 
     /// A page left while its video plays: the sound goes on and nothing is
@@ -2300,7 +2721,7 @@ mod tests {
             panic!("never showed {colour:?} {size:?}, last {last:?}");
         };
         let clip = crate::domain::editor::EditClip::default();
-        let look = clip.picture((640, 360), crate::domain::editor::Fit::Blur, "");
+        let look = clip.picture((640, 360), crate::domain::editor::Fit::Blur, "", false);
         player.set_video_filter(&look).unwrap();
         player.set_speed(2.0).unwrap();
         player.set_gain(1.5).unwrap();
@@ -2335,7 +2756,7 @@ mod tests {
             filter: crate::domain::editor::Filter::BlackWhite,
             ..clip
         };
-        let look = clip.picture((360, 640), crate::domain::editor::Fit::Fill, "");
+        let look = clip.picture((360, 640), crate::domain::editor::Fit::Fill, "", false);
         player.set_video_filter(&look).unwrap();
         shows([29, 29, 29], (360, 640));
         // Every look can be drawn.
@@ -2351,7 +2772,7 @@ mod tests {
                     ..Default::default()
                 };
                 player
-                    .set_video_filter(&clip.picture((360, 360), fit, ""))
+                    .set_video_filter(&clip.picture((360, 360), fit, "", false))
                     .unwrap();
             }
         }
@@ -2367,6 +2788,17 @@ mod tests {
         player.seek(Timecode::from_millis(1_500)).unwrap();
         // Blue, at its own size: no look is set.
         shows([0, 0, 255], (180, 320));
+        // Changed again and again, each while the one before is opening or
+        // has just opened, and moved each time.
+        for n in 0..40u64 {
+            player
+                .load_sequence(&[cut(&red, 0.0, 1.0), cut(&blue, 0.0, 1.0)], 0.2)
+                .unwrap();
+            player.seek(Timecode::from_millis(1_500)).unwrap();
+            std::thread::sleep(Duration::from_millis(n));
+            player.seek(Timecode::from_millis(1_400)).unwrap();
+        }
+        shows([0, 0, 255], (180, 320));
         let errors: Vec<_> = events
             .drain()
             .into_iter()
@@ -2380,6 +2812,203 @@ mod tests {
         music.play().unwrap();
         music.seek(Timecode::from_millis(500)).unwrap();
         std::thread::sleep(Duration::from_millis(300));
+    }
+
+    /// The cameras' pictures one after another, with one camera's sound all
+    /// along, as Speaker View previews them.
+    /// mpv waits 0.2 s for its frame to be drawn, then goes past it. While
+    /// paused no other follows: it is shown all the same.
+    #[test]
+    fn real_mpv_shows_where_it_went_while_the_computer_was_busy() {
+        use crate::services::background::tests::background;
+        let (_runtime, background, _events) = background();
+        let player = MpvPlayer::start(background.sink(), Some("null"), Role::Edit);
+        let mut player = match player {
+            Ok(player) => player,
+            Err(error) => {
+                assert!(
+                    std::env::var_os("CLIPTERA_REQUIRE_MPV").is_none(),
+                    "{error}"
+                );
+                eprintln!("Skipping real mpv test: {error}");
+                return;
+            }
+        };
+        let dir = tempfile::tempdir().unwrap();
+        let video = dir.path().join("red, then blue.mp4");
+        let made = std::process::Command::new("ffmpeg")
+            .args(["-v", "error", "-f", "lavfi", "-i"])
+            .arg(
+                "color=red:s=320x180:r=30:d=1[a];color=blue:s=320x180:r=30:d=1[b];\
+                 [a][b]concat[out0]",
+            )
+            .args(["-c:v", "libx264", "-pix_fmt", "yuv420p"])
+            .arg(&video)
+            .output()
+            .unwrap();
+        assert!(made.status.success());
+        let (sender, frames) = std::sync::mpsc::channel();
+        let held_up = AtomicBool::new(false);
+        player.set_frame_sink(Box::new(move |frame| {
+            // Of the video's own size: no other of this place comes.
+            let last = frame.width == 320;
+            let _ = sender.send(frame);
+            if last && !held_up.swap(true, Ordering::SeqCst) {
+                std::thread::sleep(Duration::from_millis(700));
+            }
+        }));
+        let shows = |colour: usize| {
+            let deadline = Instant::now() + Duration::from_secs(5);
+            while let Ok(frame) =
+                frames.recv_timeout(deadline.saturating_duration_since(Instant::now()))
+            {
+                let middle = ((frame.height / 2 * frame.width + frame.width / 2) * 4) as usize;
+                if frame.width == 320 && frame.rgba[middle + colour] > 200 {
+                    return true;
+                }
+            }
+            false
+        };
+        let cut = SequenceCut {
+            path: video,
+            start: 0.0,
+            length: 2.0,
+        };
+        player.load_sequence(&[cut], 1.5).unwrap();
+        assert!(shows(2), "blue is where it starts");
+        player.seek(Timecode::from_millis(500)).unwrap();
+        assert!(shows(0), "red is where it went");
+    }
+
+    #[test]
+    fn real_mpv_shows_one_camera_after_another_with_one_sound() {
+        use crate::services::background::tests::background;
+        let (_runtime, background, events) = background();
+        let start = MpvPlayer::start(background.sink(), Some("null"), Role::Directed);
+        let mut player = match start {
+            Ok(player) => player,
+            Err(error) => {
+                assert!(
+                    std::env::var_os("CLIPTERA_REQUIRE_MPV").is_none(),
+                    "{error}"
+                );
+                eprintln!("Skipping real mpv test: {error}");
+                return;
+            }
+        };
+        let dir = tempfile::tempdir().unwrap();
+        let make = |name: &str, colour: &str, tone: u32| {
+            let path = dir.path().join(name);
+            let mut ffmpeg = std::process::Command::new("ffmpeg");
+            ffmpeg.args(["-v", "error", "-f", "lavfi", "-i"]);
+            ffmpeg.arg(format!("color={colour}:s=320x180:r=25:d=4"));
+            ffmpeg.args(["-f", "lavfi", "-i", &format!("sine={tone}:r=48000:d=4")]);
+            ffmpeg
+                .args(["-c:a", "aac", "-c:v", "libx264", "-pix_fmt", "yuv420p"])
+                .arg(&path);
+            ffmpeg.status().is_ok_and(|s| s.success()).then_some(path)
+        };
+        // Names with everything mpv might take for something else.
+        let files = (
+            make("a, b;c%3%d.mp4", "red", 440),
+            make("قناة 2.mp4", "blue", 1_500),
+        );
+        let (Some(red), Some(blue)) = files else {
+            assert!(std::env::var_os("CLIPTERA_REQUIRE_FFMPEG").is_none());
+            return;
+        };
+        let (sender, frames) = std::sync::mpsc::channel();
+        player.set_frame_sink(Box::new(move |frame| {
+            let _ = sender.send(frame);
+        }));
+        let shows = |colour: usize| {
+            let deadline = Instant::now() + Duration::from_secs(10);
+            while let Ok(frame) =
+                frames.recv_timeout(deadline.saturating_duration_since(Instant::now()))
+            {
+                let middle = ((frame.height / 2 * frame.width + frame.width / 2) * 4) as usize;
+                if frame.rgba[middle + colour] > 200 && frame.rgba[middle + 2 - colour] < 60 {
+                    return;
+                }
+            }
+            panic!("never showed colour {colour}");
+        };
+        let cut = |path: &Path, start, length| SequenceCut {
+            path: path.to_owned(),
+            start,
+            length,
+        };
+        let cuts = [
+            cut(&red, 0.0, 1.0),
+            cut(&blue, 0.5, 1.0),
+            cut(&red, 2.0, 1.0),
+        ];
+        player.load_directed(&cuts, Some(&red), 1.4).unwrap();
+        shows(2);
+        player.seek(Timecode::from_millis(2_200)).unwrap();
+        shows(0);
+        let ends = |player: &mut MpvPlayer| {
+            player.play().unwrap();
+            loop {
+                match events.recv_timeout(Duration::from_secs(10)) {
+                    Some(ServiceEvent::DirectorPlayback(PlaybackEvent::EndReached(true))) => break,
+                    Some(ServiceEvent::DirectorPlayback(PlaybackEvent::Error(e))) => panic!("{e}"),
+                    Some(ServiceEvent::DirectorPlayback(_)) => {}
+                    other => panic!("{other:?}"),
+                }
+            }
+        };
+        ends(&mut player);
+        // The same with its own sound again.
+        player
+            .load_directed(&[cut(&red, 0.0, 4.0)], None, 0.5)
+            .unwrap();
+        shows(0);
+        drop(player);
+
+        // What is heard: the one sound all along, over the other camera too.
+        let heard = dir.path().join("heard.raw");
+        let mut player = MpvPlayer::start(background.sink(), Some("pcm"), Role::Directed).unwrap();
+        player
+            .command(&[b"set", b"ao-pcm-file", &path_bytes(&heard)])
+            .unwrap();
+        player
+            .command(&[b"set", b"ao-pcm-waveheader", b"no"])
+            .unwrap();
+        player.command(&[b"set", b"audio-format", b"s16"]).unwrap();
+        player
+            .command(&[b"set", b"audio-channels", b"mono"])
+            .unwrap();
+        player
+            .command(&[b"set", b"audio-samplerate", b"48000"])
+            .unwrap();
+        player.load_directed(&cuts, Some(&red), 0.0).unwrap();
+        ends(&mut player);
+        drop(player);
+        let heard = std::fs::read(&heard).unwrap();
+        let samples = heard
+            .as_chunks::<2>()
+            .0
+            .iter()
+            .map(|s| f64::from(i16::from_le_bytes(*s)));
+        let samples: Vec<f64> = samples.collect();
+        assert!(samples.len() > 48_000 * 5 / 2, "{}", samples.len());
+        for (n, part) in samples.as_chunks::<24_000>().0.iter().enumerate() {
+            let loud = |tone: f64| {
+                let turn = std::f64::consts::TAU * tone / 48_000.0;
+                let waves = part.iter().enumerate().map(|(i, s)| {
+                    let (sin, cos) = (turn * i as f64).sin_cos();
+                    (s * sin, s * cos)
+                });
+                let (a, b) = waves.fold((0.0, 0.0), |sum, w| (sum.0 + w.0, sum.1 + w.1));
+                f64::hypot(a, b) / part.len() as f64
+            };
+            let (own, other) = (loud(440.0), loud(1_500.0));
+            assert!(
+                own > 500.0 && other < own / 20.0,
+                "half second {n}: {own} {other}"
+            );
+        }
     }
 
     #[test]
@@ -2536,10 +3165,40 @@ mod tests {
     }
 
     #[test]
-    fn frame_packing_is_opaque_and_drops_row_padding() {
+    fn no_frame_comes_once_its_page_was_left() {
+        let frame = |width| VideoFrame {
+            width,
+            height: 1,
+            rgba: Vec::new(),
+        };
+        let frames = Frames::default();
+        let (sender, shown) = std::sync::mpsc::channel();
+        let (begins, begun) = std::sync::mpsc::channel();
+        *lock(&frames.sink) = Some(Box::new(move |frame| {
+            begins.send(()).unwrap();
+            std::thread::sleep(Duration::from_millis(60));
+            sender.send(frame.width).unwrap();
+        }));
+        std::thread::scope(|scope| {
+            // One on its way is waited for.
+            scope.spawn(|| frames.show(frame(1)));
+            begun.recv().unwrap();
+            frames.hide(true);
+            assert_eq!(shown.try_recv(), Ok(1));
+        });
+        // One drawn until now is kept back.
+        frames.show(frame(2));
+        assert!(shown.try_recv().is_err());
+        frames.hide(false);
+        frames.show(frame(3));
+        assert_eq!(shown.try_recv(), Ok(3));
+    }
+
+    #[test]
+    fn frame_packing_is_red_first_opaque_and_drops_row_padding() {
         // 2x2 frame, 4-byte rows padded to an 8-byte stride.
         let bytes = [1, 2, 3, 0, 9, 9, 9, 9, 4, 5, 6, 7, 9, 9, 9, 9];
-        assert_eq!(pack_rgba(&bytes, 8, 4, 2), vec![1, 2, 3, 255, 4, 5, 6, 255]);
+        assert_eq!(pack_rgba(&bytes, 8, 4, 2), vec![3, 2, 1, 255, 6, 5, 4, 255]);
     }
 
     #[test]

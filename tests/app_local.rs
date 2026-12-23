@@ -1,4 +1,4 @@
-//! The whole application with files: opening, clipping, 9:16 and Convey, with
+//! The whole application with files: opening, clipping, Vertical and Cuts & Subtitles, with
 //! several things going on at once.
 #![cfg(target_os = "linux")]
 
@@ -16,6 +16,7 @@ use cliptera::domain::{AutoEditSettings, PlaybackStatus, RenderMode, Timecode};
 use cliptera::ui::UiState;
 use i_slint_backend_testing::AccessibleRole;
 use rig::{facts, video, Rig};
+use slint::platform::{PointerEventButton, WindowEvent};
 use slint::ComponentHandle;
 
 fn rendered(state: &AppState) -> bool {
@@ -71,13 +72,13 @@ fn local_files_are_clipped_made_vertical_and_cut() {
     let source = rig.path("My stream, part 1.mp4");
     video(&source, "testsrc2=s=1280x720:r=60", 12);
 
-    assert!(!rig.enabled("Start Clip"));
+    assert!(!rig.enabled("Save clip"));
     rig.shot("clip-empty");
     rig.app.dispatch(Action::OpenMedia(source.clone()));
     rig.wait("the file to open", |s| s.loaded_media().is_some());
     rig.pump(Duration::from_millis(500));
     rig.shot("clip-open");
-    assert!(!rig.enabled("Start Clip"), "nothing is selected");
+    assert!(!rig.enabled("Save clip"), "nothing is selected");
 
     // Keys: the window has the keyboard right away.
     rig.type_text(" ");
@@ -110,7 +111,7 @@ fn local_files_are_clipped_made_vertical_and_cut() {
         "{chosen:?}"
     );
     rig.shot("clip-range");
-    rig.click("Start Clip");
+    rig.click("Save clip");
     rig.wait("the clip", rendered);
     let state = rig.app.with_state(|s| s.render_state.clone());
     let RenderState::Finished { output } = state else {
@@ -151,15 +152,17 @@ fn local_files_are_clipped_made_vertical_and_cut() {
     assert_eq!(shown.unwrap_or_default(), dragged.end().to_hms_millis());
     rig.choose(2.0, 6.0);
 
+    look_along(&rig);
+
     // A name that can't be used is refused.
-    rig.fill("Output filename", "a/b");
-    rig.click("Start Clip");
+    rig.fill("File name", "a/b");
+    rig.click("Save clip");
     assert_eq!(rig.saved().len(), 1);
     rig.shot("clip-refused");
-    rig.fill("Output filename", "v1.2 final");
+    rig.fill("File name", "v1.2 final");
     rig.app
         .dispatch(Action::SetDefaultRenderMode(RenderMode::Accurate));
-    rig.click("Start Clip");
+    rig.click("Save clip");
     // The app stays free while it renders: another file is opened already.
     let other = rig.path("second.mp4");
     video(&other, "smptebars=s=640x360:r=30", 4);
@@ -170,7 +173,7 @@ fn local_files_are_clipped_made_vertical_and_cut() {
     });
     rig.wait("the first clip", rendered);
     assert_length(&rig.path("out/v1.2 final.mp4"), 4.0);
-    assert_eq!(rig.value("Output filename"), "");
+    assert_eq!(rig.value("File name"), "");
 
     // Left playing, a page's video plays on unseen, sound only, and is back
     // where its sound is, still playing: not loaded again.
@@ -198,8 +201,8 @@ fn local_files_are_clipped_made_vertical_and_cut() {
     );
     rig.app.dispatch(Action::TogglePlay);
 
-    // 9:16 of a part of a file, opened there: each page has its own.
-    rig.tab("9:16");
+    // Vertical, of a part of a file opened there: each page has its own.
+    rig.tab("Vertical");
     assert_eq!(rig.app.with_state(|s| s.loaded_media().cloned()), None);
     rig.app.dispatch(Action::OpenMedia(source.clone()));
     rig.wait("the first file", |s| {
@@ -223,15 +226,15 @@ fn local_files_are_clipped_made_vertical_and_cut() {
     rig.shot("vertical-open");
     rig.resize(1280.0, 800.0);
     rig.pump(Duration::from_millis(200));
-    assert!(!rig.enabled("Save 9:16 Clip"), "no part is chosen");
+    assert!(!rig.enabled("Save vertical clip"), "no part is chosen");
     let handle = rig.find("Clip end", AccessibleRole::Slider);
     let from = rig.middle(&handle);
     rig.drag(from, slint::LogicalPosition::new(from.x - 400.0, from.y));
     let part = rig.app.with_state(|s| s.selection).unwrap();
-    rig.click("Save 9:16 Clip");
+    rig.click("Save vertical clip");
     rig.pump(Duration::from_millis(300));
     rig.shot("vertical-saving");
-    rig.wait("the 9:16 clip", |s| !s.saving_live());
+    rig.wait("the vertical clip", |s| !s.saving_live());
     let state = rig.app.with_state(|s| s.live_clip.clone());
     let LiveClipState::Saved { output } = state else {
         panic!("{state:?}")
@@ -243,10 +246,10 @@ fn local_files_are_clipped_made_vertical_and_cut() {
     rig.shot("vertical-saved");
     assert!(source.is_file(), "the original is only read");
 
-    // Convey by time, while a clip renders.
-    rig.tab("Convey");
+    // Cuts & Subtitles by time, while a clip renders.
+    rig.tab("Cuts & Subtitles");
     rig.app.dispatch(Action::OpenMedia(source.clone()));
-    rig.wait("the file on Convey", |s| {
+    rig.wait("the file on Cuts & Subtitles", |s| {
         s.loaded_media().is_some_and(|m| m.path == source)
     });
     rig.pump(Duration::from_millis(300));
@@ -286,16 +289,16 @@ fn local_files_are_clipped_made_vertical_and_cut() {
     rig.wait("both", |s| s.auto.task.is_none() && rendered(s));
     let status = rig.app.with_state(|s| s.auto.status.clone());
     assert!(status.contains("3 parts"), "{status}");
-    rig.tab("Convey");
+    rig.tab("Cuts & Subtitles");
     rig.shot("auto-done");
     let shown = rig.app.with_state(|s| s.mode);
     assert_eq!(shown, AppMode::Auto);
 
     // What was opened before is one click away.
     rig.tab("Clip");
-    rig.click("Close source");
+    rig.click("Close video");
     rig.pump(Duration::from_millis(200));
-    let paste = rig.find("Paste link and validate", AccessibleRole::Button);
+    let paste = rig.find("Paste a link and open it", AccessibleRole::Button);
     rig.event(slint::platform::WindowEvent::PointerMoved {
         position: rig.middle(&paste),
     });
@@ -316,4 +319,66 @@ fn local_files_are_clipped_made_vertical_and_cut() {
     for gone in ["window", "recent", "terminal", "My stream", "1111"] {
         assert!(!saved.contains(gone), "{gone} was kept: {saved}");
     }
+}
+
+/// The pictures along the Clip Range, taken by the real reader.
+fn look_along(rig: &Rig) {
+    let known = |s: &AppState| s.look.active && s.look.picture.is_some();
+    let (start, end) = (
+        rig.middle(&rig.find("Clip start", AccessibleRole::Slider)),
+        rig.middle(&rig.find("Clip end", AccessibleRole::Slider)),
+    );
+    let between = |t: f32| slint::LogicalPosition::new(start.x + (end.x - start.x) * t, start.y);
+    let chosen = rig.app.with_state(|s| s.selection);
+    let position = rig.app.with_state(|s| s.playback.position);
+    let ui = rig.app.window().global::<UiState>();
+
+    rig.event(WindowEvent::PointerMoved {
+        position: between(0.5),
+    });
+    rig.wait("the picture under the pointer", known);
+    assert!(ui.get_look_known());
+    let shown = ui.get_look_picture().size();
+    assert_eq!((shown.width, shown.height), (320, 180));
+    rig.shot("clip-look");
+    // Only looked at.
+    rig.app.with_state(|s| {
+        assert_eq!(s.selection, chosen);
+        // Within a frame: the player tells its frame's own time.
+        let moved = s.playback.position.as_secs_f64() - position.as_secs_f64();
+        assert!(moved.abs() < 0.02, "{moved}");
+    });
+    rig.event(WindowEvent::PointerExited);
+    assert!(rig.app.with_state(|s| !s.look.active));
+
+    // Dragged, the preview follows; let go, the player's picture is there.
+    let button = PointerEventButton::Left;
+    rig.event(WindowEvent::PointerMoved { position: end });
+    rig.event(WindowEvent::PointerPressed {
+        position: end,
+        button,
+    });
+    let before = ui.get_video_frame();
+    for t in [0.95, 0.9, 0.85, 0.8] {
+        rig.event(WindowEvent::PointerMoved {
+            position: between(t),
+        });
+        rig.pump(Duration::from_millis(60));
+    }
+    rig.wait("the preview to follow", |s| s.look.preview.is_some());
+    assert!(ui.get_video_frame() != before);
+    assert_eq!(ui.get_video_frame().size().width, 320);
+    rig.event(WindowEvent::PointerReleased {
+        position: between(0.8),
+        button,
+    });
+    let range = rig.app.with_state(|s| s.selection).unwrap();
+    rig.wait("the player's picture", |s| {
+        s.look.going_to.is_none() && s.look.preview.is_none()
+    });
+    assert!(ui.get_video_frame().size().width > 320);
+    let there = rig.app.with_state(|s| s.playback.position).as_secs_f64();
+    assert!((there - range.end().as_secs_f64()).abs() < 0.02, "{there}");
+    rig.event(WindowEvent::PointerExited);
+    rig.choose(2.0, 6.0);
 }

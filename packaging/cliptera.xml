@@ -1,0 +1,10 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<mime-info xmlns="http://www.freedesktop.org/standards/shared-mime-info">
+  <mime-type type="application/x-cliptera-project">
+    <comment>Cliptera project</comment>
+    <comment xml:lang="ar">مشروع Cliptera</comment>
+    <sub-class-of type="application/json"/>
+    <icon name="cliptera"/>
+    <glob pattern="*.cliptera"/>
+  </mime-type>
+</mime-info>

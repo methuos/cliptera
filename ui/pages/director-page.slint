@@ -1,0 +1,122 @@
+// Speaker View: finds out who speaks in a podcast, decides what
+// should be seen, and makes a short video of it.
+
+import { Theme, Metrics } from "../theme.slint";
+import { Icons } from "../components/icons.slint";
+import { Segmented } from "../components/segmented.slint";
+import { PageHeader } from "../components/page-header.slint";
+import { ButtonStyle, IconButton, ToneButton } from "../components/controls.slint";
+import { DirectorSetup } from "../components/director-setup.slint";
+import { DirectorPreview } from "../components/director-preview.slint";
+import { DirectorResults } from "../components/director-results.slint";
+import { DirectorTimeline } from "../components/director-timeline.slint";
+import { DirectorUi, DirectorCommand } from "../director-state.slint";
+
+export component DirectorPage inherits VerticalLayout {
+    callback focus-keys();
+    padding-left: 16px;
+    padding-right: 16px;
+    padding-top: 10px;
+    padding-bottom: 10px;
+    spacing: 8px;
+
+    HorizontalLayout {
+        cache-rendering-hint: true;
+        spacing: 8px;
+        PageHeader {
+            horizontal-stretch: 1;
+            min-width: 120px;
+            title: @tr("Speaker View");
+            subtitle: @tr("Turns a podcast into a short video that follows who speaks.");
+            closable: false;
+        }
+        if Metrics.spacious && DirectorUi.analyzed: VerticalLayout {
+            alignment: center;
+            Segmented {
+                accessible-label: @tr("Who decides the shots");
+                options: [@tr("Automatic"), @tr("Manual")];
+                selected: DirectorUi.by-hand ? 1 : 0;
+                enabled: !DirectorUi.analyzing && !DirectorUi.rendering;
+                activated(index) => { DirectorUi.set-by-hand(index == 1); }
+            }
+        }
+        if DirectorUi.cameras.length > 0: VerticalLayout {
+            alignment: center;
+            IconButton {
+                icon: Icons.close;
+                label: @tr("Close this recording");
+                enabled: !DirectorUi.analyzing && !DirectorUi.rendering;
+                clicked => { DirectorUi.do(DirectorCommand.clear); }
+            }
+        }
+        VerticalLayout {
+            alignment: center;
+            if !DirectorUi.rendering: ToneButton {
+                text: @tr("Export");
+                icon: Icons.download;
+                tone: Theme.start;
+                enabled: DirectorUi.analyzed && !DirectorUi.analyzing;
+                clicked => {
+                    DirectorUi.tab = 2;
+                    DirectorUi.do(DirectorCommand.render);
+                }
+            }
+            if DirectorUi.rendering: ToneButton {
+                text: @tr("Cancel export");
+                icon: Icons.close;
+                tone: Theme.danger-strong;
+                button-style: ButtonStyle.soft;
+                clicked => { DirectorUi.do(DirectorCommand.cancel-render); }
+            }
+        }
+    }
+
+    if DirectorUi.status != "": Rectangle {
+        border-radius: Theme.radius-sm;
+        background: (DirectorUi.failed ? Theme.danger : Theme.mode-director).transparentize(0.88);
+        accessible-role: text;
+        accessible-label: DirectorUi.status;
+        VerticalLayout {
+            padding: 7px;
+            padding-left: 12px;
+            padding-right: 12px;
+            Text {
+                text: DirectorUi.status;
+                color: Theme.text;
+                font-size: Theme.font-sm;
+                horizontal-alignment: left;
+                wrap: word-wrap;
+            }
+        }
+    }
+
+    if Metrics.spacious: HorizontalLayout {
+        vertical-stretch: 1;
+        min-height: 250px;
+        spacing: 8px;
+        if DirectorUi.setup-open: DirectorSetup {
+            width: 246px;
+        }
+        DirectorPreview {
+            horizontal-stretch: 1;
+            focus-keys => { root.focus-keys(); }
+        }
+        if DirectorUi.results-open: DirectorResults {
+            width: 246px;
+            focus-keys => { root.focus-keys(); }
+        }
+    }
+
+    if !Metrics.spacious: DirectorPreview {
+        stacked: true;
+        vertical-stretch: 1;
+        min-height: 260px;
+        focus-keys => { root.focus-keys(); }
+    }
+    DirectorTimeline { focus-keys => { root.focus-keys(); } }
+    if !Metrics.spacious: DirectorSetup { stacked: true; }
+    if !Metrics.spacious: DirectorResults {
+        stacked: true;
+        focus-keys => { root.focus-keys(); }
+    }
+}

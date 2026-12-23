@@ -10,7 +10,9 @@ use crate::infrastructure::ytdlp::YtDlp;
 use crate::services::background::BoxFuture;
 use crate::services::tools::{ToolKind, ToolVerifier};
 
-const VERSION_TIMEOUT: Duration = Duration::from_secs(10);
+/// As long as when they are installed: on a slow or busy computer yt-dlp
+/// takes many seconds the first time.
+const VERSION_TIMEOUT: Duration = Duration::from_secs(30);
 
 /// Runs the tool's version command and checks the answer:
 ///

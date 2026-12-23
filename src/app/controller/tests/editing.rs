@@ -1,12 +1,13 @@
 //! Edit, through the controller.
 
 use super::*;
-use crate::app::editor::{EditAction as E, EditParam, Selected};
-use crate::domain::editor::{Aspect, Filter, Id, TextStyle};
+use crate::app::editor::{EditAction as E, EditParam, Picking, Selected};
+use crate::domain::editor::{Aspect, Copied, Filter, Id, TextStyle, TEXT_SIZE};
+use crate::domain::StudioCrop;
 use crate::services::operation::Operation;
 
 impl Harness {
-    fn edit(&mut self, action: E) -> Update {
+    pub(super) fn edit(&mut self, action: E) -> Update {
         self.controller.dispatch(Action::Edit(action))
     }
 
@@ -21,15 +22,15 @@ impl Harness {
         }
     }
 
-    fn imported(&mut self) {
+    pub(super) fn imported(&mut self) {
         self.pump_until(|s| s.edit.importing.is_empty());
     }
 
-    fn player(&self) -> Vec<String> {
+    pub(super) fn player(&self) -> Vec<String> {
         std::mem::take(&mut *self.edit_player.0.borrow_mut())
     }
 
-    fn layer_player(&self) -> Vec<String> {
+    pub(super) fn layer_player(&self) -> Vec<String> {
         std::mem::take(&mut *self.layer_player.0.borrow_mut())
     }
 
@@ -38,13 +39,13 @@ impl Harness {
             .dispatch(Action::Service(ServiceEvent::EditPlayback(event)))
     }
 
-    fn position(&mut self, millis: u64) -> Update {
+    pub(super) fn position(&mut self, millis: u64) -> Update {
         self.at(PlaybackEvent::Position(Timecode::from_millis(millis)))
     }
 }
 
 /// In Edit with one 10 s video on the timeline.
-fn editing(dir: &tempfile::TempDir) -> Harness {
+pub(super) fn editing(dir: &tempfile::TempDir) -> Harness {
     let mut h = Harness::new(vec!["ffprobe", "ffmpeg"], Ok(bare_media("x.mp4", 1_000)));
     h.settle_tools(2);
     h.controller.dispatch(Action::SetMode(AppMode::Edit));
@@ -336,7 +337,7 @@ fn editing_leaves_the_open_source_and_a_live_stream_alone() {
 }
 
 #[test]
-fn texts_are_typed_placed_and_styled_as_single_undo_steps() {
+fn a_text_box_is_typed_in_sized_and_styled_with_single_undo_steps() {
     let dir = tempfile::tempdir().unwrap();
     let mut h = editing(&dir);
     let steps = h.controller.state.edit.undo.len();
@@ -344,43 +345,219 @@ fn texts_are_typed_placed_and_styled_as_single_undo_steps() {
     let Selected::Text(id) = h.controller.state.edit.selected else {
         panic!("the new text is selected");
     };
-    for text in ["H", "Hi", "Hi\n there"] {
-        h.edit(E::SetText(text.into()));
+    // Typed in at once, in its box on the picture, in a few lines.
+    assert_eq!(h.controller.state.edit.typing, Some(id));
+    for text in ["H", "Hi", "Hi\n there\u{7}"] {
+        h.edit(E::TypeText(id, text.into()));
     }
     let text = |h: &Harness| h.controller.state.edit.project.text(id).cloned();
-    assert_eq!(text(&h).unwrap().text, "Hi there");
-    assert_eq!(h.controller.state.edit.undo.len(), steps + 2);
+    assert_eq!(text(&h).unwrap().text, "Hi\n there");
+    // Adding it and typing in it are one step.
+    assert_eq!(h.controller.state.edit.undo.len(), steps + 1);
+    // Its look, place and size change while it is typed in.
+    h.edit(E::SetTextStyle(TextStyle::Box));
     h.edit(E::MoveText(id, 2.0, f64::NAN));
     h.edit(E::MoveText(id, 2.0, 0.25));
+    h.edit(E::SizeText(id, 0.5, 0.5, f64::INFINITY));
+    h.edit(E::SizeText(id, 0.4, 0.25, 9.0));
     h.edit(E::TimeText(id, 2.0, 1.0));
     h.edit(E::SetTextColor(99));
-    h.edit(E::SetTextStyle(TextStyle::Box));
-    h.edit(E::Set(EditParam::TextSize, 9.0));
+    assert_eq!(h.controller.state.edit.typing, Some(id));
     let shown = text(&h).unwrap();
-    assert_eq!((shown.x, shown.y, shown.size), (1.0, 0.25, 0.25));
+    assert_eq!((shown.x, shown.y, shown.size), (0.4, 0.25, TEXT_SIZE.1));
     assert!(shown.end > shown.start && shown.start == 2.0);
     // Past the last colour: the last.
     assert_eq!(
         shown.color,
         *crate::domain::editor::TEXT_COLORS.last().unwrap()
     );
-    // The text keys trim the selected text to the playhead.
+    // Anything else ends the typing; the text keys trim the selected text
+    // to the playhead.
     h.edit(E::TimeText(id, 2.0, 8.0));
     h.edit(E::Seek(3.0));
+    assert_eq!(h.controller.state.edit.typing, None);
     h.edit(E::TrimToPlayhead(true));
     h.edit(E::Seek(6.0));
     h.edit(E::TrimToPlayhead(false));
     let shown = text(&h).unwrap();
     assert_eq!((shown.start, shown.end), (3.0, 6.0));
-    // Typing is undone at once, and the field is told to show it.
-    let revision = h.controller.state.edit.text_revision;
-    while text(&h).is_some_and(|t| t.text != "Your text") {
+    // Undone step by step, the typing with the adding.
+    while h.controller.state.edit.undo.len() > steps + 1 {
         h.edit(E::Undo);
     }
-    assert!(h.controller.state.edit.text_revision > revision);
+    assert_eq!(text(&h).unwrap().text, "Hi\n there");
     h.edit(E::Undo);
     assert_eq!(text(&h), None);
     assert_eq!(h.controller.state.edit.selected, Selected::Nothing);
+    assert_eq!(h.controller.state.edit.undo.len(), steps);
+}
+
+#[test]
+fn a_text_box_left_empty_goes() {
+    let dir = tempfile::tempdir().unwrap();
+    let mut h = editing(&dir);
+    let steps = h.controller.state.edit.undo.len();
+    let texts = |h: &Harness| h.controller.state.edit.project.timeline.texts.clone();
+    // Added and left at once, or typed in and emptied: as if never added.
+    h.edit(E::AddText);
+    h.edit(E::StopTyping);
+    assert!(texts(&h).is_empty());
+    h.edit(E::AddText);
+    let Selected::Text(id) = h.controller.state.edit.selected else {
+        panic!("the new text is selected");
+    };
+    h.edit(E::TypeText(id, "a".into()));
+    h.edit(E::TypeText(id, " ".into()));
+    h.edit(E::Seek(1.0));
+    assert!(texts(&h).is_empty());
+    assert_eq!(h.controller.state.edit.undo.len(), steps);
+    assert_eq!(h.controller.state.edit.selected, Selected::Nothing);
+
+    // Typed in again later and emptied: undo brings its words back.
+    h.edit(E::AddText);
+    let Selected::Text(id) = h.controller.state.edit.selected else {
+        panic!("the new text is selected");
+    };
+    h.edit(E::TypeText(id, "Sale".into()));
+    h.edit(E::Select(Selected::Nothing));
+    h.edit(E::StartTyping(id));
+    assert_eq!(h.controller.state.edit.typing, Some(id));
+    h.edit(E::TypeText(id, String::new()));
+    h.edit(E::StopTyping);
+    assert!(texts(&h).is_empty());
+    h.edit(E::Undo);
+    assert_eq!(texts(&h)[0].text, "Sale");
+    assert_eq!(h.controller.state.edit.typing, None);
+}
+
+#[test]
+fn a_blur_is_placed_sized_timed_copied_and_pasted() {
+    let dir = tempfile::tempdir().unwrap();
+    let mut h = editing(&dir);
+    h.edit(E::Seek(2.0));
+    h.edit(E::AddBlur);
+    let Selected::Blur(id) = h.controller.state.edit.selected else {
+        panic!("the new blur is selected");
+    };
+    let blur = |h: &Harness, id| h.controller.state.edit.project.blur(id).cloned();
+    let first = blur(&h, id).unwrap();
+    assert_eq!(
+        (first.start, first.end, first.x, first.y),
+        (2.0, 7.0, 0.5, 0.5)
+    );
+    // Kept on the picture as it is moved and resized by its corners.
+    h.edit(E::PlaceBlur(id, 0.1, 0.9, 0.5, f64::NAN));
+    h.edit(E::PlaceBlur(id, 0.1, 0.9, 0.5, 2.0));
+    let placed = blur(&h, id).unwrap();
+    assert_eq!(
+        (placed.x, placed.y, placed.width, placed.height),
+        (0.25, 0.5, 0.5, 1.0)
+    );
+    h.edit(E::Set(EditParam::BlurStrength, 3.0));
+    h.edit(E::TimeBlur(id, 1.0, 4.0));
+    let timed = blur(&h, id).unwrap();
+    assert_eq!((timed.strength, timed.start, timed.end), (1.0, 1.0, 4.0));
+
+    // Pasted where it is wanted at the playhead, as large and as long.
+    h.edit(E::Copy);
+    h.edit(E::Seek(5.0));
+    h.edit(E::Paste(Some((0.7, 0.3))));
+    let Selected::Blur(copy) = h.controller.state.edit.selected else {
+        panic!("the copy is selected");
+    };
+    assert_ne!(copy, id);
+    let pasted = blur(&h, copy).unwrap();
+    assert_eq!(
+        (pasted.start, pasted.end, pasted.x, pasted.y),
+        (5.0, 8.0, 0.7, 0.5)
+    );
+    assert_eq!(
+        (pasted.width, pasted.height, pasted.strength),
+        (0.5, 1.0, 1.0)
+    );
+    // Gone and back; exported after the hook like the texts.
+    h.edit(E::Delete);
+    assert!(blur(&h, copy).is_none());
+    h.edit(E::Undo);
+    assert!(blur(&h, copy).is_some());
+    h.edit(E::TrimToPlayhead(true));
+    assert_eq!(h.controller.state.edit.project.exported().blurs.len(), 2);
+}
+
+#[test]
+fn a_text_is_copied_and_pasted_as_large_beside_itself() {
+    let dir = tempfile::tempdir().unwrap();
+    let mut h = editing(&dir);
+    h.edit(E::AddText);
+    let Selected::Text(id) = h.controller.state.edit.selected else {
+        panic!("the new text is selected");
+    };
+    h.edit(E::TypeText(id, "Hello".into()));
+    h.edit(E::SizeText(id, 0.3, 0.3, 0.2));
+    // Typing ends first.
+    h.edit(E::Copy);
+    assert_eq!(h.controller.state.edit.typing, None);
+    h.edit(E::Paste(None));
+    let texts = &h.controller.state.edit.project.timeline.texts;
+    assert_eq!(texts.len(), 2);
+    let (a, b) = (&texts[0], &texts[1]);
+    assert_eq!((b.text.as_str(), b.size, b.style), ("Hello", 0.2, a.style));
+    assert!((b.x - 0.34).abs() < 1e-9 && (b.y - 0.34).abs() < 1e-9);
+    assert_eq!(h.controller.state.edit.selected, Selected::Text(b.id));
+}
+
+#[test]
+fn a_clip_is_cut_copied_and_pasted_after_the_selected_one_with_its_look() {
+    let dir = tempfile::tempdir().unwrap();
+    let mut h = editing(&dir);
+    let cuts = |h: &Harness| -> Vec<(f64, f64, f64)> {
+        let clips = &h.controller.state.edit.project.timeline.clips;
+        clips.iter().map(|c| (c.start, c.end, c.speed)).collect()
+    };
+    h.edit(E::Seek(4.0));
+    h.edit(E::Split);
+    let ids: Vec<_> = h
+        .controller
+        .state
+        .edit
+        .project
+        .timeline
+        .clips
+        .iter()
+        .map(|c| c.id)
+        .collect();
+    // The first, made twice as fast, copied and pasted after itself.
+    h.edit(E::Select(Selected::Clip(ids[0])));
+    h.edit(E::Set(EditParam::Speed, 2.0));
+    h.edit(E::Copy);
+    assert!(matches!(
+        h.controller.state.edit.copied,
+        Some(Copied::Clip(_))
+    ));
+    h.edit(E::Paste(None));
+    assert_eq!(
+        cuts(&h),
+        [(0.0, 4.0, 2.0), (0.0, 4.0, 2.0), (4.0, 10.0, 1.0)]
+    );
+    let pasted = h.controller.state.edit.project.timeline.clips[1].id;
+    assert!(!ids.contains(&pasted));
+    assert_eq!(h.controller.state.edit.selected, Selected::Clip(pasted));
+    // Cut: copied, then gone; pasted after the last, it is at the end.
+    h.edit(E::Cut);
+    assert_eq!(cuts(&h), [(0.0, 4.0, 2.0), (4.0, 10.0, 1.0)]);
+    h.edit(E::Select(Selected::Clip(ids[1])));
+    h.edit(E::Paste(None));
+    assert_eq!(
+        cuts(&h),
+        [(0.0, 4.0, 2.0), (4.0, 10.0, 1.0), (0.0, 4.0, 2.0)]
+    );
+    // One step each for undo.
+    h.edit(E::Undo);
+    h.edit(E::Undo);
+    assert_eq!(
+        cuts(&h),
+        [(0.0, 4.0, 2.0), (0.0, 4.0, 2.0), (4.0, 10.0, 1.0)]
+    );
 }
 
 #[test]
@@ -575,7 +752,7 @@ fn a_file_deleted_while_editing_stops_the_preview_and_says_so() {
     h.edit(E::Export);
     let edit = &h.controller.state.edit;
     assert!(
-        edit.export.is_none() && edit.status.contains("a.mp4 was deleted"),
+        edit.export.is_none() && edit.status.contains("a.mp4 is missing"),
         "{}",
         edit.status
     );
@@ -672,6 +849,7 @@ fn moments_picked_under_the_video_become_its_hook() {
     };
     h.edit(E::AddText);
     let text = h.controller.state.edit.project.timeline.texts[0].id;
+    h.edit(E::TypeText(text, "Watch".into()));
     h.edit(E::TimeText(text, 7.0, 9.0));
     let video = h.controller.state.edit.project.timeline.clips.clone();
 
@@ -789,11 +967,117 @@ fn moments_picked_under_the_video_become_its_hook() {
     let sent = h.player();
     assert!(
         sent.iter()
-            .any(|c| c.starts_with("filter") && c.contains("1280:720")),
+            .any(|c| c.starts_with("filter") && c.contains("scale=960:540")),
         "{sent:?}"
     );
     h.edit(E::ToggleFullScreen);
     assert!(!h.controller.state.edit.full_screen);
+}
+
+#[test]
+fn the_hooks_row_shows_only_while_it_is_used() {
+    let dir = tempfile::tempdir().unwrap();
+    let mut h = editing(&dir);
+    let shown = |h: &Harness| h.controller.state.edit.hook_shown();
+    let hook = |h: &Harness| h.controller.state.edit.project.timeline.hook.len();
+    assert!(!shown(&h));
+    // The Hook button opens the empty row, and closes it. Neither is a
+    // change to undo.
+    let undo = h.controller.state.edit.undo.len();
+    h.edit(E::Hook);
+    assert!(shown(&h));
+    h.edit(E::Hook);
+    assert!(!shown(&h));
+    assert_eq!(h.controller.state.edit.undo.len(), undo);
+    // Undone, a pick can be made again.
+    h.edit(E::Hook);
+    h.edit(E::AddToHook(1.0, 2.0));
+    h.edit(E::Undo);
+    assert!(shown(&h) && hook(&h) == 0);
+    // With something picked the row stays: the button plays the hook, or
+    // says what is missing.
+    h.edit(E::AddToHook(1.0, 2.0));
+    h.edit(E::Hook);
+    assert!(shown(&h));
+    assert_eq!(
+        h.controller.state.edit.status,
+        "Drag a moment to the start of the Hook row to play it first"
+    );
+    let first = h.controller.state.edit.project.timeline.hook[0].id;
+    h.edit(E::PlaceMoment(first, 0.0, 1.0));
+    h.edit(E::Hook);
+    assert_eq!(h.controller.state.edit.hook_playing, Some(0));
+    // Its last moment deleted, the row goes; undone, both are back.
+    h.edit(E::Select(Selected::Moment(first)));
+    h.edit(E::Delete);
+    assert!(!shown(&h));
+    h.edit(E::Undo);
+    assert!(shown(&h) && hook(&h) == 1);
+    // All of it deleted at once, in one step.
+    h.edit(E::AddToHook(3.0, 4.0));
+    h.edit(E::DeleteHook);
+    assert!(!shown(&h) && hook(&h) == 0);
+    assert_eq!(h.controller.state.edit.selected, Selected::Nothing);
+    h.edit(E::Undo);
+    assert!(shown(&h) && hook(&h) == 2);
+    h.edit(E::ClearTimeline);
+    assert!(!shown(&h));
+}
+
+#[test]
+fn a_clips_effects_are_selected_changed_and_deleted_without_the_clip() {
+    let dir = tempfile::tempdir().unwrap();
+    let mut h = editing(&dir);
+    let clip = |h: &Harness| h.controller.state.edit.project.timeline.clips[0].clone();
+    let selected = |h: &Harness| h.controller.state.edit.selected;
+    let plain = clip(&h);
+    let id = plain.id;
+    assert!(!plain.has_effects());
+    h.edit(E::Select(Selected::Clip(id)));
+    h.edit(E::SetFilter(Filter::Warm));
+    h.edit(E::Set(EditParam::Speed, 2.0));
+    assert!(clip(&h).has_effects());
+    assert_eq!(selected(&h), Selected::Clip(id));
+
+    // Selected by themselves, they can be changed like with the clip, and
+    // the playhead shows them.
+    let end = h.controller.state.edit.project.timeline.length();
+    h.edit(E::Seek(end));
+    h.edit(E::Select(Selected::Effects(id)));
+    assert_eq!(h.controller.state.edit.position, 0.0);
+    h.edit(E::Flip);
+    assert!(clip(&h).flip);
+    assert_eq!(selected(&h), Selected::Effects(id));
+    // The clip is neither copied, cut nor moved by them.
+    let clips = h.controller.state.edit.project.timeline.clips.len();
+    for action in [E::Copy, E::Cut, E::Duplicate, E::Nudge(true)] {
+        h.edit(action);
+    }
+    assert_eq!(h.controller.state.edit.project.timeline.clips.len(), clips);
+    assert_eq!(clip(&h).id, id);
+
+    // Deleted, the clip stays as it was cut, on the same picture; one step.
+    h.edit(E::Seek(1.0));
+    let before = clip(&h);
+    h.edit(E::Delete);
+    assert_eq!(clip(&h), plain);
+    assert_eq!(selected(&h), Selected::Nothing);
+    assert!((h.controller.state.edit.position - 2.0).abs() < 1e-6);
+    h.edit(E::Undo);
+    assert_eq!(clip(&h), before);
+
+    // The last one switched off by hand leaves its clip selected; undone
+    // while selected, nothing is.
+    h.edit(E::Select(Selected::Effects(id)));
+    h.edit(E::SetFilter(Filter::None));
+    h.edit(E::Flip);
+    assert_eq!(selected(&h), Selected::Effects(id));
+    h.edit(E::Set(EditParam::Speed, 1.0));
+    assert_eq!(selected(&h), Selected::Clip(id));
+    h.edit(E::Set(EditParam::Volume, 0.0));
+    h.edit(E::Select(Selected::Effects(id)));
+    h.edit(E::Undo);
+    assert_eq!(selected(&h), Selected::Nothing);
 }
 
 #[test]
@@ -832,7 +1116,7 @@ fn pictures_and_videos_go_on_top_and_a_video_on_top_follows_the_playhead() {
     assert_eq!(moved(&h), (0.8, 0.2, 0.25));
     h.edit(E::ArrangeLayer(true));
     assert_eq!(moved(&h), (0.5, 0.5, 1.0));
-    h.edit(E::Set(EditParam::LayerSize, 0.3));
+    h.edit(E::MoveLayer(logo.id, 0.5, 0.5, 0.3));
     h.edit(E::Set(EditParam::LayerOpacity, 0.5));
     assert_eq!(moved(&h).2, 0.3);
     assert_eq!(
@@ -895,4 +1179,117 @@ fn pictures_and_videos_go_on_top_and_a_video_on_top_follows_the_playhead() {
     assert!(h.controller.state.edit.is_used(pip_asset));
     h.edit(E::ClearTimeline);
     assert!(h.controller.state.edit.project.timeline.layers.is_empty());
+}
+
+#[test]
+fn an_opened_file_is_put_on_the_timeline_and_shown() {
+    let dir = tempfile::tempdir().unwrap();
+    let mut h = editing(&dir);
+    h.edit(E::OpenFiles(vec![
+        video_file(&dir, "b.mp4"),
+        video_file(&dir, "c.mp4"),
+    ]));
+    h.imported();
+    let edit = &h.controller.state.edit;
+    let names: Vec<&str> = edit
+        .project
+        .timeline
+        .clips
+        .iter()
+        .map(|c| edit.project.asset(c.asset).unwrap().name.as_str())
+        .collect();
+    assert_eq!(names, ["a.mp4", "b.mp4", "c.mp4"]);
+    assert_eq!(edit.position, 10.0, "at the first one opened");
+    assert!(!edit.show_new);
+    // Only once: what is added later leaves the playhead alone.
+    h.edit(E::Seek(1.0));
+    h.edit(E::Place(1));
+    assert_eq!(h.controller.state.edit.position, 1.0);
+}
+
+#[test]
+fn a_part_is_cut_out_changed_and_saved_by_itself() {
+    let dir = tempfile::tempdir().unwrap();
+    let mut h = editing(&dir);
+    let webcam = StudioCrop::new(0.1, 0.1, 0.3, 0.3);
+    assert_eq!(
+        h.edit(E::CutPart(webcam)),
+        Update::Nothing,
+        "no box asked for"
+    );
+    h.edit(E::Seek(2.0));
+    h.edit(E::PickPart(false));
+    assert_eq!(h.controller.state.edit.picking, Some(Picking::New));
+    assert!(h.controller.state.edit.sheet.is_some());
+    assert_eq!(h.edit(E::TogglePlay), Update::Nothing);
+    h.edit(E::CutPart(webcam));
+    let edit = &h.controller.state.edit;
+    assert_eq!(edit.picking, None);
+    let Selected::Layer(id) = edit.selected else {
+        panic!("{:?}", edit.selected);
+    };
+    assert_eq!(edit.project.layer(id).unwrap().part.unwrap().crop, webcam);
+    assert!(edit.status.starts_with("Cut out"), "{}", edit.status);
+    assert!(h.layer_player().is_empty(), "it needs no player of its own");
+
+    // Another box for it, then done; undo brings the first one back.
+    h.edit(E::PickPart(true));
+    assert_eq!(h.controller.state.edit.picking, Some(Picking::Change(id)));
+    let other = StudioCrop::new(0.5, 0.5, 0.2, 0.2);
+    h.edit(E::CutPart(other));
+    h.edit(E::StopPicking);
+    let crop = |h: &Harness| {
+        let layer = h.controller.state.edit.project.layer(id).unwrap();
+        layer.part.unwrap().crop
+    };
+    assert_eq!(crop(&h), other);
+    h.edit(E::Undo);
+    assert_eq!(crop(&h), webcam);
+
+    h.edit(E::SavePart);
+    h.pump_until(|s| s.edit.export.is_none());
+    let saved = h.controller.state.edit.saved_output().unwrap();
+    assert_eq!(saved, dir.path().join("a_part.mp4"));
+
+    // Deleted while its box is drawn: there is nothing to draw it for.
+    h.edit(E::PickPart(true));
+    h.edit(E::Delete);
+    assert_eq!(h.controller.state.edit.picking, None);
+    assert_eq!(h.controller.state.edit.sheet, None);
+}
+
+#[test]
+fn a_selected_text_is_shown_where_it_plays() {
+    let dir = tempfile::tempdir().unwrap();
+    let mut h = editing(&dir);
+    h.edit(E::AddText);
+    let id = h.controller.state().edit.project.timeline.texts[0].id;
+    h.edit(E::TypeText(id, "Hi".into()));
+    h.edit(E::StopTyping);
+    h.edit(E::TimeText(id, 4.0, 6.0));
+    h.edit(E::Select(Selected::Nothing));
+    h.edit(E::Seek(1.0));
+    let undo = h.controller.state().edit.undo.len();
+    h.edit(E::Select(Selected::Text(id)));
+    let edit = &h.controller.state().edit;
+    assert!((edit.position - 4.01).abs() < 1e-9, "{}", edit.position);
+    let text = edit.project.text(id).unwrap();
+    assert_eq!((text.start, text.end), (4.0, 6.0), "its timing stays");
+    assert_eq!(edit.undo.len(), undo, "nothing to undo");
+    // Where it shows already the playhead stays.
+    h.edit(E::Seek(5.5));
+    h.edit(E::Select(Selected::Text(id)));
+    assert_eq!(h.controller.state().edit.position, 5.5);
+    // So do blurs; a clip, always on the timeline, never moves it.
+    h.edit(E::AddBlur);
+    let Selected::Blur(blur) = h.controller.state().edit.selected else {
+        panic!("the blur is selected");
+    };
+    h.edit(E::TimeBlur(blur, 7.0, 8.0));
+    h.edit(E::Seek(0.0));
+    let clip = h.controller.state().edit.project.timeline.clips[0].id;
+    h.edit(E::Select(Selected::Clip(clip)));
+    assert_eq!(h.controller.state().edit.position, 0.0);
+    h.edit(E::Select(Selected::Blur(blur)));
+    assert!((h.controller.state().edit.position - 7.01).abs() < 1e-9);
 }

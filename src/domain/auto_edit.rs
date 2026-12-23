@@ -1,4 +1,4 @@
-//! Convey: which parts of a video are quiet, what remains once they are
+//! Cuts & Subtitles: which parts of a video are quiet, what remains once they are
 //! removed, and where the transcribed words land afterwards. Pure arithmetic
 //! on seconds.
 
@@ -316,30 +316,42 @@ pub fn length(spans: &[Span]) -> f64 {
 /// word next to a cut moves to the nearest kept part; one far from any sound
 /// was imagined by the transcriber and is dropped.
 pub fn place(words: &[Word], kept: &[Span]) -> Vec<Word> {
-    words
+    // Where each part begins in the edited video.
+    let mut length = 0.0;
+    let begins: Vec<f64> = kept
         .iter()
-        .filter_map(|word| {
-            let mut before = 0.0;
-            let mut best: Option<(f64, Word)> = None;
-            for (from, to) in kept {
-                // Positive: seconds shared. Negative: seconds apart.
-                let shared = word.end.min(*to) - word.start.max(*from);
-                if best.as_ref().is_none_or(|(most, _)| shared > *most) {
-                    // Inside the part, so it is shown before the cut.
-                    let start = word.start.clamp(*from, (to - 0.2).max(*from));
-                    let placed = Word {
-                        text: word.text.clone(),
-                        start: before + start - from,
-                        end: before + word.end.clamp(start, *to) - from,
-                    };
-                    best = Some((shared, placed));
-                }
-                before += to - from;
-            }
-            best.filter(|(shared, _)| *shared > -WORD_DRIFT)
-                .map(|(_, placed)| placed)
+        .map(|(from, to)| {
+            let begins = length;
+            length += to - from;
+            begins
         })
-        .collect()
+        .collect();
+    let placed = |word: &Word| {
+        // The parts are in order: of those before the word the last is the
+        // nearest, and of those after it the first.
+        let near = kept.partition_point(|(_, to)| *to <= word.start);
+        let mut best: Option<(f64, usize)> = None;
+        for (i, (from, to)) in kept.iter().enumerate().skip(near.saturating_sub(1)) {
+            // Positive: seconds shared. Negative: seconds apart.
+            let shared = word.end.min(*to) - word.start.max(*from);
+            if best.is_none_or(|(most, _)| shared > most) {
+                best = Some((shared, i));
+            }
+            if *from >= word.end {
+                break;
+            }
+        }
+        let (_, i) = best.filter(|(shared, _)| *shared > -WORD_DRIFT)?;
+        let (from, to) = kept[i];
+        // Inside the part, so it is shown before the cut.
+        let start = word.start.clamp(from, (to - 0.2).max(from));
+        Some(Word {
+            text: word.text.clone(),
+            start: begins[i] + start - from,
+            end: begins[i] + word.end.clamp(start, to) - from,
+        })
+    };
+    words.iter().filter_map(placed).collect()
 }
 
 #[cfg(test)]
@@ -556,6 +568,44 @@ mod tests {
         }];
         assert_eq!(words_within(&words, (0.0, 10.0)).len(), 1);
         assert!(words_within(&words, (10.0, 20.0)).is_empty());
+    }
+
+    #[test]
+    fn a_word_goes_to_the_part_nearest_to_it() {
+        // As found by looking at every part of the video.
+        let nearest = |word: &Word, kept: &[Span]| {
+            let shared = |(from, to): &Span| word.end.min(*to) - word.start.max(*from);
+            let most = kept.iter().map(shared).fold(f64::MIN, f64::max);
+            let part = kept.iter().position(|span| shared(span) == most)?;
+            (most > -WORD_DRIFT).then_some(part)
+        };
+        let kept: Vec<Span> = (0..40)
+            .map(|i| f64::from(i) * 3.0 + f64::from(i % 5) * 0.2)
+            .map(|from| (from, from + 1.0 + from % 1.5))
+            .collect();
+        for i in 0..1_300 {
+            let start = f64::from(i) * 0.1;
+            for long in [0.0, 0.3, 4.0] {
+                let word = Word {
+                    text: "a".into(),
+                    start,
+                    end: start + long,
+                };
+                let part = nearest(&word, &kept);
+                let placed = place(std::slice::from_ref(&word), &kept);
+                assert_eq!(placed.len(), usize::from(part.is_some()), "{word:?}");
+                if let (Some(part), Some(placed)) = (part, placed.first()) {
+                    let begins = length(&kept[..part]);
+                    let ends = begins + (kept[part].1 - kept[part].0);
+                    let inside = begins - 1e-9..=ends + 1e-9;
+                    assert!(
+                        inside.contains(&placed.start) && inside.contains(&placed.end),
+                        "{word:?} {placed:?} {part}"
+                    );
+                }
+            }
+        }
+        assert!(place(&[], &kept).is_empty());
     }
 
     #[test]

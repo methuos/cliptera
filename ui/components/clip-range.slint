@@ -6,7 +6,7 @@ import { Theme, Metrics } from "../theme.slint";
 import { UiState } from "../state.slint";
 import { Icons } from "icons.slint";
 import { Tip } from "tip.slint";
-import { ButtonStyle, IconButton, InputField, ToneButton } from "controls.slint";
+import { ButtonStyle, IconButton, InputField, RunningTime, ToneButton } from "controls.slint";
 
 component Handle inherits Rectangle {
     in property <color> tone;
@@ -87,7 +87,7 @@ component TimeField inherits InputField {
     width: 140px;
     mono: true;
     digits: true;
-    longest: UiState.timeline.now;
+    longest: UiState.range.now;
     accessible-role: text-input;
 
     // Typed in, and not taken yet.
@@ -190,7 +190,7 @@ component StartEdge inherits LiveEdge {
     label: @tr("START");
     field-label: @tr("Start time");
     placeholder: "00:00:00.000";
-    value: UiState.timeline.start;
+    value: UiState.range.start;
     tone: Theme.range-start;
     earlier-label: @tr("Start a tenth of a second earlier");
     later-label: @tr("Start a tenth of a second later");
@@ -203,8 +203,8 @@ component EndEdge inherits LiveEdge {
     label: @tr("END");
     field-label: @tr("End time");
     // Up to now, which goes on.
-    placeholder: UiState.timeline.now;
-    value: UiState.timeline.end;
+    placeholder: UiState.range.now;
+    value: UiState.range.end;
     tone: Theme.range-end;
     earlier-label: @tr("End a tenth of a second earlier");
     later-label: @tr("End a tenth of a second later");
@@ -251,284 +251,355 @@ export component ClipRange inherits Rectangle {
     // A live stream has no part chosen until its start is.
     property <bool> lit: self.active && (!UiState.timeline.live || UiState.timeline.has-selection);
 
-    background: Theme.card;
-    border-radius: Theme.radius;
-    border-width: 1px;
-    border-color: Theme.border;
-    height: layout.preferred-height;
+    height: card.height;
 
-    // Two short rows: what it is with its buttons and length, then the
-    // track between the start and the end.
-    layout := VerticalLayout {
-        padding-left: 14px;
-        padding-right: 14px;
-        padding-top: 8px;
-        padding-bottom: 8px;
-        spacing: 4px;
+    // The range itself is drawn once and kept, not with every frame of the
+    // video above it. What follows the pointer is drawn over it.
+    card := Rectangle {
+        cache-rendering-hint: true;
+        height: layout.preferred-height;
+        background: Theme.card;
+        border-radius: Theme.radius;
+        border-width: 1px;
+        border-color: Theme.border;
 
-        HorizontalLayout {
-            spacing: 10px;
-            height: 28px;
-
-            Text {
-                text: @tr("Clip Range");
-                color: Theme.text;
-                font-size: Theme.font;
-                font-weight: 700;
-                vertical-alignment: center;
-            }
-            Text {
-                text: UiState.timeline.note != "" ? UiState.timeline.note
-                    : @tr("Click to see any moment. Drag the handles, or press I and O, to choose the clip");
-                color: Theme.text-faint;
-                font-size: Theme.font-xs;
-                vertical-alignment: center;
-                horizontal-stretch: 1;
-                min-width: 0px;
-                overflow: elide;
-            }
-            // Live, the newest is what is gone back to; P plays the part chosen.
-            if UiState.timeline.live: RangeTool {
-                icon: Icons.to-live;
-                text: @tr("Go to live");
-                enabled: UiState.playback.loaded;
-                clicked => {
-                    UiState.go-to-live();
-                    root.focus-keys();
-                }
-            }
-            if !UiState.timeline.live: RangeTool {
-                icon: Icons.play;
-                text: @tr("Play clip");
-                key: "P";
-                enabled: UiState.timeline.has-selection && UiState.playback.loaded;
-                clicked => { UiState.play-selection(); }
-            }
-            Text {
-                text: UiState.timeline.duration;
-                color: root.active ? Theme.text : Theme.text-faint;
-                font-size: Theme.font-lg;
-                font-weight: 700;
-                font-family: Theme.mono-family;
-                vertical-alignment: center;
-                accessible-label: @tr("Duration");
-            }
-        }
-
-        HorizontalLayout {
-            spacing: 8px;
-
-            if !UiState.timeline.live: LegendItem {
-                horizontal-stretch: 0;
-                label: @tr("START");
-                time: UiState.timeline.start;
-                tone: Theme.range-start;
-            }
-
-            track-area := Rectangle {
-                height: 30px;
-                horizontal-stretch: 1;
-                property <length> span: self.width - 2 * root.pad;
-                property <length> start-x: root.pad + span * UiState.timeline.start-fraction;
-                property <length> end-x: root.pad + span * UiState.timeline.end-fraction;
-                property <float> mark: root.dragging == 3 ? drag.fraction : UiState.timeline.playhead;
-
-                for i in 41: Rectangle {
-                    x: root.pad + track-area.span * i / 40 - 0.5px;
-                    width: 1px;
-                    height: mod(i, 10) == 0 ? 22px : mod(i, 5) == 0 ? 15px : 9px;
-                    y: (track-area.height - self.height) / 2;
-                    background: Theme.border-strong.transparentize(mod(i, 10) == 0 ? 0 : 0.35);
-                }
-
-                Rectangle {
-                    x: root.pad;
-                    y: (track-area.height - self.height) / 2;
-                    width: track-area.span;
-                    height: 8px;
-                    border-radius: 4px;
-                    background: Theme.track;
-                    border-width: 1px;
-                    border-color: Theme.border;
-                }
-
-                Rectangle {
-                    x: track-area.start-x;
-                    y: (track-area.height - self.height) / 2;
-                    width: max(0px, track-area.end-x - track-area.start-x);
-                    height: 8px;
-                    border-radius: 4px;
-                    background: @linear-gradient(
-                        90deg,
-                        Theme.range-start 0%,
-                        Theme.range-mid 50%,
-                        Theme.range-end 100%
-                    );
-                    opacity: root.lit ? 1.0 : 0.25;
-                }
-
-                // Where the picture is, or is being taken.
-                if track-area.mark >= 0: Rectangle {
-                    x: root.pad + track-area.span * track-area.mark - 5px;
-                    width: 10px;
-                    height: parent.height;
-                    Rectangle {
-                        width: 2px;
-                        height: parent.height - 2px;
-                        y: 1px;
-                        background: Theme.text;
-                    }
-                    Rectangle {
-                        y: 0px;
-                        width: 10px;
-                        height: 6px;
-                        border-radius: 2px;
-                        background: Theme.text;
-                    }
-                }
-
-                Handle {
-                    x: track-area.start-x - self.width / 2;
-                    y: (track-area.height - self.height) / 2;
-                    tone: Theme.range-start;
-                    active: root.active && root.dragging == 1;
-                    opacity: root.lit ? 1.0 : 0.4;
-                    accessible-role: slider;
-                    accessible-label: @tr("Clip start");
-                    accessible-value: UiState.timeline.start;
-                }
-
-                Handle {
-                    x: track-area.end-x - self.width / 2;
-                    y: (track-area.height - self.height) / 2;
-                    tone: Theme.range-end;
-                    active: root.active && root.dragging == 2;
-                    opacity: root.lit ? 1.0 : 0.4;
-                    accessible-role: slider;
-                    accessible-label: @tr("Clip end");
-                    accessible-value: UiState.timeline.end;
-                }
-
-                // Pressed, it shows that moment; only a handle that is dragged
-                // changes the clip. Wider than the track: a handle at its end
-                // is covered too.
-                drag := TouchArea {
-                    x: root.pad - 12px;
-                    width: track-area.span + 24px;
-                    height: parent.height;
-                    enabled: root.active && UiState.timeline.selectable;
-                    mouse-cursor: !self.enabled ? default
-                        : root.dragging == 1 || root.dragging == 2 || (root.dragging == 0 && self.handle != 0) ? ew-resize
-                        : pointer;
-
-                    property <length> along: self.mouse-x + self.x;
-                    property <length> from-start: abs(self.along - track-area.start-x);
-                    property <length> from-end: abs(self.along - track-area.end-x);
-                    // The handle under the pointer.
-                    property <int> handle: min(self.from-start, self.from-end) > 12px ? 0
-                        : self.from-start <= self.from-end ? 1 : 2;
-                    // A handle is held where it was taken: it doesn't jump.
-                    property <length> held-at;
-                    property <length> pressed-along;
-                    property <bool> dragged: false;
-                    property <float> fraction: clamp((self.along - self.held-at - root.pad) / max(track-area.span, 1px), 0, 1);
-
-                    function move-handle() {
-                        if (root.dragging == 1) {
-                            UiState.set-selection-start(self.fraction);
-                        } else if (root.dragging == 2) {
-                            UiState.set-selection-end(self.fraction);
-                        }
-                    }
-
-                    pointer-event(event) => {
-                        if (event.kind == PointerEventKind.cancel) {
-                            root.dragging = 0;
-                            self.held-at = 0px;
-                            return;
-                        }
-                        if (event.button != PointerEventButton.left) {
-                            return;
-                        }
-                        if (event.kind == PointerEventKind.down) {
-                            self.dragged = false;
-                            self.pressed-along = self.along;
-                            root.dragging = self.handle == 0 ? 3 : self.handle;
-                            self.held-at = root.dragging == 1 ? self.along - track-area.start-x
-                                : root.dragging == 2 ? self.along - track-area.end-x : 0px;
-                            if (root.dragging == 3) {
-                                UiState.seek-timeline(self.fraction);
-                            }
-                        } else if (event.kind == PointerEventKind.up) {
-                            if (root.dragging == 3) {
-                                if (self.dragged) {
-                                    UiState.seek-timeline(self.fraction);
-                                }
-                            } else if (root.dragging != 0 && !self.dragged) {
-                                // Pressed on a handle: the moment there.
-                                self.held-at = 0px;
-                                UiState.seek-timeline(self.fraction);
-                            } else if (root.dragging == 1) {
-                                // The picture at the new start or end.
-                                UiState.show-selection-start();
-                            } else if (root.dragging == 2) {
-                                UiState.show-selection-end();
-                            }
-                            root.dragging = 0;
-                            self.held-at = 0px;
-                        }
-                    }
-
-                    moved => {
-                        if (abs(self.along - self.pressed-along) >= 3px) {
-                            self.dragged = true;
-                        }
-                        if (self.dragged) {
-                            self.move-handle();
-                        }
-                    }
-                }
-
-                // The time under the pointer, or of the handle it holds.
-                if drag.enabled && (drag.has-hover || root.dragging != 0): Tip {
-                    text: UiState.timeline-time(drag.fraction);
-                    width: self.preferred-width;
-                    height: self.preferred-height;
-                    x: clamp(root.pad + track-area.span * drag.fraction - self.width / 2, 0px, parent.width - self.width);
-                    y: -self.height - 2px;
-                }
-            }
-
-            if !UiState.timeline.live: LegendItem {
-                horizontal-stretch: 0;
-                label: @tr("END");
-                time: UiState.timeline.end;
-                tone: Theme.range-end;
-                reverse: true;
-            }
-        }
-
-        if UiState.timeline.live && Metrics.broad: HorizontalLayout {
-            spacing: 10px;
-            height: 30px;
-
-            StartEdge { focus-keys => { root.focus-keys(); } }
-            Rectangle { horizontal-stretch: 1; }
-            EndEdge { focus-keys => { root.focus-keys(); } }
-        }
-        if UiState.timeline.live && !Metrics.broad: VerticalLayout {
+        // Two short rows: what it is with its buttons and length, then the
+        // track between the start and the end.
+        layout := VerticalLayout {
+            padding-left: 14px;
+            padding-right: 14px;
+            padding-top: 8px;
+            padding-bottom: 8px;
             spacing: 4px;
 
             HorizontalLayout {
-                alignment: start;
-                height: 30px;
-                StartEdge { focus-keys => { root.focus-keys(); } }
+                spacing: 10px;
+                height: 28px;
+
+                Text {
+                    text: @tr("Clip range");
+                    color: Theme.text;
+                    font-size: Theme.font;
+                    font-weight: 700;
+                    vertical-alignment: center;
+                }
+                Text {
+                    text: UiState.timeline.note != "" ? UiState.timeline.note
+                        : @tr("Click to see any moment. Drag the handles, or press I and O, to choose the clip");
+                    color: Theme.text-faint;
+                    font-size: Theme.font-xs;
+                    vertical-alignment: center;
+                    horizontal-stretch: 1;
+                    min-width: 0px;
+                    overflow: elide;
+                }
+                // Live, the newest is what is gone back to; P plays the part chosen.
+                if UiState.timeline.live: RangeTool {
+                    icon: Icons.to-live;
+                    text: @tr("Go to live");
+                    enabled: UiState.playback.loaded;
+                    clicked => {
+                        UiState.go-to-live();
+                        root.focus-keys();
+                    }
+                }
+                if !UiState.timeline.live: RangeTool {
+                    icon: Icons.play;
+                    text: @tr("Play clip");
+                    key: "P";
+                    enabled: UiState.timeline.has-selection && UiState.playback.loaded;
+                    clicked => { UiState.play-selection(); }
+                }
+                RunningTime {
+                    text: UiState.range.duration;
+                    text-color: root.active ? Theme.text : Theme.text-faint;
+                    font-size: Theme.font-lg;
+                    font-weight: 700;
+                    accessible-label: @tr("Duration");
+                }
             }
+
             HorizontalLayout {
-                alignment: start;
+                spacing: 8px;
+
+                if !UiState.timeline.live: LegendItem {
+                    horizontal-stretch: 0;
+                    label: @tr("START");
+                    time: UiState.range.start;
+                    tone: Theme.range-start;
+                }
+
+                track-area := Rectangle {
+                    height: 30px;
+                    horizontal-stretch: 1;
+                    property <length> span: self.width - 2 * root.pad;
+                    property <length> start-x: root.pad + span * UiState.range.start-fraction;
+                    property <length> end-x: root.pad + span * UiState.range.end-fraction;
+                    property <float> mark: root.dragging == 3 ? drag.fraction : UiState.range.playhead;
+
+                    for i in 41: Rectangle {
+                        x: root.pad + track-area.span * i / 40 - 0.5px;
+                        width: 1px;
+                        height: mod(i, 10) == 0 ? 22px : mod(i, 5) == 0 ? 15px : 9px;
+                        y: (track-area.height - self.height) / 2;
+                        background: Theme.border-strong.transparentize(mod(i, 10) == 0 ? 0 : 0.35);
+                    }
+
+                    Rectangle {
+                        x: root.pad;
+                        y: (track-area.height - self.height) / 2;
+                        width: track-area.span;
+                        height: 8px;
+                        border-radius: 4px;
+                        background: Theme.track;
+                        border-width: 1px;
+                        border-color: Theme.border;
+                    }
+
+                    Rectangle {
+                        x: track-area.start-x;
+                        y: (track-area.height - self.height) / 2;
+                        width: max(0px, track-area.end-x - track-area.start-x);
+                        height: 8px;
+                        border-radius: 4px;
+                        background: @linear-gradient(
+                            90deg,
+                            Theme.range-start 0%,
+                            Theme.range-mid 50%,
+                            Theme.range-end 100%
+                        );
+                        opacity: root.lit ? 1.0 : 0.25;
+                    }
+
+                    // Where the picture is, or is being taken.
+                    if track-area.mark >= 0: Rectangle {
+                        x: root.pad + track-area.span * track-area.mark - 5px;
+                        width: 10px;
+                        height: parent.height;
+                        Rectangle {
+                            width: 2px;
+                            height: parent.height - 2px;
+                            y: 1px;
+                            background: Theme.text;
+                        }
+                        Rectangle {
+                            y: 0px;
+                            width: 10px;
+                            height: 6px;
+                            border-radius: 2px;
+                            background: Theme.text;
+                        }
+                    }
+
+                    Handle {
+                        x: track-area.start-x - self.width / 2;
+                        y: (track-area.height - self.height) / 2;
+                        tone: Theme.range-start;
+                        active: root.active && root.dragging == 1;
+                        opacity: root.lit ? 1.0 : 0.4;
+                        accessible-role: slider;
+                        accessible-label: @tr("Clip start");
+                        accessible-value: UiState.range.start;
+                    }
+
+                    Handle {
+                        x: track-area.end-x - self.width / 2;
+                        y: (track-area.height - self.height) / 2;
+                        tone: Theme.range-end;
+                        active: root.active && root.dragging == 2;
+                        opacity: root.lit ? 1.0 : 0.4;
+                        accessible-role: slider;
+                        accessible-label: @tr("Clip end");
+                        accessible-value: UiState.range.end;
+                    }
+
+                    // Pressed, it shows that moment; only a handle that is dragged
+                    // changes the clip. Wider than the track: a handle at its end
+                    // is covered too.
+                    drag := TouchArea {
+                        x: root.pad - 12px;
+                        width: track-area.span + 24px;
+                        height: parent.height;
+                        enabled: root.active && UiState.timeline.selectable;
+                        mouse-cursor: !self.enabled ? default
+                            : root.dragging == 1 || root.dragging == 2 || (root.dragging == 0 && self.handle != 0) ? ew-resize
+                            : pointer;
+
+                        property <length> along: self.mouse-x + self.x;
+                        property <length> from-start: abs(self.along - track-area.start-x);
+                        property <length> from-end: abs(self.along - track-area.end-x);
+                        // The handle under the pointer.
+                        property <int> handle: min(self.from-start, self.from-end) > 12px ? 0
+                            : self.from-start <= self.from-end ? 1 : 2;
+                        // A handle is held where it was taken: it doesn't jump.
+                        property <length> held-at;
+                        property <length> pressed-along;
+                        property <bool> dragged: false;
+                        property <float> fraction: clamp((self.along - self.held-at - root.pad) / max(track-area.span, 1px), 0, 1);
+
+                        function move-handle() {
+                            if (root.dragging == 1) {
+                                UiState.set-selection-start(self.fraction);
+                            } else if (root.dragging == 2) {
+                                UiState.set-selection-end(self.fraction);
+                            }
+                        }
+
+                        pointer-event(event) => {
+                            if (event.kind == PointerEventKind.cancel) {
+                                root.dragging = 0;
+                                self.held-at = 0px;
+                                UiState.look-away();
+                                return;
+                            }
+                            if (event.kind == PointerEventKind.move) {
+                                if (root.dragging == 0) {
+                                    UiState.look-at(self.fraction, false);
+                                }
+                                return;
+                            }
+                            if (event.button != PointerEventButton.left) {
+                                return;
+                            }
+                            if (event.kind == PointerEventKind.down) {
+                                self.dragged = false;
+                                self.pressed-along = self.along;
+                                root.dragging = self.handle == 0 ? 3 : self.handle;
+                                self.held-at = root.dragging == 1 ? self.along - track-area.start-x
+                                    : root.dragging == 2 ? self.along - track-area.end-x : 0px;
+                                if (root.dragging == 3) {
+                                    UiState.seek-timeline(self.fraction);
+                                }
+                            } else if (event.kind == PointerEventKind.up) {
+                                if (root.dragging == 3) {
+                                    if (self.dragged) {
+                                        UiState.seek-timeline(self.fraction);
+                                    }
+                                } else if (root.dragging != 0 && !self.dragged) {
+                                    // Pressed on a handle: the moment there.
+                                    self.held-at = 0px;
+                                    UiState.seek-timeline(self.fraction);
+                                } else if (root.dragging == 1) {
+                                    // The picture at the new start or end.
+                                    UiState.show-selection-start();
+                                } else if (root.dragging == 2) {
+                                    UiState.show-selection-end();
+                                }
+                                root.dragging = 0;
+                                self.held-at = 0px;
+                                if (!self.has-hover) {
+                                    UiState.look-away();
+                                }
+                            }
+                        }
+
+                        moved => {
+                            if (abs(self.along - self.pressed-along) >= 3px) {
+                                self.dragged = true;
+                            }
+                            if (self.dragged) {
+                                self.move-handle();
+                                UiState.look-at(self.fraction, true);
+                            }
+                        }
+
+                        changed has-hover => {
+                            if (!self.has-hover && root.dragging == 0) {
+                                UiState.look-away();
+                            }
+                        }
+                    }
+
+                }
+
+                if !UiState.timeline.live: LegendItem {
+                    horizontal-stretch: 0;
+                    label: @tr("END");
+                    time: UiState.range.end;
+                    tone: Theme.range-end;
+                    reverse: true;
+                }
+            }
+
+            if UiState.timeline.live && Metrics.broad: HorizontalLayout {
+                spacing: 10px;
                 height: 30px;
+
+                StartEdge { focus-keys => { root.focus-keys(); } }
+                Rectangle { horizontal-stretch: 1; }
                 EndEdge { focus-keys => { root.focus-keys(); } }
             }
+            if UiState.timeline.live && !Metrics.broad: VerticalLayout {
+                spacing: 4px;
+
+                HorizontalLayout {
+                    alignment: start;
+                    height: 30px;
+                    StartEdge { focus-keys => { root.focus-keys(); } }
+                }
+                HorizontalLayout {
+                    alignment: start;
+                    height: 30px;
+                    EndEdge { focus-keys => { root.focus-keys(); } }
+                }
+            }
+        }
+    }
+
+    // What is under the pointer, or where it drags to: its time, and the
+    // picture of a video on this computer. Nothing of it takes the pointer.
+    if drag.enabled && (drag.has-hover || root.dragging != 0): Rectangle {
+        property <length> track-x: track-area.absolute-position.x - root.absolute-position.x;
+        property <length> track-y: track-area.absolute-position.y - root.absolute-position.y;
+        x: clamp(self.track-x + root.pad + track-area.span * drag.fraction - self.width / 2,
+            0px, max(0px, root.width - self.width));
+        // Over the track; lower only where the window ends above it.
+        y: max(4px - root.absolute-position.y, self.track-y - self.height - 2px);
+        width: UiState.look-active ? picture.width : time.preferred-width;
+        height: time.preferred-height + (UiState.look-active ? picture.height + 4px : 0px);
+
+        if UiState.look-active: Rectangle {
+            width: picture.width;
+            height: picture.height;
+            border-radius: Theme.radius-sm;
+            drop-shadow-blur: 14px;
+            drop-shadow-color: #00000080;
+            background: #000000;
+        }
+        picture := Rectangle {
+            // The video's shape, its longer side always the same.
+            property <float> shape: UiState.video-aspect > 0 ? UiState.video-aspect : 16 / 9;
+            visible: UiState.look-active;
+            x: 0px;
+            y: 0px;
+            width: self.shape >= 1 ? 160px : 160px * self.shape;
+            height: self.shape >= 1 ? 160px / self.shape : 160px;
+            border-radius: Theme.radius-sm;
+            clip: true;
+            background: #000000;
+
+            Image {
+                width: 100%;
+                height: 100%;
+                property <bool> here: UiState.look-here && UiState.has-frame;
+                source: self.here ? UiState.video-frame : UiState.look-picture;
+                image-fit: contain;
+                // Of somewhere else until the first one of here is there.
+                opacity: self.here || UiState.look-known ? 1 : 0.35;
+                animate opacity { duration: 120ms; }
+            }
+            Rectangle {
+                border-radius: Theme.radius-sm;
+                border-width: 1px;
+                border-color: #ffffff3a;
+            }
+        }
+        time := Tip {
+            text: UiState.timeline-time(drag.fraction);
+            width: self.preferred-width;
+            height: self.preferred-height;
+            x: (parent.width - self.width) / 2;
+            y: parent.height - self.height;
         }
     }
 }

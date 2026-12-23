@@ -8,17 +8,16 @@ use std::path::{Path, PathBuf};
 use std::process::Stdio;
 use std::time::Duration;
 
-use tokio::io::{AsyncBufReadExt, BufReader};
 use tokio::process::Command;
 
 use crate::domain::media::Rational;
 use crate::domain::{Clip, JobId, Progress, RenderMode, Timecode};
 use crate::infrastructure::ffprobe::{parse_output, Ffprobe};
-use crate::infrastructure::process::{self, ProcessSpec};
+use crate::infrastructure::process::{self, Lines, ProcessSpec};
 use crate::services::background::{BoxFuture, EventSink, ServiceEvent};
 use crate::services::render::{RenderBackend, RenderEvent};
 
-use super::encoder::{Tries, VideoEncoder};
+use super::encoder::{Tries, VideoEncoder, WEBM_ARGS};
 use super::output::{self, OutputWorkspace};
 use progress::ProgressLine;
 
@@ -76,6 +75,7 @@ impl Ffmpeg {
             encoder
         };
         let spec = ProcessSpec::new(&self.binary)
+            .in_background()
             .args(encoder.global_args())
             .args([
                 "-hide_banner",
@@ -100,26 +100,7 @@ impl Ffmpeg {
                 let spec = spec.args(output::keep_rate(rate));
                 // WebM holds neither H.264 nor AAC.
                 if webm {
-                    spec.args([
-                        "-c:v",
-                        "libvpx-vp9",
-                        "-crf",
-                        "28",
-                        "-b:v",
-                        "0",
-                        "-deadline",
-                        "realtime",
-                        "-cpu-used",
-                        "5",
-                        "-row-mt",
-                        "1",
-                        "-pix_fmt",
-                        "yuv420p",
-                        "-c:a",
-                        "libopus",
-                        "-b:a",
-                        "160k",
-                    ])
+                    spec.args(WEBM_ARGS)
                 } else {
                     let spec = match encoder.upload() {
                         Some(upload) => spec.args(["-vf", upload]),
@@ -297,7 +278,7 @@ fn judge(length: f64, wanted: f64, attempt: Attempt, frame: f64) -> Result<Optio
     }
     if extra > 0.0 && attempt == Attempt::Copy && extra <= LONGEST_LEAD {
         return Ok(Some(format!(
-            "Fast Copy cuts only at keyframes, so the clip starts {extra:.1} s early. \
+            "Fast copy cuts only at keyframes, so the clip starts {extra:.1} s early. \
              Choose Auto for an exact cut."
         )));
     }
@@ -305,7 +286,7 @@ fn judge(length: f64, wanted: f64, attempt: Attempt, frame: f64) -> Result<Optio
     // keeping.
     if extra < 0.0 && -extra <= f64::max(1.5, wanted * 0.1) {
         return Ok(Some(format!(
-            "The clip is {:.1} s shorter than selected: the source has no more there.",
+            "The clip is {:.1} s shorter than selected: the video has no more there.",
             -extra
         )));
     }
@@ -380,12 +361,8 @@ async fn read_progress(
     job: JobId,
     sink: &EventSink,
 ) {
-    let mut lines = BufReader::new(stdout).lines();
-    loop {
-        let line = match lines.next_line().await {
-            Ok(Some(line)) => line,
-            _ => break,
-        };
+    let mut lines = Lines::of(stdout);
+    while let Ok(Some(line)) = lines.next().await {
         if let Some(position) = ProgressLine::parse(&line) {
             if total_micros > 0 {
                 let fraction = (position as f64 / total_micros as f64) as f32;
@@ -399,9 +376,9 @@ async fn read_progress(
 }
 
 async fn read_all_lines(reader: impl tokio::io::AsyncRead + Unpin) -> Vec<String> {
-    let mut lines = BufReader::new(reader).lines();
+    let mut lines = Lines::of(reader);
     let mut out = std::collections::VecDeque::new();
-    while let Ok(Some(line)) = lines.next_line().await {
+    while let Ok(Some(line)) = lines.next().await {
         if !line.trim().is_empty() {
             if out.len() == 30 {
                 out.pop_front();

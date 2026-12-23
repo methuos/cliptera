@@ -1,8 +1,8 @@
 // Root of the Cliptera UI. Everything Rust needs is exported from here.
 //
-// ┌──────────┬──────────────────────────────────────────┐
-// │ Sidebar  │ Clip  Download  Record  9:16 …  Settings │
-// │          │ active mode page                          │
+// ┌──────────┬───────────────────────────────────────────┐
+// │ Sidebar  │ the page chosen in the sidebar            │
+// │          │                                           │
 // │          │ [ its buttons ]              its progress │
 // └──────────┴───────────────────────────────────────────┘
 //
@@ -32,16 +32,21 @@ import "../assets/fonts/Rakkas-Regular.ttf";
 import { Theme, ThemeMode, Metrics } from "theme.slint";
 import {
     UiState, RenderModeChoice, VideoQualityChoice, MediaStatusKind, MediaView,
-    AppModeKind, PlatformKind, UrlStatusKind, SourceStateKind, StatusKind, SourceView, TimelineView, StatusView,
-    PlaybackView, RenderView, AutoOptionsView, CropSnapView, DockView, NoticeView, QuitView, RecentView, DownloadView, DownloadBoxView,
+    AppModeKind, PlatformKind, UrlStatusKind, SourceStateKind, StatusKind, SourceView, TimelineView, RangeView, StatusView,
+    PlaybackView, PlayedView, RenderView, AutoOptionsView, CropSnapView, DockView, NoticeView, QuitView, RecentView, DownloadView, DownloadBoxView,
     WorkView, SubtitleCheck, SubtitleLineView, LoadingView
 } from "state.slint";
 import {
-    EditUi, EditKind, EditNumber, EditChoice, EditCommand, EditAssetView, EditClipView, EditTextView,
-    EditOverlayView, EditClipProps, EditTextProps, EditMusicView, EditMomentView, EditHookView
+    EditUi, EditKind, EditTool, EditNumber, EditChoice, EditCommand, EditAssetView, EditClipView, EditTextView,
+    EditOverlayView, EditClipProps, EditTextProps, EditMusicView, EditMomentView, EditHookView, EditProjectView, EditFoundView, ProjectAsk
 } from "edit-state.slint";
+import {
+    DirectorUi, DirectorCommand, DirectorChoice, DirectorOptions, DirectorCameraView, DirectorSpeakerView,
+    DirectorOnlookerView, DirectorFaceView, DirectorPaneView, DirectorTurnView, DirectorShotView, DirectorKeyView,
+    DirectorShotProps, DirectorStageView, DirectorMeasureView, DirectorFactView, DirectorDoubtView, DirectorLevel
+} from "director-state.slint";
+import { DirectorPage } from "pages/director-page.slint";
 import { Sidebar } from "components/sidebar.slint";
-import { ModeTabs } from "components/mode-tabs.slint";
 import { CropEditor } from "components/crop-editor.slint";
 import { ClipPage } from "pages/clip-page.slint";
 import { DownloadPage } from "pages/download-page.slint";
@@ -53,7 +58,7 @@ import { ActionDock, ProgressLine } from "components/dock.slint";
 import { Blink } from "components/badges.slint";
 import { NoticeCard } from "components/notice.slint";
 import { UpdateCard } from "components/update-card.slint";
-import { QuitDialog, ShortcutsDialog } from "components/dialogs.slint";
+import { FoundDialog, QuitDialog, ShortcutsDialog, UnsavedDialog } from "components/dialogs.slint";
 import { StudioPage } from "pages/studio-page.slint";
 import { SettingsPage } from "pages/settings-page.slint";
 import { Backdrop } from "components/panel.slint";
@@ -63,10 +68,13 @@ export { SetupWindow } from "setup-window.slint";
 export { WaitWindow } from "wait-window.slint";
 export {
     Theme, ThemeMode, Metrics, UiState, RenderModeChoice, VideoQualityChoice, MediaStatusKind,
-    MediaView, AppModeKind, PlatformKind, UrlStatusKind, SourceStateKind, StatusKind, SourceView, TimelineView,
-    StatusView, PlaybackView, RenderView, AutoOptionsView, CropSnapView, DockView, NoticeView, QuitView,
+    MediaView, AppModeKind, PlatformKind, UrlStatusKind, SourceStateKind, StatusKind, SourceView, TimelineView, RangeView,
+    StatusView, PlaybackView, PlayedView, RenderView, AutoOptionsView, CropSnapView, DockView, NoticeView, QuitView,
     RecentView, DownloadView, DownloadBoxView, WorkView, SubtitleCheck, SubtitleLineView, LoadingView, EditUi, EditKind, EditNumber, EditChoice, EditCommand, EditAssetView, EditClipView, EditTextView,
-    EditOverlayView, EditClipProps, EditTextProps, EditMusicView, EditMomentView, EditHookView
+    EditOverlayView, EditClipProps, EditTextProps, EditMusicView, EditMomentView, EditHookView, EditProjectView, EditFoundView, ProjectAsk,
+    DirectorUi, DirectorCommand, DirectorChoice, DirectorOptions, DirectorCameraView, DirectorSpeakerView,
+    DirectorOnlookerView, DirectorFaceView, DirectorPaneView, DirectorTurnView, DirectorShotView, DirectorKeyView,
+    DirectorShotProps, DirectorStageView, DirectorMeasureView, DirectorFactView, DirectorDoubtView, DirectorLevel
 }
 
 export component AppWindow inherits Window {
@@ -80,9 +88,10 @@ export component AppWindow inherits Window {
     background: Theme.window-bg;
     default-font-size: Theme.font;
 
-    // Below this width the sidebar starts hidden, so the page keeps its room.
+    // Below this width the sidebar starts as a strip of icons, so the page
+    // keeps its room.
     property <bool> narrow: false;
-    property <length> sidebar-width: Metrics.sidebar-open ? 236px : 0px;
+    property <length> sidebar-width: Metrics.sidebar-open ? 236px : 60px;
 
     // Tall windows get a larger preview slot. Set from a change handler,
     // not a binding, because the preview's size feeds back into layout.
@@ -91,7 +100,7 @@ export component AppWindow inherits Window {
 
     property <bool> fixed-source: UiState.source.state == SourceStateKind.ready && !UiState.source.live;
     changed fixed-source => { self.update-height(); }
-    // The rows of the 9:16 page under its picture, when they are there.
+    // The rows of the Vertical page under its picture, when they are there.
     property <bool> studio-transport: UiState.playback.loaded;
     changed studio-transport => { self.update-height(); }
     property <bool> studio-notes: (UiState.source.state == SourceStateKind.ready && !UiState.source.is-local)
@@ -107,9 +116,11 @@ export component AppWindow inherits Window {
         }
     }
     function update-width() {
-        Metrics.tab-labels = self.width - self.sidebar-width >= 660px;
+        Metrics.page = self.width - self.sidebar-width;
         Metrics.wide = self.width - self.sidebar-width >= 700px;
         Metrics.broad = self.width - self.sidebar-width >= 780px;
+        Metrics.spacious = self.width - self.sidebar-width >= 900px;
+        Metrics.ample = self.width - self.sidebar-width >= 1040px;
         // The 9:16 preview beside it is as tall as the picture and what is
         // under it.
         self.studio-preview-width = clamp((self.width - self.sidebar-width - 132px) / 1.32, 240px, 1600px);
@@ -124,7 +135,8 @@ export component AppWindow inherits Window {
         Metrics.roomy = self.height >= 640px;
     }
     // The letter of the key pressed, small. The shortcuts are the same keys
-    // with an Arabic keyboard, which writes ه on the I key, for one.
+    // with an Arabic keyboard, which writes ه on the I key, for one, and signs
+    // on some of them with Shift.
     pure function letter(text: string) -> string {
         if (text == "ض") { return "q"; }
         if (text == "ص") { return "w"; }
@@ -153,6 +165,10 @@ export component AppWindow inherits Window {
         if (text == "لا" || text == "ﻻ") { return "b"; }
         if (text == "ى") { return "n"; }
         if (text == "ة") { return "m"; }
+        if (text == "و") { return ","; }
+        // With Shift: × on O and a vowel sign on S.
+        if (text == "×") { return "o"; }
+        if (text == "\u{64d}") { return "s"; }
         return text.to-lowercase();
     }
     // Shortcuts of the pages that play the open source.
@@ -178,7 +194,7 @@ export component AppWindow inherits Window {
                 return true;
             }
         }
-        // Convey doesn't show an online source.
+        // Cuts & Subtitles doesn't show an online source.
         if (!UiState.playback.loaded || UiState.source.state != SourceStateKind.ready) {
             return false;
         }
@@ -208,7 +224,19 @@ export component AppWindow inherits Window {
                 EditUi.do(event.modifiers.shift ? EditCommand.redo : EditCommand.undo);
                 return true;
             }
+            if (root.letter(event.text) == "s") {
+                if (event.modifiers.shift) {
+                    EditUi.save-project-as();
+                } else {
+                    EditUi.save-project();
+                }
+                return true;
+            }
             if (event.modifiers.shift) {
+                if (root.letter(event.text) == "o") {
+                    EditUi.open-project();
+                    return true;
+                }
                 return false;
             }
             if (root.letter(event.text) == "y") {
@@ -217,6 +245,19 @@ export component AppWindow inherits Window {
             }
             if (root.letter(event.text) == "d") {
                 EditUi.do(EditCommand.duplicate);
+                return true;
+            }
+            // Typing in a box copies and pastes its words instead.
+            if (root.letter(event.text) == "c") {
+                EditUi.do(EditCommand.copy);
+                return true;
+            }
+            if (root.letter(event.text) == "v") {
+                EditUi.do(EditCommand.paste);
+                return true;
+            }
+            if (root.letter(event.text) == "x") {
+                EditUi.do(EditCommand.cut);
                 return true;
             }
             if (root.letter(event.text) == "e") {
@@ -234,6 +275,30 @@ export component AppWindow inherits Window {
         }
         if (root.letter(event.text) == "s") {
             EditUi.do(EditCommand.split);
+            return true;
+        }
+        if (root.letter(event.text) == "v") {
+            EditUi.tool = EditTool.select;
+            return true;
+        }
+        if (root.letter(event.text) == "n") {
+            EditUi.magnet = !EditUi.magnet;
+            return true;
+        }
+        if (root.letter(event.text) == "b") {
+            EditUi.tool = EditUi.tool == EditTool.split || EditUi.total <= 0 ? EditTool.select : EditTool.split;
+            return true;
+        }
+        if (event.text == "+" || event.text == "=") {
+            EditUi.set-zoom(EditUi.zoom * 1.5);
+            return true;
+        }
+        if (event.text == "-") {
+            EditUi.set-zoom(EditUi.zoom / 1.5);
+            return true;
+        }
+        if (event.text == "0") {
+            EditUi.set-zoom(1);
             return true;
         }
         if (root.letter(event.text) == "f") {
@@ -261,6 +326,74 @@ export component AppWindow inherits Window {
             return true;
         }
         return false;
+    }
+    // Speaker View's own shortcuts; whether the key was one.
+    function director-key(event: KeyEvent) -> bool {
+        if (event.modifiers.control && !event.modifiers.alt) {
+            if (root.letter(event.text) == "z" || (event.modifiers.shift && event.text == "~")) {
+                DirectorUi.do(event.modifiers.shift ? DirectorCommand.redo : DirectorCommand.undo);
+                return true;
+            }
+            if (event.modifiers.shift) {
+                return false;
+            }
+            if (root.letter(event.text) == "y") {
+                DirectorUi.do(DirectorCommand.redo);
+                return true;
+            }
+            if (root.letter(event.text) == "e") {
+                DirectorUi.do(DirectorCommand.render);
+                return true;
+            }
+            return false;
+        }
+        if (event.modifiers.alt || event.modifiers.meta) {
+            return false;
+        }
+        if (event.text == " ") {
+            DirectorUi.do(DirectorCommand.play);
+            return true;
+        }
+        if (root.letter(event.text) == "s") {
+            DirectorUi.do(DirectorCommand.split);
+            return true;
+        }
+        if (root.letter(event.text) == "m") {
+            DirectorUi.do(DirectorCommand.mute);
+            return true;
+        }
+        if (root.letter(event.text) == "i") {
+            DirectorUi.do(DirectorCommand.mark-start);
+            return true;
+        }
+        if (root.letter(event.text) == "o") {
+            DirectorUi.do(DirectorCommand.mark-end);
+            return true;
+        }
+        if (event.text == Key.LeftArrow) {
+            DirectorUi.do(event.modifiers.shift ? DirectorCommand.shot-back : DirectorCommand.step-back);
+            return true;
+        }
+        if (event.text == Key.RightArrow) {
+            DirectorUi.do(event.modifiers.shift ? DirectorCommand.shot-forward : DirectorCommand.step-forward);
+            return true;
+        }
+        return false;
+    }
+    // A menu gives the keys back to what had them when it opened, but a
+    // submenu to the menu it came from, gone; a field keeps them for good.
+    // Edit's take them back, unless a text is being typed in.
+    property <int> edit-keys-back: EditUi.keys-back;
+    changed edit-keys-back => { refocus.running = true; }
+    refocus := Timer {
+        interval: 1ms;
+        running: false;
+        triggered => {
+            self.running = false;
+            if (EditUi.typing == 0) {
+                shortcuts.focus();
+            }
+        }
     }
     property <AppModeKind> mode: UiState.mode;
     // Where Escape leaves Settings for.
@@ -310,6 +443,19 @@ export component AppWindow inherits Window {
             } else if (event.text == Key.F1) {
                 UiState.shortcuts-open = true;
                 accept
+            } else if (event.text == Key.Escape && UiState.mode == AppModeKind.edit && EditUi.drag.active) {
+                EditUi.cancel-drag();
+                accept
+            } else if (event.text == Key.Escape && UiState.mode == AppModeKind.edit && EditUi.typing != 0) {
+                EditUi.stop-typing();
+                shortcuts.focus();
+                accept
+            } else if (event.text == Key.Escape && UiState.mode == AppModeKind.edit && EditUi.picking) {
+                EditUi.do(EditCommand.stop-picking);
+                accept
+            } else if (event.text == Key.Escape && UiState.mode == AppModeKind.edit && EditUi.tool != EditTool.select) {
+                EditUi.tool = EditTool.select;
+                accept
             } else if (event.text == Key.Escape && UiState.mode == AppModeKind.edit && EditUi.full-screen) {
                 EditUi.do(EditCommand.full-screen);
                 accept
@@ -318,13 +464,17 @@ export component AppWindow inherits Window {
                 accept
             } else if (UiState.mode == AppModeKind.edit && root.edit-key(event)) {
                 accept
+            } else if (UiState.mode == AppModeKind.director && root.director-key(event)) {
+                accept
             } else if (event.modifiers.control && !event.modifiers.alt && !event.modifiers.shift) {
                 if (root.letter(event.text) == "b") {
                     Metrics.sidebar-open = !Metrics.sidebar-open;
                     accept
                 } else if (root.letter(event.text) == "o") {
                     if (UiState.mode == AppModeKind.edit) {
-                        EditUi.add-files();
+                        EditUi.open-files();
+                    } else if (UiState.mode == AppModeKind.director) {
+                        DirectorUi.do(DirectorCommand.add-video);
                     } else {
                         UiState.open-media();
                     }
@@ -345,15 +495,18 @@ export component AppWindow inherits Window {
                     UiState.set-mode(AppModeKind.auto);
                     accept
                 } else if (event.text == "6") {
+                    UiState.set-mode(AppModeKind.director);
+                    accept
+                } else if (event.text == "7") {
                     UiState.set-mode(AppModeKind.edit);
                     accept
-                } else if (event.text == ",") {
+                } else if (root.letter(event.text) == ",") {
                     UiState.set-mode(AppModeKind.settings);
                     accept
                 } else {
                     reject
                 }
-            } else if (UiState.mode != AppModeKind.edit && root.player-key(event)) {
+            } else if (UiState.mode != AppModeKind.edit && UiState.mode != AppModeKind.director && root.player-key(event)) {
                 accept
             } else {
                 reject
@@ -368,7 +521,6 @@ export component AppWindow inherits Window {
 
             sidebar := Sidebar {
                 width: root.sidebar-width;
-                visible: Metrics.sidebar-open;
                 clip: true;
                 // Kept as drawn while a video plays, as everything still is.
                 cache-rendering-hint: true;
@@ -376,7 +528,6 @@ export component AppWindow inherits Window {
 
             VerticalLayout {
                 horizontal-stretch: 1;
-                ModeTabs { cache-rendering-hint: true; }
                 scroll := ScrollView {
                     horizontal-stretch: 1;
                     vertical-stretch: 1;
@@ -394,6 +545,9 @@ export component AppWindow inherits Window {
                         if UiState.mode == AppModeKind.download: DownloadPage { }
                         if UiState.mode == AppModeKind.record: RecordPage { }
                         if UiState.mode == AppModeKind.auto: AutoPage { }
+                        if UiState.mode == AppModeKind.director: DirectorPage {
+                            focus-keys => { shortcuts.focus(); }
+                        }
                         if UiState.mode == AppModeKind.edit: EditPage {
                             focus-keys => { shortcuts.focus(); }
                         }
@@ -404,8 +558,10 @@ export component AppWindow inherits Window {
                         if UiState.mode == AppModeKind.settings: SettingsPage { }
                     }
                 }
-                // Edit has its buttons on the page, Settings has none.
-                if UiState.mode != AppModeKind.edit && UiState.mode != AppModeKind.settings: ActionDock {
+                // Speaker View and Edit have their buttons on the page,
+                // Settings has none.
+                if UiState.mode != AppModeKind.director && UiState.mode != AppModeKind.edit
+                    && UiState.mode != AppModeKind.settings: ActionDock {
                     cache-rendering-hint: true;
                 }
             }
@@ -415,7 +571,8 @@ export component AppWindow inherits Window {
     }
 
     property <bool> working: UiState.work.clip || UiState.work.download || UiState.work.record
-        || UiState.work.vertical || UiState.work.auto || UiState.work.edit;
+        || UiState.work.vertical || UiState.work.auto || UiState.work.director
+        || UiState.work.edit;
     changed working => { Blink.on = true; }
     Timer {
         interval: 800ms;
@@ -450,7 +607,7 @@ export component AppWindow inherits Window {
 
     if UiState.mode == AppModeKind.edit && EditUi.exporting: ProgressLine {
         x: root.sidebar-width;
-        y: 45px;
+        y: 0px;
         width: parent.width - self.x;
         progress: EditUi.progress;
         tone: Theme.mode-edit;
@@ -459,20 +616,23 @@ export component AppWindow inherits Window {
     // Covers neither the button that closes a source nor, in Edit, the name
     // field and Export, nor the link box where it shares the title's row.
     // Edit and Settings have no such button.
-    property <bool> notice-below: UiState.mode == AppModeKind.edit || (Metrics.wide
+    property <bool> notice-below: UiState.mode == AppModeKind.edit || UiState.mode == AppModeKind.director || (Metrics.wide
         && (UiState.mode == AppModeKind.clip || UiState.mode == AppModeKind.record
             || UiState.mode == AppModeKind.studio));
     property <length> notice-right: root.notice-below || UiState.mode == AppModeKind.settings ? 14px : 58px;
-    if UiState.notice.shown: NoticeCard {
+    // Edit has room for it in its header. With only its preview shown, what
+    // was saved waits until that is closed; what went wrong is said at once.
+    property <bool> notice-over: UiState.mode != AppModeKind.edit || (root.edit-full && UiState.notice.problem);
+    if UiState.notice.shown && root.notice-over: NoticeCard {
         x: max(8px, parent.width - self.width - root.notice-right);
-        y: 46px + (root.notice-below ? 56px : 8px);
+        y: root.notice-below ? 56px : 8px;
         width: min(470px, parent.width - 72px);
     }
 
     // Where a notice would be, or under it.
     if UiState.app-update.card: UpdateCard {
         x: max(8px, parent.width - self.width - root.notice-right);
-        y: 46px + (root.notice-below ? 56px : 8px) + (UiState.notice.shown ? 62px : 0px);
+        y: (root.notice-below ? 56px : 8px) + (UiState.notice.shown && root.notice-over ? 62px : 0px);
         width: min(520px, parent.width - 72px);
     }
 
@@ -497,6 +657,28 @@ export component AppWindow inherits Window {
         }
     }
 
+    property <bool> project-asked: EditUi.project.asking != ProjectAsk.none && !EditUi.project.saving && !UiState.quit.open;
+    if root.project-asked: UnsavedDialog {
+        width: 100%;
+        height: 100%;
+    }
+    changed project-asked => {
+        if (!self.project-asked) {
+            shortcuts.focus();
+        }
+    }
+    // Once the window can be used.
+    property <bool> found-asked: EditUi.found.shown && !UiState.loading.shown && !root.project-asked;
+    if root.found-asked: FoundDialog {
+        width: 100%;
+        height: 100%;
+    }
+    changed found-asked => {
+        if (!self.found-asked) {
+            shortcuts.focus();
+        }
+    }
+
     if UiState.quit.open: QuitDialog {
         width: 100%;
         height: 100%;
@@ -510,7 +692,7 @@ export component AppWindow inherits Window {
     property <bool> subtitle-lines: UiState.auto-check == SubtitleCheck.written;
     changed subtitle-lines => {
         if (self.subtitle-lines) {
-            // The lines just written are at the end of Convey's page.
+            // The lines just written are at the end of the Cuts & Subtitles page.
             show-subtitle-lines.running = UiState.mode == AppModeKind.auto;
         } else {
             // A subtitle line being corrected may be gone with the list.
@@ -541,7 +723,8 @@ export component AppWindow inherits Window {
             border-radius: 20px;
             background: Theme.accent;
             drop-text := Text {
-                text: UiState.mode == AppModeKind.edit ? @tr("Drop to add to Edit") : @tr("Drop to open this video");
+                text: UiState.mode == AppModeKind.edit ? @tr("Drop to add to Edit")
+                    : UiState.mode == AppModeKind.director ? @tr("Drop to add to Speaker View") : @tr("Drop to open this video");
                 color: Theme.text-on-accent;
                 font-size: Theme.font;
                 font-weight: 700;

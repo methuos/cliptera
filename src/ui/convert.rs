@@ -2,7 +2,8 @@
 
 use std::path::{Path, PathBuf};
 
-use slint::{ModelRc, SharedString, VecModel};
+use chrono::{DateTime, Local};
+use slint::SharedString;
 
 use super::generated as ui;
 use super::i18n;
@@ -16,6 +17,7 @@ use crate::domain::auto_edit::split;
 use crate::domain::clip::{suggest_output_name, validate_output_name};
 use crate::domain::media::file_name_lossy;
 use crate::domain::source::{RemoteMediaSource, SourcePlatform, SourceUrl, UrlError};
+use crate::domain::update::MediaTools;
 use crate::domain::{
     AutoEditSettings, CaptionStyle, ClipLayout, CutMode, Media, MediaSource, Past, Playback,
     PlaybackStatus, Recent, RenderMode, SubtitleLanguage, ThemeMode, TimeRange, Timecode,
@@ -298,6 +300,7 @@ pub fn mode_to_ui(mode: AppMode) -> ui::AppModeKind {
         AppMode::Record => ui::AppModeKind::Record,
         AppMode::Studio => ui::AppModeKind::Studio,
         AppMode::Auto => ui::AppModeKind::Auto,
+        AppMode::Director => ui::AppModeKind::Director,
         AppMode::Edit => ui::AppModeKind::Edit,
         AppMode::Settings => ui::AppModeKind::Settings,
     }
@@ -310,6 +313,7 @@ pub fn mode_from_ui(mode: ui::AppModeKind) -> AppMode {
         ui::AppModeKind::Record => AppMode::Record,
         ui::AppModeKind::Studio => AppMode::Studio,
         ui::AppModeKind::Auto => AppMode::Auto,
+        ui::AppModeKind::Director => AppMode::Director,
         ui::AppModeKind::Edit => AppMode::Edit,
         ui::AppModeKind::Settings => AppMode::Settings,
     }
@@ -329,7 +333,7 @@ pub fn status_view(status: &SystemStatus) -> ui::StatusView {
     }
 }
 
-/// Everything the Source URL status line needs.
+/// Everything the link field's status line needs.
 #[derive(Debug, Clone, PartialEq)]
 pub struct UrlPresentation {
     pub kind: ui::UrlStatusKind,
@@ -348,7 +352,7 @@ pub fn url_presentation(state: &AppState) -> UrlPresentation {
             return UrlPresentation {
                 kind: ui::UrlStatusKind::Empty,
                 platform: ui::PlatformKind::Unknown,
-                text: "Platform: Waiting for URL...".into(),
+                text: "Waiting for a link".into(),
                 can_validate: false,
                 validating: false,
             }
@@ -372,10 +376,7 @@ pub fn url_presentation(state: &AppState) -> UrlPresentation {
         RemoteStatus::Validating { url: pending, .. } if pending == url => UrlPresentation {
             kind: ui::UrlStatusKind::Validating,
             platform: platform_kind(platform),
-            text: match platform {
-                SourcePlatform::Unknown => "Inspecting source with yt-dlp…".into(),
-                known => format!("Inspecting {known} source with yt-dlp…"),
-            },
+            text: "Checking the link…".into(),
             can_validate: false,
             validating: true,
         },
@@ -383,8 +384,8 @@ pub fn url_presentation(state: &AppState) -> UrlPresentation {
             kind: ui::UrlStatusKind::Validated,
             platform: platform_kind(source.platform),
             text: match source.platform {
-                SourcePlatform::Unknown => "Source validated".into(),
-                known => format!("{known} · Source validated"),
+                SourcePlatform::Unknown => "Ready".into(),
+                known => format!("{known} · Ready"),
             },
             can_validate: true,
             validating: false,
@@ -392,7 +393,7 @@ pub fn url_presentation(state: &AppState) -> UrlPresentation {
         RemoteStatus::Failed { input, error } if input == url.as_str() => UrlPresentation {
             kind: ui::UrlStatusKind::Failed,
             platform: platform_kind(platform),
-            text: format!("Validation failed: {}", error.user_message()),
+            text: format!("Couldn't open it: {}", error.user_message()),
             can_validate: true,
             validating: false,
         },
@@ -402,12 +403,11 @@ pub fn url_presentation(state: &AppState) -> UrlPresentation {
                 Some(ToolAvailability::Unavailable { .. })
             );
             let text = match (platform, yt_dlp_missing) {
-                (SourcePlatform::Unknown, _) => format!(
-                    "Unrecognised site ({}) · Validate to check whether yt-dlp supports it",
-                    url.host()
-                ),
-                (_, true) => format!("{label} detected · yt-dlp is required to validate it"),
-                (_, false) => format!("{label} detected · press Validate to inspect it"),
+                (SourcePlatform::Unknown, _) => {
+                    format!("Unknown site ({}) · press Open link to try it", url.host())
+                }
+                (_, true) => format!("{label} · yt-dlp is needed to open it"),
+                (_, false) => format!("{label} · press Open link"),
             };
             UrlPresentation {
                 kind: ui::UrlStatusKind::Detected,
@@ -420,19 +420,24 @@ pub fn url_presentation(state: &AppState) -> UrlPresentation {
     }
 }
 
-/// One line describing the recording, independent of the source on screen.
+/// One line describing the recording, independent of the source on screen, in
+/// the window's language.
 pub fn recording_status(state: &AppState) -> String {
     use crate::app::state::RecordingState;
     match &state.recording {
         RecordingState::Running { title, .. } if state.recording_progress.is_empty() => {
-            format!("Recording {title}")
+            i18n::translate(&format!("Recording {title}"))
         }
         RecordingState::Running { title, .. } => {
-            format!("{} · {title}", state.recording_progress)
+            format!("{} · {title}", i18n::translate(&state.recording_progress))
         }
-        RecordingState::Finished { output } => format!("Recording saved: {}", output.display()),
-        RecordingState::Failed { error } => format!("Recording failed: {error}"),
-        RecordingState::Idle => state.recording_progress.clone(),
+        RecordingState::Finished { output } => {
+            i18n::translate(&format!("Recording saved: {}", output.display()))
+        }
+        RecordingState::Failed { error } => {
+            i18n::translate(&format!("Recording failed: {}", error.reason()))
+        }
+        RecordingState::Idle => i18n::translate(&state.recording_progress),
     }
 }
 
@@ -451,7 +456,7 @@ pub fn auto_options(settings: &AutoEditSettings) -> ui::AutoOptionsView {
     }
 }
 
-/// What the subtitle check on the Convey page shows, and its lines.
+/// What the subtitle check on the Cuts & Subtitles page shows, and its lines.
 pub fn subtitle_check(state: &AppState) -> (ui::SubtitleCheck, Vec<ui::SubtitleLineView>) {
     use ui::SubtitleCheck as Check;
     let settings = &state.settings.auto_edit;
@@ -489,6 +494,13 @@ pub fn part_length(seconds: u32) -> String {
     }
 }
 
+/// `sentences`, each in the window's language: the catalogue has them one by
+/// one.
+pub fn said(sentences: &[impl AsRef<str>]) -> String {
+    let said = sentences.iter().map(|text| i18n::translate(text.as_ref()));
+    said.collect::<Vec<_>>().join(" ")
+}
+
 fn describe_parts(duration: f64, every: u32, frame_rate: Option<f64>) -> String {
     let parts = split(duration, f64::from(every), frame_rate);
     let last = parts.last().map_or(0.0, |(from, to)| to - from);
@@ -506,7 +518,8 @@ fn describe_parts(duration: f64, every: u32, frame_rate: Option<f64>) -> String 
     }
 }
 
-/// What the current choices can't do, so nothing is silently skipped.
+/// What the current choices can't do, so nothing is silently skipped, in the
+/// window's language.
 pub fn auto_hint(state: &AppState) -> String {
     let settings = &state.settings.auto_edit;
     let mut hints = Vec::new();
@@ -537,7 +550,7 @@ pub fn auto_hint(state: &AppState) -> String {
         }
         hints.push("Check automatic subtitles before posting.");
     }
-    hints.join(" ")
+    said(&hints)
 }
 
 pub fn render_view(state: &AppState) -> ui::RenderView {
@@ -560,6 +573,8 @@ pub fn render_view(state: &AppState) -> ui::RenderView {
 /// What a page's work is doing, or did.
 #[derive(Debug, Default, PartialEq)]
 struct Dock {
+    /// In the window's language. Its parts are translated one by one: a file's
+    /// name between them would hide them from the catalogue.
     status: String,
     error: bool,
     /// Progress while it runs; `Some(None)` while its end isn't known.
@@ -568,39 +583,43 @@ struct Dock {
 }
 
 impl Dock {
-    fn idle(status: impl Into<String>) -> Self {
+    fn idle(status: &str) -> Self {
         Self {
-            status: status.into(),
+            status: i18n::translate(status),
             ..Self::default()
         }
     }
 
-    fn failed(what: &str, reason: impl std::fmt::Display) -> Self {
+    fn failed(what: &str, reason: &str) -> Self {
         Self {
-            status: format!("{what}: {reason}"),
+            status: format!("{}: {}", i18n::translate(what), i18n::translate(reason)),
             error: true,
             ..Self::default()
         }
     }
 
-    fn running(status: impl Into<String>, progress: Option<f32>) -> Self {
+    fn running(status: &str, progress: Option<f32>) -> Self {
         Self {
-            status: status.into(),
+            status: i18n::translate(status),
             running: Some(progress),
             ..Self::default()
         }
     }
 
+    /// Work on the file `of`.
+    fn running_for(status: &str, of: &Path, progress: Option<f32>) -> Self {
+        let mut dock = Self::running(status, progress);
+        dock.status = format!("{} · {}", dock.status, file_name_lossy(of));
+        dock
+    }
+
     fn saved(output: &Path, note: Option<&str>) -> Self {
-        let name = file_name_lossy(output);
-        Self {
-            status: match note {
-                Some(note) => format!("Saved {name} · {note}"),
-                None => format!("Saved {name}"),
-            },
-            output: Some(output.to_path_buf()),
-            ..Self::default()
+        let mut dock = Self::idle(&format!("Saved {}", file_name_lossy(output)));
+        if let Some(note) = note {
+            dock.status = format!("{} · {}", dock.status, i18n::translate(note));
         }
+        dock.output = Some(output.to_path_buf());
+        dock
     }
 }
 
@@ -611,10 +630,10 @@ pub fn dock_view(state: &AppState) -> ui::DockView {
         AppMode::Record => record_dock(state),
         AppMode::Studio => vertical_dock(state),
         AppMode::Auto => auto_dock(state),
-        AppMode::Edit | AppMode::Settings => Dock::default(),
+        AppMode::Director | AppMode::Edit | AppMode::Settings => Dock::default(),
     };
     ui::DockView {
-        status: i18n::tr(dock.status),
+        status: dock.status.into(),
         error: dock.error,
         busy: dock.running.is_some(),
         progress: dock.running.flatten().unwrap_or(-1.0),
@@ -637,12 +656,13 @@ fn percent(text: &str) -> Option<f32> {
 fn live_dock(state: &AppState) -> Option<Dock> {
     match &state.live_clip {
         LiveClipState::Idle if state.live_progress.is_empty() => None,
-        LiveClipState::Idle => Some(Dock::idle(state.live_progress.clone())),
-        LiveClipState::Saving { output, .. } => Some(Dock::running(
-            format!("{} · {}", state.live_progress, file_name_lossy(output)),
+        LiveClipState::Idle => Some(Dock::idle(&state.live_progress)),
+        LiveClipState::Saving { output, .. } => Some(Dock::running_for(
+            &state.live_progress,
+            output,
             percent(&state.live_progress),
         )),
-        LiveClipState::Saved { output } => Some(Dock::saved(output, None)),
+        LiveClipState::Saved { output } => Some(Dock::saved(output, state.live_note.as_deref())),
         LiveClipState::Failed { message } => Some(Dock::failed("Not saved", message)),
     }
 }
@@ -653,13 +673,13 @@ fn render_dock(state: &AppState) -> Option<Dock> {
         RenderState::Running {
             progress, output, ..
         } => {
-            let name = file_name_lossy(output);
             let step = match state.remote_progress.as_str() {
                 "" => format!("Clipping — {:.0}%", progress.fraction() * 100.0),
                 step => step.to_owned(),
             };
-            Some(Dock::running(
-                format!("{step} · {name}"),
+            Some(Dock::running_for(
+                &step,
+                output,
                 Some(progress.fraction()).filter(|f| *f > 0.0),
             ))
         }
@@ -714,9 +734,22 @@ fn vertical_dock(state: &AppState) -> Dock {
     if let Some(dock) = shown {
         return dock;
     }
+    if let Some(setup) = &state.cutout.setup {
+        return Dock::running(setup, percent(setup));
+    }
+    let nobody = state.settings.studio_layout.cams.iter().position(|cam| {
+        let mut stills = state.cutout.stills.iter();
+        cam.cut_out && stills.any(|still| still.crop == cam.crop && still.person.is_none())
+    });
+    if let Some(cam) = nobody {
+        return Dock::idle(&format!(
+            "Nobody is seen in webcam {} now. Draw its box round the streamer",
+            cam + 1
+        ));
+    }
     let fixed = source.as_ref().is_some_and(|s| !s.is_live());
     Dock::idle(if fixed && state.selection.is_none() {
-        "Choose the part to save, then press Save 9:16 Clip"
+        "Choose the part to save, then press Save vertical clip"
     } else {
         "Webcams keep their shape; the gameplay fills its box"
     })
@@ -733,7 +766,7 @@ fn download_dock(state: &AppState) -> Dock {
         .collect();
     match running.as_slice() {
         [] => {}
-        [one] => return Dock::running(*one, percent(one)),
+        [one] => return Dock::running(one, percent(one)),
         many => {
             // How far they are together, once each knows.
             let known: Option<Vec<f32>> = many.iter().map(|p| percent(p)).collect();
@@ -743,20 +776,18 @@ fn download_dock(state: &AppState) -> Dock {
             } else {
                 format!("{} downloads at once", many.len())
             };
-            return Dock::running(status, together);
+            return Dock::running(&status, together);
         }
     }
-    let Some(last) = state.downloads.last() else {
-        return Dock::idle(String::new());
-    };
-    match &last.state {
-        DownloadState::Finished { output } => Dock {
-            status: saved_status(last, output),
+    match state.downloads.last().map(|last| (last, &last.state)) {
+        Some((last, DownloadState::Finished { output })) => Dock {
             output: Some(output.clone()),
-            ..Dock::default()
+            ..Dock::idle(&saved_status(last, output))
         },
-        DownloadState::Failed { error } => Dock::failed("Download failed", error.user_message()),
-        DownloadState::Running { .. } => Dock::idle(String::new()),
+        Some((_, DownloadState::Failed { error })) => {
+            Dock::failed("Download failed", &error.user_message())
+        }
+        Some((_, DownloadState::Running { .. })) | None => Dock::default(),
     }
 }
 
@@ -831,13 +862,13 @@ pub fn download_box_views(state: &AppState) -> Vec<ui::DownloadBoxView> {
 
 fn record_dock(state: &AppState) -> Dock {
     match &state.recording {
-        RecordingState::Idle => Dock::idle(state.recording_progress.clone()),
+        RecordingState::Idle => Dock::idle(&state.recording_progress),
         RecordingState::Running { .. } if state.recording_stopping => {
             Dock::running("Saving the recording", None)
         }
         RecordingState::Running { .. } => Dock::default(),
         RecordingState::Finished { output } => Dock::saved(output, None),
-        RecordingState::Failed { error } => Dock::failed("Recording failed", error),
+        RecordingState::Failed { error } => Dock::failed("Recording failed", &error.reason()),
     }
 }
 
@@ -848,18 +879,16 @@ fn auto_dock(state: &AppState) -> Dock {
             .source
             .as_deref()
             .filter(|path| state.loaded_media().map(|media| media.path.as_path()) != Some(*path));
-        let status = match other {
+        return match other {
             // Another video is open meanwhile.
-            Some(path) => format!("{} · {}", auto.status, file_name_lossy(path)),
-            None => auto.status.clone(),
+            Some(path) => Dock::running_for(&auto.status, path, auto.progress),
+            None => Dock::running(&auto.status, auto.progress),
         };
-        return Dock::running(status, auto.progress);
     }
     Dock {
-        status: auto.status.clone(),
         error: auto.failed,
-        running: None,
         output: auto.output.clone().filter(|_| !auto.failed),
+        ..Dock::idle(&auto.status)
     }
 }
 
@@ -923,6 +952,7 @@ pub fn work_view(state: &AppState) -> ui::WorkView {
         record: state.recording.is_running(),
         vertical: vertical || (rendering && state.render_vertical),
         auto: state.auto.task.is_some(),
+        director: state.director.busy() || state.director.setup.is_some(),
         edit: state.edit.export.is_some(),
     }
 }
@@ -942,6 +972,26 @@ pub fn notice_view(state: &AppState) -> ui::NoticeView {
 }
 
 /// An update of Cliptera, for its card and the About section.
+/// What Settings says of the media tools at `now`: when they were last the
+/// newest there are.
+fn media_tools_line(tools: Option<MediaTools>, now: DateTime<Local>) -> String {
+    let Some(tools) = tools else {
+        return String::new();
+    };
+    let days = tools.newest_at.map(|then| {
+        let then = DateTime::<Local>::from(then);
+        (now.date_naive() - then.date_naive()).num_days()
+    });
+    let checked = match days {
+        None => String::new(),
+        // A clock put back is no reason to say otherwise.
+        Some(..=0) => "Up to date, checked today. ".into(),
+        Some(1) => "Up to date, checked yesterday. ".into(),
+        Some(days) => format!("Last checked {days} days ago. "),
+    };
+    format!("{checked}They update by themselves after you close Cliptera.")
+}
+
 pub fn update_view(
     state: &AppState,
     package: Option<crate::domain::update::Package>,
@@ -1063,6 +1113,7 @@ pub fn update_view(
         status: i18n::tr(status),
         checking: state.app_update == UpdateStatus::Checking,
         automatic: state.settings.updates.automatic,
+        tools: i18n::tr(media_tools_line(state.media_tools, Local::now())),
     }
 }
 
@@ -1086,7 +1137,17 @@ pub fn quit_view(unfinished: Option<&Unfinished>, saving: bool) -> ui::QuitView 
 }
 
 pub fn playback_view(playback: &Playback) -> ui::PlaybackView {
-    let fraction = match playback.duration {
+    ui::PlaybackView {
+        loaded: playback.has_media(),
+        playing: playback.status == PlaybackStatus::Playing,
+        volume: playback.volume,
+        muted: playback.muted,
+    }
+}
+
+/// How far it has played.
+pub fn played_view(playback: &Playback) -> ui::PlayedView {
+    let position = match playback.duration {
         Some(duration) if duration.as_micros() > 0 => {
             (playback.position.as_secs_f64() / duration.as_secs_f64()).clamp(0.0, 1.0) as f32
         }
@@ -1095,13 +1156,9 @@ pub fn playback_view(playback: &Playback) -> ui::PlaybackView {
     let duration = playback
         .duration
         .map_or_else(|| "--:--:--.---".to_owned(), |d| d.to_string());
-    ui::PlaybackView {
-        loaded: playback.has_media(),
-        playing: playback.status == PlaybackStatus::Playing,
-        position: fraction,
-        time_text: format!("{} / {duration}", playback.position).into(),
-        volume: playback.volume,
-        muted: playback.muted,
+    ui::PlayedView {
+        position,
+        text: format!("{} / {duration}", playback.position).into(),
     }
 }
 
@@ -1110,7 +1167,7 @@ pub fn preview_text(state: &AppState) -> SharedString {
     if state.player_unavailable.is_some() {
         return i18n::tr("Playback unavailable");
     }
-    // Convey doesn't show an online source.
+    // Cuts & Subtitles doesn't show an online source.
     if state.mode == AppMode::Auto && state.media == MediaStatus::Empty {
         return "".into();
     }
@@ -1165,7 +1222,7 @@ pub fn source_view(state: &AppState) -> ui::SourceView {
         (_, RemoteStatus::Validating { url, .. }) => ui::SourceView {
             state: ui::SourceStateKind::Loading,
             platform: platform_kind(url.platform()),
-            loading_text: i18n::tr("Inspecting online source…"),
+            loading_text: i18n::tr("Checking the link…"),
             detail: url.as_str().into(),
             ..base
         },
@@ -1259,17 +1316,22 @@ fn remote_source_view(source: &RemoteMediaSource) -> ui::SourceView {
     }
 }
 
+/// The Clip Range: what of it stays as it is while a video plays, what goes
+/// on, and how much of a live stream is kept.
+#[derive(Debug, Clone, PartialEq)]
+pub struct ClipRangeView {
+    pub timeline: ui::TimelineView,
+    pub range: ui::RangeView,
+    pub kept: SharedString,
+}
+
 /// The Clip Range of the live stream open on Clip: all of its broadcast.
-pub fn broadcast_view(state: &AppState) -> ui::TimelineView {
+pub fn broadcast_view(state: &AppState) -> ClipRangeView {
     let broadcast = &state.broadcast;
     let playback = &state.playback;
     let reach = broadcast.reach(playback);
-    let (first, now) = reach.unwrap_or_default();
-    let span = now.as_secs_f64() - first.as_secs_f64();
-    let fraction = |time: Timecode| match span > 0.0 {
-        true => ((time.as_secs_f64() - first.as_secs_f64()) / span).clamp(0.0, 1.0) as f32,
-        false => 0.0,
-    };
+    let within = reach.unwrap_or_default();
+    let fraction = |time: Timecode| by_the_pixel(fraction_within(within, time));
     let chosen = |time: Option<Timecode>| -> SharedString {
         time.map(Timecode::to_hms_millis).unwrap_or_default().into()
     };
@@ -1280,23 +1342,12 @@ pub fn broadcast_view(state: &AppState) -> ui::TimelineView {
     }
     .and_then(|(start, end)| end.checked_sub(start))
     .filter(|kept| *kept > Timecode::ZERO);
-    ui::TimelineView {
+    let timeline = ui::TimelineView {
         active: true,
         has_duration: reach.is_some(),
         selectable: reach.is_some(),
         has_selection: range.is_some(),
         live: true,
-        duration: range
-            .map_or_else(
-                || "LIVE".to_owned(),
-                |range| range.duration().to_hms_millis(),
-            )
-            .into(),
-        start: chosen(broadcast.start),
-        end: chosen(broadcast.end),
-        start_fraction: broadcast.start.map_or(0.0, fraction),
-        end_fraction: broadcast.end.map_or(1.0, fraction),
-        labels: ModelRc::default(),
         note: match broadcast.past {
             _ if broadcast.fetching => {
                 let wanted = broadcast.going_to.unwrap_or_default();
@@ -1313,29 +1364,60 @@ pub fn broadcast_view(state: &AppState) -> ui::TimelineView {
             ),
             _ => i18n::tr("This site keeps no past — the stream since you opened it"),
         },
-        available: kept
-            .map(crate::app::controller::clock)
-            .unwrap_or_default()
+    };
+    let range = ui::RangeView {
+        duration: range
+            .map_or_else(
+                || "LIVE".to_owned(),
+                |range| range.duration().to_hms_millis(),
+            )
             .into(),
+        start: chosen(broadcast.start),
+        end: chosen(broadcast.end),
+        start_fraction: broadcast.start.map_or(0.0, fraction),
+        end_fraction: broadcast.end.map_or(1.0, fraction),
         playhead: match (reach, broadcast.shown(playback)) {
             (Some(_), Some(shown)) => fraction(shown),
             _ => -1.0,
         },
-        now: Timecode::from_micros(now.as_micros() / 1_000_000 * 1_000_000)
+        now: Timecode::from_micros(within.1.as_micros() / 1_000_000 * 1_000_000)
             .to_hms_millis()
+            .into(),
+    };
+    ClipRangeView {
+        timeline,
+        range,
+        kept: kept
+            .map(crate::app::controller::clock)
+            .unwrap_or_default()
             .into(),
     }
 }
 
+/// Where a time is between two, from 0 to 1.
+fn fraction_within((first, last): (Timecode, Timecode), time: Timecode) -> f32 {
+    let span = last.as_secs_f64() - first.as_secs_f64();
+    match span > 0.0 {
+        true => ((time.as_secs_f64() - first.as_secs_f64()) / span).clamp(0.0, 1.0) as f32,
+        false => 0.0,
+    }
+}
+
+/// A place on the Clip Range's track that goes on while a video plays, to
+/// about a pixel of the widest window. The range is drawn again when it
+/// changes, and finer steps can't be seen.
+fn by_the_pixel(fraction: f32) -> f32 {
+    (fraction * 4096.0).round() / 4096.0
+}
+
 /// On a live stream's broadcast the player's controls show its time.
-pub fn show_broadcast_time(view: &mut ui::PlaybackView, state: &AppState) {
-    let timeline = broadcast_view(state);
-    if let (Some((_, now)), Some(shown)) = (
+pub fn show_broadcast_time(view: &mut ui::PlayedView, state: &AppState) {
+    if let (Some(reach), Some(shown)) = (
         state.broadcast.reach(&state.playback),
         state.broadcast.shown(&state.playback),
     ) {
-        view.position = timeline.playhead.max(0.0);
-        view.time_text = format!("{shown} / {now}").into();
+        view.position = fraction_within(reach, shown);
+        view.text = format!("{shown} / {}", reach.1).into();
     }
 }
 
@@ -1370,41 +1452,29 @@ pub fn timeline_view(
     selection: Option<TimeRange>,
     position: Timecode,
     live_bounds: Option<(Timecode, Timecode)>,
-) -> ui::TimelineView {
+) -> ClipRangeView {
     const EMPTY_TIME: &str = "00:00:00.000";
 
-    let labels = |values: [String; 5]| -> ModelRc<SharedString> {
-        ModelRc::new(VecModel::from(
-            values
-                .into_iter()
-                .map(SharedString::from)
-                .collect::<Vec<_>>(),
-        ))
-    };
-
     let Some(source) = source else {
-        return ui::TimelineView {
-            active: false,
-            has_duration: false,
-            selectable: false,
-            has_selection: false,
-            live: false,
-            available: Default::default(),
-            playhead: -1.0,
-            now: Default::default(),
-            duration: EMPTY_TIME.into(),
-            start: EMPTY_TIME.into(),
-            end: EMPTY_TIME.into(),
-            start_fraction: 0.0,
-            end_fraction: 1.0,
-            labels: labels([
-                "00:00:00".into(),
-                "".into(),
-                "".into(),
-                "".into(),
-                "--:--:--".into(),
-            ]),
-            note: i18n::tr("Load a source to select a clip"),
+        return ClipRangeView {
+            timeline: ui::TimelineView {
+                active: false,
+                has_duration: false,
+                selectable: false,
+                has_selection: false,
+                live: false,
+                note: i18n::tr("Open a video to choose a clip"),
+            },
+            range: ui::RangeView {
+                duration: EMPTY_TIME.into(),
+                start: EMPTY_TIME.into(),
+                end: EMPTY_TIME.into(),
+                start_fraction: 0.0,
+                end_fraction: 1.0,
+                playhead: -1.0,
+                now: Default::default(),
+            },
+            kept: Default::default(),
         };
     };
 
@@ -1419,86 +1489,74 @@ pub fn timeline_view(
 
         let shown_start = range.map_or(base, |range| range.start());
         let shown_end = range.map_or(end, |range| range.end());
-        let fraction = |time: Timecode| {
-            if span == 0 {
-                0.0
-            } else {
-                (time.as_micros().saturating_sub(base.as_micros()) as f64 / span as f64)
-                    .clamp(0.0, 1.0) as f32
-            }
-        };
-        let tick = |quarter: u64| {
-            hms(Timecode::from_micros(
-                base.as_micros().saturating_add(span * quarter / 4),
-            ))
-        };
+        let fraction = |time: Timecode| by_the_pixel(fraction_within((base, end), time));
 
-        return ui::TimelineView {
-            active: true,
-            has_duration: false,
-            selectable,
-            has_selection: range.is_some(),
-            live: true,
-            duration: match range {
-                Some(range) => range.duration().to_hms_millis(),
-                None if selectable => Timecode::from_micros(span).to_hms_millis(),
-                None => "LIVE".to_owned(),
-            }
-            .into(),
-            start: shown_start.to_hms_millis().into(),
-            end: if selectable {
-                shown_end.to_hms_millis().into()
-            } else {
-                i18n::tr("LIVE")
+        return ClipRangeView {
+            timeline: ui::TimelineView {
+                active: true,
+                has_duration: false,
+                selectable,
+                has_selection: range.is_some(),
+                live: true,
+                note: match range {
+                    Some(_) => format!(
+                        "Selected {} → {}",
+                        shown_start.to_hms_millis(),
+                        shown_end.to_hms_millis()
+                    )
+                    .into(),
+                    None if selectable => {
+                        i18n::tr("Drag the handles, or press I and O, to choose the clip")
+                    }
+                    None => i18n::tr("Waiting for the live playback clock…"),
+                },
             },
-            start_fraction: fraction(shown_start),
-            end_fraction: if selectable { fraction(shown_end) } else { 1.0 },
-            labels: labels([tick(0), tick(1), tick(2), tick(3), "LIVE".into()]),
-            note: match range {
-                Some(_) => format!(
-                    "Selected {} → {}",
-                    shown_start.to_hms_millis(),
-                    shown_end.to_hms_millis()
-                )
-                .into(),
-                None if selectable => {
-                    i18n::tr("Drag the handles, or press I and O, to choose the clip")
+            range: ui::RangeView {
+                duration: match range {
+                    Some(range) => range.duration().to_hms_millis(),
+                    None if selectable => Timecode::from_micros(span).to_hms_millis(),
+                    None => "LIVE".to_owned(),
                 }
-                None => i18n::tr("Waiting for the live playback clock…"),
+                .into(),
+                start: shown_start.to_hms_millis().into(),
+                end: if selectable {
+                    shown_end.to_hms_millis().into()
+                } else {
+                    i18n::tr("LIVE")
+                },
+                start_fraction: fraction(shown_start),
+                end_fraction: if selectable { fraction(shown_end) } else { 1.0 },
+                playhead: -1.0,
+                now: Default::default(),
             },
-            available: if selectable {
+            kept: if selectable {
                 crate::app::controller::clock(Timecode::from_micros(span)).into()
             } else {
                 SharedString::new()
             },
-            playhead: -1.0,
-            now: Default::default(),
         };
     }
 
     let Some(duration) = source.duration().filter(|d| d.as_micros() > 0) else {
-        return ui::TimelineView {
-            active: true,
-            has_duration: false,
-            selectable: false,
-            has_selection: false,
-            live: false,
-            available: Default::default(),
-            playhead: -1.0,
-            now: Default::default(),
-            duration: i18n::tr("Unknown"),
-            start: EMPTY_TIME.into(),
-            end: "--:--:--.---".into(),
-            start_fraction: 0.0,
-            end_fraction: 1.0,
-            labels: labels([
-                "00:00:00".into(),
-                "".into(),
-                "".into(),
-                "".into(),
-                "--:--:--".into(),
-            ]),
-            note: i18n::tr("The source didn't report a seekable duration"),
+        return ClipRangeView {
+            timeline: ui::TimelineView {
+                active: true,
+                has_duration: false,
+                selectable: false,
+                has_selection: false,
+                live: false,
+                note: i18n::tr("The length of this video is unknown."),
+            },
+            range: ui::RangeView {
+                duration: i18n::tr("Unknown"),
+                start: EMPTY_TIME.into(),
+                end: "--:--:--.---".into(),
+                start_fraction: 0.0,
+                end_fraction: 1.0,
+                playhead: -1.0,
+                now: Default::default(),
+            },
+            kept: Default::default(),
         };
     };
 
@@ -1506,26 +1564,28 @@ pub fn timeline_view(
         .filter(|r| r.ensure_within(duration).is_ok())
         .unwrap_or_else(|| TimeRange::new(Timecode::ZERO, duration).expect("duration > 0"));
     let fraction = |t: Timecode| (t.as_micros() as f64 / duration.as_micros() as f64) as f32;
-    let tick = |quarter: u64| hms(Timecode::from_micros(duration.as_micros() * quarter / 4));
 
-    ui::TimelineView {
-        active: true,
-        has_duration: true,
-        selectable: true,
-        has_selection: selection.is_some(),
-        live: false,
-        available: Default::default(),
-        playhead: fraction(position).clamp(0.0, 1.0),
-        now: Default::default(),
-        duration: range.duration().to_hms_millis().into(),
-        start: range.start().to_hms_millis().into(),
-        end: range.end().to_hms_millis().into(),
-        start_fraction: fraction(range.start()),
-        end_fraction: fraction(range.end()),
-        labels: labels([tick(0), tick(1), tick(2), tick(3), tick(4)]),
-        note: i18n::tr(
-            "Click to see any moment. Drag the handles, or press I and O, to choose the clip",
-        ),
+    ClipRangeView {
+        timeline: ui::TimelineView {
+            active: true,
+            has_duration: true,
+            selectable: true,
+            has_selection: selection.is_some(),
+            live: false,
+            note: i18n::tr(
+                "Click to see any moment. Drag the handles, or press I and O, to choose the clip",
+            ),
+        },
+        range: ui::RangeView {
+            duration: range.duration().to_hms_millis().into(),
+            start: range.start().to_hms_millis().into(),
+            end: range.end().to_hms_millis().into(),
+            start_fraction: fraction(range.start()),
+            end_fraction: fraction(range.end()),
+            playhead: by_the_pixel(fraction(position).clamp(0.0, 1.0)),
+            now: Default::default(),
+        },
+        kept: Default::default(),
     }
 }
 
@@ -1538,12 +1598,12 @@ pub fn output_name_presentation(state: &AppState) -> (SharedString, SharedString
         .unwrap_or_else(|| "my_clip.mp4".to_owned());
     let error = validate_output_name(&state.output_name)
         .err()
-        .map(|err| capitalize(&err.to_string()))
+        .map(|err| i18n::tr(err.to_string()))
         .unwrap_or_default();
-    (placeholder.into(), error.into())
+    (placeholder.into(), error)
 }
 
-/// `HH:MM:SS` (whole seconds) for tick labels.
+/// `HH:MM:SS`, whole seconds.
 fn hms(t: Timecode) -> String {
     let secs = t.as_micros() / 1_000_000;
     format!(
@@ -1583,14 +1643,6 @@ fn whole(text: &str) -> String {
         .collect()
 }
 
-fn capitalize(text: &str) -> String {
-    let mut chars = text.chars();
-    chars
-        .next()
-        .map(|first| first.to_uppercase().chain(chars).collect())
-        .unwrap_or_default()
-}
-
 fn trim_float(value: f64) -> String {
     let text = format!("{value:.3}");
     text.trim_end_matches('0').trim_end_matches('.').to_owned()
@@ -1599,6 +1651,8 @@ fn trim_float(value: f64) -> String {
 #[cfg(test)]
 mod tests {
     use std::path::PathBuf;
+
+    use chrono::TimeZone;
 
     use super::*;
 
@@ -1616,6 +1670,57 @@ mod tests {
             RenderMode::Auto,
         ] {
             assert_eq!(render_mode_from_ui(render_mode_to_ui(mode)), mode);
+        }
+    }
+
+    #[test]
+    fn settings_tells_when_the_media_tools_were_the_newest() {
+        let now = Local.with_ymd_and_hms(2026, 12, 23, 10, 0, 0).unwrap();
+        let said = |then: Option<(u32, u32)>| {
+            let newest_at = then.map(|(day, hour)| {
+                Local
+                    .with_ymd_and_hms(2026, 12, day, hour, 0, 0)
+                    .unwrap()
+                    .into()
+            });
+            media_tools_line(Some(MediaTools { newest_at }), now)
+        };
+        let rest = "They update by themselves after you close Cliptera.";
+        assert_eq!(
+            said(Some((23, 1))),
+            format!("Up to date, checked today. {rest}")
+        );
+        // By the calendar, not 24 hours.
+        assert_eq!(
+            said(Some((22, 23))),
+            format!("Up to date, checked yesterday. {rest}")
+        );
+        assert_eq!(
+            said(Some((11, 9))),
+            format!("Last checked 12 days ago. {rest}")
+        );
+        // The clock was put back since.
+        assert_eq!(
+            said(Some((25, 9))),
+            format!("Up to date, checked today. {rest}")
+        );
+        assert_eq!(said(None), rest);
+        // The system's tools are not Cliptera's to update.
+        assert_eq!(media_tools_line(None, now), "");
+
+        for (text, arabic) in [
+            (said(Some((23, 1))), "اليوم"),
+            (said(Some((22, 23))), "أمس"),
+            (said(Some((21, 9))), "قبل يومين"),
+            (said(Some((18, 9))), "قبل 5 أيام"),
+            (said(Some((11, 9))), "قبل 12 يومًا"),
+            (said(None), "وحدها"),
+        ] {
+            i18n::set(crate::domain::Language::Arabic);
+            let translated = i18n::translate(&text);
+            i18n::set(crate::domain::Language::English);
+            assert!(translated.contains(arabic), "{text}: {translated}");
+            assert!(!translated.contains("update"), "{translated}");
         }
     }
 
@@ -1726,18 +1831,18 @@ mod tests {
         fn url_status_empty_invalid_and_detected() {
             let p = url_presentation(&state_with_url(""));
             assert_eq!(p.kind, ui::UrlStatusKind::Empty);
-            assert_eq!(p.text, "Platform: Waiting for URL...");
+            assert_eq!(p.text, "Waiting for a link");
             assert!(!p.can_validate);
 
             let p = url_presentation(&state_with_url("not a url"));
             assert_eq!(p.kind, ui::UrlStatusKind::Invalid);
-            assert!(p.text.starts_with("Not a valid URL"));
+            assert!(p.text.starts_with("Not a valid link"));
             assert!(!p.can_validate);
 
             let p = url_presentation(&state_with_url("https://youtu.be/abc"));
             assert_eq!(p.kind, ui::UrlStatusKind::Detected);
             assert_eq!(p.platform, ui::PlatformKind::Youtube);
-            assert_eq!(p.text, "YouTube detected · press Validate to inspect it");
+            assert_eq!(p.text, "YouTube · press Open link");
             assert!(p.can_validate);
 
             let p = url_presentation(&state_with_url("https://vimeo.com/1"));
@@ -1756,8 +1861,8 @@ mod tests {
                 },
             });
             let p = url_presentation(&state);
-            assert_eq!(p.text, "Kick detected · yt-dlp is required to validate it");
-            assert!(p.can_validate, "Validate still explains what is missing");
+            assert_eq!(p.text, "Kick · yt-dlp is needed to open it");
+            assert!(p.can_validate, "Open link still explains what is missing");
         }
 
         #[test]
@@ -1778,7 +1883,7 @@ mod tests {
             )));
             let p = url_presentation(&state);
             assert_eq!(p.kind, ui::UrlStatusKind::Validated);
-            assert_eq!(p.text, "YouTube · Source validated");
+            assert_eq!(p.text, "YouTube · Ready");
 
             state.remote = RemoteStatus::Failed {
                 input: url.to_string(),
@@ -1786,10 +1891,7 @@ mod tests {
             };
             let p = url_presentation(&state);
             assert_eq!(p.kind, ui::UrlStatusKind::Failed);
-            assert_eq!(
-                p.text,
-                "Validation failed: yt-dlp is required to inspect online video sources."
-            );
+            assert_eq!(p.text, "Couldn't open it: yt-dlp is needed to open links.");
 
             // Editing the URL returns to detection for the new text.
             state.url = UrlField::new("https://twitch.tv/videos/9".into());
@@ -1919,7 +2021,7 @@ mod tests {
             };
             let view = source_view(&state);
             assert_eq!(view.state, ui::SourceStateKind::Failed);
-            assert_eq!(view.error_title, "Unable to inspect this source");
+            assert_eq!(view.error_title, "This link couldn't be opened");
             assert!(view.error_message.contains("internet connection"));
             assert_eq!(
                 view.error_detail,
@@ -1940,32 +2042,59 @@ mod tests {
         #[test]
         fn timeline_uses_the_real_duration() {
             let none = timeline_view(None, None, Timecode::ZERO, None);
-            assert!(!none.active);
-            assert_eq!(none.duration, "00:00:00.000");
+            assert!(!none.timeline.active);
+            assert_eq!(none.range.duration, "00:00:00.000");
 
             let local = MediaSource::Local(bare_media("/v/a.mkv", 2_538_240));
             let view = timeline_view(Some(&local), None, Timecode::ZERO, None);
-            assert!(view.active && view.has_duration && view.selectable);
-            assert_eq!(view.duration, "00:42:18.240");
-            assert_eq!(view.start, "00:00:00.000");
-            assert_eq!(view.end, "00:42:18.240");
-            assert_eq!((view.start_fraction, view.end_fraction), (0.0, 1.0));
-            let labels: Vec<String> = (0..5)
-                .map(|i| slint::Model::row_data(&view.labels, i).unwrap().to_string())
-                .collect();
-            assert_eq!(
-                labels,
-                ["00:00:00", "00:10:34", "00:21:09", "00:31:43", "00:42:18"]
-            );
+            let ClipRangeView {
+                timeline, range, ..
+            } = &view;
+            assert!(timeline.active && timeline.has_duration && timeline.selectable);
+            assert_eq!(range.duration, "00:42:18.240");
+            assert_eq!(range.start, "00:00:00.000");
+            assert_eq!(range.end, "00:42:18.240");
+            assert_eq!((range.start_fraction, range.end_fraction), (0.0, 1.0));
+            // Nothing changed: the window isn't drawn again for it.
+            let again = timeline_view(Some(&local), None, Timecode::ZERO, None);
+            assert!(view == again);
 
             let selection = TimeRange::new(
                 Timecode::from_millis(634_560),
                 Timecode::from_millis(1_269_120),
             )
             .unwrap();
-            let view = timeline_view(Some(&local), Some(selection), Timecode::ZERO, None);
-            assert_eq!(view.duration, "00:10:34.560");
-            assert_eq!((view.start_fraction, view.end_fraction), (0.25, 0.5));
+            let range = timeline_view(Some(&local), Some(selection), Timecode::ZERO, None).range;
+            assert_eq!(range.duration, "00:10:34.560");
+            assert_eq!((range.start_fraction, range.end_fraction), (0.25, 0.5));
+        }
+
+        #[test]
+        fn while_a_video_plays_only_what_moves_is_told_anew() {
+            let local = MediaSource::Local(bare_media("/v/a.mkv", 3_600_000));
+            let at = |ms| {
+                let position = Timecode::from_millis(ms);
+                timeline_view(Some(&local), None, position, None)
+            };
+            let first = at(1_800_000);
+            assert_eq!(first.range.playhead, 0.5);
+            // A tenth of a second is less than a pixel of an hour's track.
+            assert!(at(1_800_100) == first);
+            let later = at(1_803_000);
+            assert!(later.range != first.range);
+            assert!(later.timeline == first.timeline && later.kept == first.kept);
+
+            let mut playback = Playback {
+                position: Timecode::from_millis(1_500),
+                duration: Some(Timecode::from_millis(3_000)),
+                ..Playback::default()
+            };
+            let (steady, played) = (playback_view(&playback), played_view(&playback));
+            assert_eq!(played.position, 0.5);
+            assert_eq!(played.text, "00:00:01.500 / 00:00:03.000");
+            playback.position = Timecode::from_millis(1_600);
+            assert!(playback_view(&playback) == steady);
+            assert!(played_view(&playback) != played);
         }
 
         #[test]
@@ -1978,7 +2107,7 @@ mod tests {
             assert_eq!(timeline_time(&state, 0.75), "01:30:00");
             let local = MediaSource::Local(bare_media("/v/a.mkv", 20_000));
             let view = timeline_view(Some(&local), None, Timecode::from_millis(5_000), None);
-            assert_eq!(view.playhead, 0.25);
+            assert_eq!(view.range.playhead, 0.25);
         }
 
         #[test]
@@ -1996,17 +2125,24 @@ mod tests {
                 Timecode::from_millis(90_000),
                 Some((Timecode::from_millis(60_000), Timecode::from_millis(90_000))),
             );
-            assert!(view.live && view.active && !view.has_duration && view.selectable);
-            assert!(!view.has_selection);
-            assert_eq!(view.duration, "00:00:30.000");
-            assert_eq!(view.end, "00:01:30.000");
+            let ClipRangeView {
+                timeline,
+                range,
+                kept,
+            } = view;
+            assert!(timeline.live && timeline.active);
+            assert!(!timeline.has_duration && timeline.selectable);
+            assert!(!timeline.has_selection);
+            assert_eq!(range.duration, "00:00:30.000");
+            assert_eq!(range.end, "00:01:30.000");
             assert_eq!(
-                view.note,
+                timeline.note,
                 "Drag the handles, or press I and O, to choose the clip"
             );
-            assert_eq!(view.available, "0:30");
+            assert_eq!(kept, "0:30");
             let waiting = timeline_view(Some(&live), None, Timecode::ZERO, None);
-            assert!(!waiting.selectable);
+            assert!(!waiting.timeline.selectable);
+            let waiting = waiting.range;
             assert_eq!(
                 (waiting.duration.as_str(), waiting.end.as_str()),
                 ("LIVE", "LIVE")
@@ -2015,8 +2151,8 @@ mod tests {
             let mut media = bare_media("/v/a.mkv", 0);
             media.duration = None;
             let view = timeline_view(Some(&MediaSource::Local(media)), None, Timecode::ZERO, None);
-            assert!(!view.has_duration);
-            assert_eq!(view.duration, "Unknown");
+            assert!(!view.timeline.has_duration);
+            assert_eq!(view.range.duration, "Unknown");
         }
 
         #[test]
@@ -2030,6 +2166,18 @@ mod tests {
                 output_name_presentation(&state).1,
                 "The name can't contain \"/\""
             );
+            i18n::set(crate::domain::Language::Arabic);
+            assert_eq!(
+                output_name_presentation(&state).1,
+                "لا يمكن أن يحتوي الاسم على \"/\""
+            );
+            // Two sentences, each found in the catalogue.
+            state.settings.auto_edit.subtitles = true;
+            assert_eq!(
+                auto_hint(&state),
+                "الترجمة تحتاج إعدادًا لمرة واحدة. راجع الترجمة التلقائية قبل النشر."
+            );
+            i18n::set(crate::domain::Language::English);
         }
 
         #[test]

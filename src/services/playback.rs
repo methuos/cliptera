@@ -8,6 +8,7 @@ use std::path::{Path, PathBuf};
 
 use thiserror::Error;
 
+use super::thumbnails::Online;
 use crate::domain::{TimeRange, Timecode, VideoQuality};
 
 #[derive(Debug, Error)]
@@ -57,6 +58,20 @@ pub struct VideoFrame {
     pub rgba: Vec<u8>,
 }
 
+impl VideoFrame {
+    /// Takes the place of a frame that wasn't shown yet and isn't to be any
+    /// more, as the page of its video was left.
+    pub const NOTHING: Self = Self {
+        width: 0,
+        height: 0,
+        rgba: Vec::new(),
+    };
+
+    pub fn is_nothing(&self) -> bool {
+        self.rgba.is_empty()
+    }
+}
+
 /// Receives frames on the backend's render thread. Must return quickly.
 pub type FrameSink = Box<dyn Fn(VideoFrame) + Send + Sync>;
 
@@ -87,6 +102,47 @@ pub struct PreviewMedia {
     /// Positions are the stream's own timestamps, not counted from where it
     /// was joined, so that they can be found again in its broadcast.
     pub own_clock: bool,
+    /// The site slows down whoever asks for all that follows at once: the
+    /// video is asked for a little at a time.
+    pub by_piece: bool,
+    /// For the pictures along the Clip Range. A live stream has none.
+    pub small: Option<SmallVideo>,
+}
+
+/// The smallest version of an online video that is good enough to look at.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct SmallVideo {
+    /// Read over the network, if it can be.
+    pub online: Option<Online>,
+    /// What a copy of it is made from.
+    pub copied_from: Option<CopySource>,
+}
+
+/// What a small copy of a video can be made from: either or both.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct CopySource {
+    /// Copied whole, unless that would be too large.
+    pub whole: Option<Version>,
+    /// Too long to be copied whole at once, it comes in pieces, and their
+    /// beginnings are copied: each has a keyframe.
+    pub pieces: Option<Pieces>,
+}
+
+/// One of the versions of a video a site told of.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct Version {
+    /// All the site told, as yt-dlp wrote it down.
+    pub info: std::sync::Arc<Vec<u8>>,
+    /// yt-dlp's name of the version.
+    pub format: String,
+}
+
+/// A video in pieces of some seconds.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct Pieces {
+    /// Their playlist.
+    pub list: Online,
+    pub bytes_a_second: u64,
 }
 
 /// A stretch of a file, played as part of a sequence.
@@ -149,11 +205,26 @@ pub trait PlaybackBackend {
     fn pause(&mut self) -> Result<(), PlaybackError>;
     /// Seeks precisely (not to the nearest keyframe).
     fn seek(&mut self, position: Timecode) -> Result<(), PlaybackError>;
+    /// Seeks as [`Self::seek`] does, one step of maybe many (a key held down):
+    /// the picture of the step before is shown first if it is on its way.
+    fn step(&mut self, position: Timecode) -> Result<(), PlaybackError> {
+        self.seek(position)
+    }
     /// Volume in `0.0..=1.0`.
     fn set_volume(&mut self, volume: f32) -> Result<(), PlaybackError>;
     fn set_muted(&mut self, muted: bool) -> Result<(), PlaybackError>;
     /// Loads `cuts` as one continuous video, paused at `start` seconds.
     fn load_sequence(&mut self, _cuts: &[SequenceCut], _start: f64) -> Result<(), PlaybackError> {
+        Err(unsupported())
+    }
+    /// Loads `cuts` as one continuous video whose sound is `sound`'s, all
+    /// along, instead of their own; paused at `start` seconds.
+    fn load_directed(
+        &mut self,
+        _cuts: &[SequenceCut],
+        _sound: Option<&Path>,
+        _start: f64,
+    ) -> Result<(), PlaybackError> {
         Err(unsupported())
     }
     /// Loads `path` to repeat without end, paused at `start` seconds.
@@ -283,6 +354,20 @@ pub(crate) mod tests {
         }
         fn set_muted(&mut self, muted: bool) -> Result<(), PlaybackError> {
             self.record(format!("mute {muted}"))
+        }
+        fn load_directed(
+            &mut self,
+            cuts: &[SequenceCut],
+            sound: Option<&Path>,
+            start: f64,
+        ) -> Result<(), PlaybackError> {
+            let name = |path: &Path| path.file_name().unwrap().to_string_lossy().into_owned();
+            let cuts = cuts
+                .iter()
+                .map(|cut| format!("{}@{:.2}+{:.2}", name(&cut.path), cut.start, cut.length));
+            let cuts = cuts.collect::<Vec<_>>().join(", ");
+            let sound = sound.map_or("its own sound".into(), name);
+            self.record(format!("direct {cuts} | {sound} at {start:.2}"))
         }
         fn load_sequence(&mut self, cuts: &[SequenceCut], start: f64) -> Result<(), PlaybackError> {
             let cuts: Vec<String> = cuts

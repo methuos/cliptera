@@ -1,22 +1,32 @@
 // What Edit shows and the callbacks it raises. Rust (src/ui/bridge/edit.rs)
 // writes these from EditorState; times are timeline seconds.
 
-export enum EditKind { none, clip, text, music, moment, layer }
+import { StudioRectView } from "state.slint";
+
+// `effects` are those of a clip, on a row of their own.
+export enum EditKind { none, clip, text, music, moment, layer, blur, effects }
 export enum EditNumber {
-    speed, volume, brightness, contrast, saturation, fade-in, fade-out, text-size, music-volume,
-    layer-size, layer-volume, layer-opacity,
+    speed, volume, brightness, contrast, saturation, fade-in, fade-out, music-volume,
+    layer-volume, layer-opacity, blur-strength,
 }
-export enum EditChoice { filter, text-color, text-style, music-fade, aspect, fit, quality }
+export enum EditChoice { filter, text-color, text-style, music-fade, aspect, fit, quality, rotation }
+// What a click on a clip does: selects it, or splits it where it is clicked.
+export enum EditTool { select, split }
 export enum EditCommand {
     play, mute, split, delete, duplicate, nudge-left, nudge-right, trim-start, trim-end,
     step-back, step-forward, rotate, flip, reset-clip, add-text, undo, redo, clear-timeline,
     clear-unused, export, cancel-export, play-hook, full-screen, layer-centre, layer-fill,
+    pick-part, pick-again, stop-picking, save-part, add-blur, copy, paste, cut,
+    // The Hook button, and taking everything out of the hook.
+    hook, delete-hook,
 }
 
 export struct EditAssetView {
     id: int,
     name: string,
     detail: string,
+    // Its length alone, where the detail doesn't fit.
+    length: string,
     picture: image,
     has-picture: bool,
     audio: bool,
@@ -38,6 +48,14 @@ export struct EditClipView {
     note: string,
     fade-in: float,
     fade-out: float,
+    // For its right-click menu.
+    speed: float,
+    muted: bool,
+    filter: int,
+    flipped: bool,
+    // What its effects are, "Warm · 1.5×"; empty without any.
+    effects: string,
+    effects-selected: bool,
     selected: bool,
     missing: bool,
 }
@@ -55,7 +73,38 @@ export struct EditMomentView {
     length: float,
     // In the intro, played before the video.
     placed: bool,
+    // The second one for a moment whose part is under the intro.
+    row: int,
     selected: bool,
+}
+
+// By which part something on the timeline is held: its body moves it, an end
+// makes it longer or shorter.
+export enum EditGrip { body, start, end }
+
+// The text, blur, moment or what is on top that is selected, on its track.
+export struct EditChosenView {
+    // `none` while nothing with a time of its own is selected.
+    kind: EditKind,
+    id: int,
+    // Its place in its track's list.
+    index: int,
+    // Where its block is, in timeline seconds; a moment in the intro is not
+    // under its part.
+    start: float,
+    end: float,
+    row: int,
+}
+
+// What is dragged along the timeline: the selected one.
+export struct EditDragView {
+    active: bool,
+    grip: EditGrip,
+    // Where it snapped to; -1 where it didn't.
+    guide: float,
+    // "0:02.50 – 0:05.50" and "3.00 s"
+    times: string,
+    length: string,
 }
 
 // The hook: parts of the video played before it.
@@ -75,9 +124,6 @@ export struct EditLayerView {
     start: float,
     end: float,
     row: int,
-    // How far each edge can still be pulled out: a video ends with its file.
-    room-before: float,
-    room-after: float,
     picture: image,
     has-picture: bool,
     selected: bool,
@@ -95,9 +141,17 @@ export struct EditOnTopView {
     size: float,
     ratio: float,
     opacity: float,
+    // When it shows, in timeline seconds.
+    start: float,
+    end: float,
     picture: image,
     has-picture: bool,
     selected: bool,
+    // A part of the video itself: `crop` of its whole picture, or with
+    // `cut-out` only the person in it, who then is `picture`.
+    part: bool,
+    crop: StudioRectView,
+    cut-out: bool,
 }
 
 export struct EditTextView {
@@ -118,16 +172,50 @@ export struct EditOverlayView {
     // How tall its letters stand, as a fraction of the picture's shorter
     // side; its font, and the size to draw it at for letters 1 px tall.
     letters: float,
+    // Its size, and the smallest and largest it can be made.
+    size: float,
+    smallest: float,
+    largest: float,
     family: string,
     em: float,
+    // How tall the export makes its lines, in ems.
+    line: float,
     color: color,
     back: color,
     style: int,
+    // When it shows, in timeline seconds.
+    start: float,
+    end: float,
+    selected: bool,
+}
+
+// A part of the picture blurred at the playhead.
+export struct EditBlurView {
+    id: int,
+    // Its centre and size, as fractions of the picture.
+    x: float,
+    y: float,
+    width: float,
+    height: float,
+    strength: float,
+    // When it shows, in timeline seconds.
+    start: float,
+    end: float,
+    // The whole picture blurred as strongly, of which it shows its part.
+    picture: image,
+    has-picture: bool,
     selected: bool,
 }
 
 export struct EditClipProps {
+    id: int,
     name: string,
+    // Where it is on the timeline, in timeline seconds.
+    start: float,
+    length: float,
+    // Quarter turns clockwise.
+    rotation: int,
+    flipped: bool,
     speed: float,
     volume: float,
     filter: int,
@@ -139,8 +227,12 @@ export struct EditClipProps {
 }
 
 export struct EditTextProps {
+    id: int,
     text: string,
     size: float,
+    // The smallest and largest it can be made.
+    smallest: float,
+    largest: float,
     color: color,
     // Not one of the colours offered.
     custom: bool,
@@ -154,6 +246,22 @@ export struct EditLayerProps {
     size: float,
     volume: float,
     opacity: float,
+    // A part of the video, and where it is in the video's picture.
+    part: bool,
+    crop: StudioRectView,
+    cut-out: bool,
+    see-through: bool,
+}
+
+// Where the selected text, blur or what is on top is on the picture: its
+// centre and size as fractions of the picture (a text's and a layer's height
+// follow from their width).
+export struct EditPlaceView {
+    id: int,
+    x: float,
+    y: float,
+    width: float,
+    height: float,
 }
 
 export struct EditMusicView {
@@ -164,7 +272,54 @@ export struct EditMusicView {
     selected: bool,
 }
 
+export enum ProjectAsk { none, new, open, leave }
+
+// The project Edit's work is saved in.
+export struct EditProjectView {
+    // Its file's name, once it has one.
+    named: bool,
+    name: string,
+    path: string,
+    unsaved: bool,
+    saving: bool,
+    opening: bool,
+    // What waits for an answer about its unsaved work.
+    asking: ProjectAsk,
+}
+
+// Unsaved work of a Cliptera that ended without closing.
+export struct EditFoundView {
+    shown: bool,
+    // Empty for a project never saved.
+    name: string,
+    // How long ago it was kept, and how much is in it.
+    when: string,
+    detail: string,
+}
+
 export global EditUi {
+    in property <EditProjectView> project;
+    in property <[string]> recent-projects;
+    in property <EditFoundView> found;
+    // A file on the timeline that is missing; 0 for none.
+    in property <int> missing;
+    callback new-project();
+    callback open-project();
+    callback open-recent(int);
+    callback forget-recent();
+    callback save-project();
+    callback save-project-as();
+    // The answers about unsaved work: save it first, give it up, or stay.
+    callback ask-save();
+    callback ask-discard();
+    callback ask-stay();
+    // About the unsaved work found.
+    callback found-open();
+    callback found-delete();
+    callback found-later();
+    // Asks for the file of a media that is missing.
+    callback relink(int);
+
     in property <[EditAssetView]> assets;
     in property <[EditClipView]> clips;
     in property <[EditTextView]> texts;
@@ -174,17 +329,43 @@ export global EditUi {
     in property <[EditMomentView]> moments;
     in property <[EditLayerView]> layers;
     in property <[EditOnTopView]> on-top;
+    // Blurs on the timeline, and those at the playhead.
+    in property <[EditTextView]> blurs;
+    in property <[EditBlurView]> blurred;
+    in property <int> blur-rows;
+    in property <float> blur-strength;
+    // The text whose box on the picture is being typed in; 0 for none.
+    in property <int> typing;
+    // Counted up, the keys go back to the page: once something is chosen in a
+    // menu, a button or slider is pressed, or a field of the inspector is done
+    // with.
+    in-out property <int> keys-back;
+    // Something copied can be pasted.
+    in property <bool> can-paste;
     in property <int> layer-rows;
     in property <int> text-rows;
+    in property <int> hook-rows;
+    // The Hook row shows only while it is used, and the Effects row once a
+    // clip has any.
+    in property <bool> hook-shown;
+    in property <bool> has-effects;
+    in property <EditChosenView> chosen;
+    in property <EditDragView> drag;
+    // What is dragged on the timeline snaps to what is near; N switches it.
+    in-out property <bool> magnet: true;
     in property <int> importing;
 
     in property <EditKind> kind;
     in property <EditClipProps> clip;
     in property <EditTextProps> text;
     in property <EditLayerProps> layer;
-    // Changes when the text field must show `text` again.
-    in property <int> text-revision;
+    in property <EditPlaceView> geometry;
     in property <[color]> text-colors;
+    // What a click on a clip does; V and B choose.
+    in-out property <EditTool> tool: EditTool.select;
+    // The timeline's height, dragged at its top; 0 as tall as its tracks
+    // need, up to a share of the page.
+    in-out property <length> timeline-height: 0px;
 
     in property <int> aspect;
     in property <int> fit;
@@ -197,6 +378,8 @@ export global EditUi {
     in property <float> total;
     in property <float> position;
     in property <string> time-text;
+    // Where the playhead is, always with its tenths, so it stands still.
+    in property <string> position-text;
     in property <bool> playing;
     in property <float> volume: 1;
     in property <bool> muted;
@@ -218,6 +401,16 @@ export global EditUi {
     in property <image> frame;
     in property <bool> has-frame;
     in property <string> preview-text;
+    // The whole picture of the clip that plays, where a part of it is shown.
+    in property <image> whole;
+    in property <bool> has-whole;
+    in property <float> whole-aspect: 16.0 / 9.0;
+    // A box is being drawn on it: for a new part, or again for the selected
+    // one.
+    in property <bool> picking;
+    in property <bool> picking-again;
+    // About the selected part without its background.
+    in property <string> part-note;
 
     in property <bool> can-undo;
     in property <bool> can-redo;
@@ -236,6 +429,15 @@ export global EditUi {
     callback set-number(EditNumber, float);
     callback set-choice(EditChoice, int);
     callback add-files();
+    // Files to edit: after what is on the timeline, and shown.
+    callback open-files();
+    callback cut-part(StudioRectView);
+    callback set-cut-out(bool);
+    callback set-see-through(bool);
+    // What a pointer at (x, y) takes hold of: -1 nothing, 0 the box, 1 to 4 a
+    // corner; the last two are how far a corner reaches.
+    pure callback part-hit(StudioRectView, float, float, float, float) -> int;
+    pure callback part-drag(StudioRectView, int, float, float) -> StudioRectView;
     callback add-music();
     // Videos, pictures or GIFs to put on top of the video, at the playhead.
     callback add-layers();
@@ -249,16 +451,35 @@ export global EditUi {
     callback move-clip(int, float);
     callback trim-clip(int, float, float);
     callback move-text(int, float, float);
-    callback time-text-item(int, float, float);
+    // A text's box resized by a corner: its centre and its size.
+    callback size-text(int, float, float, float);
+    callback start-typing(int);
+    callback stop-typing();
+    callback type-text(int, string);
+    // A blur moved or resized: its centre, width and height.
+    callback place-blur(int, float, float, float, float);
+    // Pastes what was copied, centred on a place on the picture.
+    callback paste-at(float, float);
     // A layer placed on the picture: its centre and its width.
     callback move-layer(int, float, float, float);
-    callback time-layer(int, float, float);
+    // Takes hold of something on the timeline at a time, drags it to
+    // another, and lets go of it: one undo step. How many seconds a pixel is
+    // says how near it snaps; the last says whether it does.
+    callback grab(EditKind, int, EditGrip, float);
+    callback drag-to(float, float, bool);
+    callback drop();
+    callback cancel-drag();
+    // Where an edge dragged to a time from another goes, a clip's or that of
+    // a new moment: a frame, or what is near.
+    pure callback snapped(float, float, float, bool) -> float;
+    snapped(at, from, pixel, snap) => { at }
     // Timeline seconds, in either order.
     callback add-to-hook(float, float);
-    // A moment dragged along the hook's row, dropped with its left edge at
-    // a time; up to `reach` seconds past the intro is still at the start.
-    callback place-moment(int, float, float);
-    callback text-edited(string);
     callback name-edited(string);
     pure callback clock(float) -> string;
+    // A time typed in, as seconds ("75", "1:15", "1:15.5"); -1 if it is none.
+    pure callback parse-time(string) -> float;
+    // A percentage typed in, as a share ("25", "12.5 %", "12,5"); -1 if it is
+    // none.
+    pure callback parse-percent(string) -> float;
 }

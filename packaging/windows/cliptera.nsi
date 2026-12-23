@@ -17,6 +17,9 @@ RequestExecutionLevel user
 !define APP "Cliptera"
 !define UNINSTALL_KEY "Software\Microsoft\Windows\CurrentVersion\Uninstall\Cliptera"
 !define APPLICATION_KEY "Software\Classes\Applications\cliptera.exe"
+; Saved projects (.cliptera), which a double-click opens.
+!define PROJECT_KEY "Software\Classes\Cliptera.Project"
+!define PROJECT_EXTENSION_KEY "Software\Classes\.cliptera"
 ; Where Cliptera keeps its media tools (directories::ProjectDirs, data_local_dir).
 !define TOOLS "$LOCALAPPDATA\Cliptera\Cliptera\data\tools"
 
@@ -162,6 +165,10 @@ Section "${APP}" SecApp
   WriteRegStr HKCU "${APPLICATION_KEY}\DefaultIcon" "" "$INSTDIR\cliptera.exe,0"
   WriteRegStr HKCU "${APPLICATION_KEY}\shell\open\command" "" '"$INSTDIR\cliptera.exe" "%1"'
   !insertmacro VideoTypes OfferFor
+  WriteRegStr HKCU "${PROJECT_KEY}" "" "${APP} project"
+  WriteRegStr HKCU "${PROJECT_KEY}\DefaultIcon" "" "$INSTDIR\cliptera.exe,0"
+  WriteRegStr HKCU "${PROJECT_KEY}\shell\open\command" "" '"$INSTDIR\cliptera.exe" "%1"'
+  WriteRegStr HKCU "${PROJECT_EXTENSION_KEY}" "" "Cliptera.Project"
   ; SHCNE_ASSOCCHANGED: Explorer reads the file types again.
   System::Call 'shell32::SHChangeNotify(i 0x08000000, i 0, p 0, p 0)'
 SectionEnd
@@ -189,7 +196,7 @@ Section "-Media tools" SecTools
   ${EndIf}
 SectionEnd
 
-LangString DESC_App ${LANG_ENGLISH} "The ${APP} program, its Start menu entry and $\"Open with$\" for videos."
+LangString DESC_App ${LANG_ENGLISH} "The ${APP} program, its Start menu entry, $\"Open with$\" for videos and saved projects."
 LangString DESC_Desktop ${LANG_ENGLISH} "A shortcut to ${APP} on the desktop."
 !insertmacro MUI_FUNCTION_DESCRIPTION_BEGIN
   !insertmacro MUI_DESCRIPTION_TEXT ${SecApp} $(DESC_App)
@@ -209,6 +216,8 @@ Section "Uninstall"
   DeleteRegKey HKCU "${UNINSTALL_KEY}"
   DeleteRegKey HKCU "${APPLICATION_KEY}"
   !insertmacro VideoTypes OfferNoLongerFor
+  DeleteRegKey HKCU "${PROJECT_KEY}"
+  DeleteRegKey HKCU "${PROJECT_EXTENSION_KEY}"
   System::Call 'shell32::SHChangeNotify(i 0x08000000, i 0, p 0, p 0)'
 
   ; The tools are large but shared by every later install: kept unless asked.

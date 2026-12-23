@@ -17,7 +17,7 @@ use cliptera::infrastructure::ytdlp::{export_cached, record, Shape};
 use cliptera::infrastructure::{auto_edit, editor};
 use cliptera::services::auto_edit::{AutoEditReporter, EditRequest, Subtitles};
 use cliptera::services::background::{Background, ServiceEvent};
-use cliptera::services::editor::{ExportRequest, ImportRequest};
+use cliptera::services::editor::{ExportReporter, ExportRequest, ImportRequest};
 use cliptera::services::operation::{CachedCut, Operation, OperationControl};
 use cliptera::services::render::{RenderEvent, RenderService};
 
@@ -239,7 +239,7 @@ fn exports(rate: &str) {
         }
     }
 
-    // Convey: pauses and by time, in each layout.
+    // Cuts & Subtitles: pauses and by time, in each layout.
     for (cut, layout) in [
         (CutMode::Pauses, ClipLayout::Original),
         (CutMode::Pauses, ClipLayout::Blur),
@@ -303,7 +303,12 @@ fn exports(rate: &str) {
             assert!((length - 5.0).abs() < 0.1, "{length}");
         }
         for file in summary.files {
-            check(&rt, &format!("Convey {cut:?} {layout:?}"), &file, rate);
+            check(
+                &rt,
+                &format!("Cuts & Subtitles {cut:?} {layout:?}"),
+                &file,
+                rate,
+            );
         }
     }
 
@@ -327,15 +332,17 @@ fn exports(rate: &str) {
         let b = project.append(1).unwrap();
         project.trim(b, 3.5678, 0.0);
         let save = |project: &EditProject| {
+            let (background, _events) = Background::new(rt.handle().clone());
             rt.block_on(editor::export(
                 &ExportRequest {
                     ffmpeg: ffmpeg.into(),
                     ffprobe: ffprobe.into(),
                     project: project.clone(),
                     fonts: Default::default(),
+                    part: None,
                     output: dir.path().join("edit.mp4"),
                 },
-                &|_, _| {},
+                &ExportReporter::new(1, background.sink()),
             ))
             .unwrap()
         };

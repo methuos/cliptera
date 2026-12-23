@@ -1,16 +1,22 @@
 use cliptera::domain::fonts::{ArabicFont, LatinFont};
 use cliptera::ui::{
-    AppModeKind, AppWindow, AutoOptionsView, DockView, DownloadBoxView, DownloadView,
-    EditAssetView, EditClipProps, EditClipView, EditHookView, EditKind, EditLayerView,
-    EditMomentView, EditMusicView, EditOnTopView, EditOverlayView, EditTextProps, EditTextView,
-    EditUi, FontView, NoticeView, QuitView, SettingsSection, SourceStateKind, SourceView,
-    StudioCamView, StudioRectView, SubtitleCheck, SubtitleLineView, Theme, ThemeMode, UiState,
-    UpdateStage, UpdateView,
+    AppModeKind, AppWindow, AutoOptionsView, DirectorCameraView, DirectorDoubtView,
+    DirectorFaceView, DirectorFactView, DirectorKeyView, DirectorLevel, DirectorMeasureView,
+    DirectorOnlookerView, DirectorOptions, DirectorPaneView, DirectorShotProps, DirectorShotView,
+    DirectorSpeakerView, DirectorStageView, DirectorTurnView, DirectorUi, DockView,
+    DownloadBoxView, DownloadView, EditAssetView, EditClipProps, EditClipView, EditFoundView,
+    EditHookView, EditKind, EditLayerProps, EditLayerView, EditMomentView, EditMusicView,
+    EditOnTopView, EditOverlayView, EditProjectView, EditTextProps, EditTextView, EditUi, FontView,
+    NoticeView, PlayedView, ProjectAsk, QuitView, RangeView, SettingsSection, SourceStateKind,
+    SourceView, StudioCamView, StudioRectView, SubtitleCheck, SubtitleLineView, Theme, ThemeMode,
+    TimelineView, UiState, UpdateStage, UpdateView,
 };
 use i_slint_backend_testing::{
     AccessibleRole, ElementHandle, ElementQuery, TestingBackend, TestingBackendOptions,
 };
 use slint::{Brush, Color, ComponentHandle, Image, ModelRc, SharedPixelBuffer, VecModel};
+use std::cell::Cell;
+use std::rc::Rc;
 
 /// Writes a PPM screenshot when `CLIPTERA_UI_CAPTURE_DIR` is set.
 fn capture(snapshot: &slint::SharedPixelBuffer<slint::Rgba8Pixel>, name: &str) {
@@ -81,6 +87,15 @@ fn pictured(window: &AppWindow, label: &str, picture: &str) {
             "{picture} of {label} at {from:?} {extent:?}, the card at {at:?} {size:?}"
         );
     }
+}
+
+/// Where the last button over Vertical's video ends.
+fn row_end(window: &AppWindow) -> f32 {
+    ["Adjust webcam 1", "ضبط الكاميرا 1"]
+        .iter()
+        .find_map(|label| ElementHandle::find_by_accessible_label(window, label).next())
+        .map(|button| button.absolute_position().x + button.size().width)
+        .expect("the button to adjust a webcam")
 }
 
 /// A control's whole box is inside a window `width` by `height`.
@@ -170,8 +185,12 @@ fn readable(theme: &Theme, name: &str) {
         ("mode-auto", theme.get_mode_auto()),
         ("mode-download", theme.get_mode_download()),
         ("mode-edit", theme.get_mode_edit()),
+        ("mode-director", theme.get_mode_director()),
         ("mode-record", theme.get_mode_record()),
         ("hook", theme.get_hook()),
+        ("track-text", theme.get_track_text()),
+        ("track-blur", theme.get_track_blur()),
+        ("track-top", theme.get_track_top()),
     ] {
         let ratio = contrast(theme.invoke_on_fill(tone), theme.invoke_fill(tone));
         assert!(ratio >= 4.5, "{name}: text on {tone_name} is {ratio:.2}:1");
@@ -237,6 +256,457 @@ fn every_text_reads_at_a_glance() {
     assert!(checked > 100, "only {checked} font sizes found");
 }
 
+/// A podcast of two cameras and three people, analyzed, in Speaker View.
+fn fill_director(window: &AppWindow) {
+    let ui = window.global::<DirectorUi>();
+    let camera = |number: i32| DirectorCameraView {
+        id: number,
+        number,
+        name: format!("A long name of a recording, camera {number}.mp4").into(),
+        detail: "1920×1080 · 29.97 fps · 1:02:05.0".into(),
+        note: match number {
+            1 => "Its sound and its time are used",
+            2 => "In time, by its sound (93% sure)",
+            _ => "Not sure when it starts (12%): set it yourself",
+        }
+        .into(),
+        asks: number == 3,
+        good: number < 3,
+        master: number == 1,
+        enabled: true,
+        sounds: model(vec!["1 · stereo · eng".into(), "2 · mono".into()]),
+        start: "4.37".into(),
+        ..Default::default()
+    };
+    ui.set_cameras(model((1..4).map(camera).collect()));
+    ui.set_camera_names(model(vec!["1 · left.mp4".into(), "2 · right.mp4".into()]));
+    ui.set_several(true);
+    ui.set_download(37);
+    ui.set_options(DirectorOptions {
+        short: 1,
+        rhythm: 1,
+        framing: 1,
+        delay: 3,
+        speakers: true,
+        reframe: true,
+        smooth: true,
+        ..Default::default()
+    });
+    let tones = [0x7c3aed, 0x0e7490, 0xb45309].map(|c| Color::from_argb_encoded(0xff00_0000 | c));
+    let fact = |label: &str, value: &str| DirectorFactView {
+        label: label.into(),
+        value: value.into(),
+    };
+    ui.set_counts(model(vec![
+        fact("speakers", "2"),
+        fact("detected people", "5"),
+        fact("cameras", "3"),
+        fact("shots", "412"),
+    ]));
+    let level = |n: i32| match n {
+        0 => (DirectorLevel::High, "High"),
+        1 => (DirectorLevel::Moderate, "Moderate"),
+        2 => (DirectorLevel::Low, "Low"),
+        _ => (DirectorLevel::Unresolved, "Unresolved"),
+    };
+    ui.set_speakers(model(
+        (0..2)
+            .map(|n| DirectorSpeakerView {
+                id: n,
+                name: if n == 1 { "سارة".into() } else { "".into() },
+                placeholder: format!("Speaker {}", ["A", "B"][n as usize]).into(),
+                tone: tones[n as usize],
+                detail: "Speaks 24 times, 12:05.3 · 51% of all speech".into(),
+                voice: level(n).0,
+                voice_word: level(n).1.into(),
+                r#match: level(n + 1).0,
+                match_word: level(n + 1).1.into(),
+                face: "Their face is known for 62% of what they say".into(),
+                asks: n == 1,
+                numbers: "Voice separation 0.97 · match 0.57\nFace detection 0.91 · tracking 1.00"
+                    .into(),
+                shown: n == 0,
+            })
+            .collect(),
+    ));
+    ui.set_onlookers(model(
+        (2..5)
+            .map(|n| DirectorOnlookerView {
+                id: n,
+                placeholder: format!("Face {}", ["C", "D", "E"][n as usize - 2]).into(),
+                tone: tones[2],
+                detail: "Not heard speaking · seen for 1:24.2".into(),
+                numbers: "Face detection 0.91 · tracking 1.00".into(),
+                ..Default::default()
+            })
+            .collect(),
+    ));
+    ui.set_brief("11 more faces were seen only for a moment".into());
+    ui.set_measures(model(
+        (0..4)
+            .map(|n| DirectorMeasureView {
+                label: [
+                    "Voice separation",
+                    "Speaking-face detection",
+                    "Voice-to-face association",
+                    "Association coverage",
+                ][n as usize]
+                    .into(),
+                level: level(n).0,
+                word: level(n).1.into(),
+                number: "0.57".into(),
+                value: 0.9 - 0.2 * n as f32,
+                about:
+                    "How strong the evidence is that the faces given to the speakers are theirs."
+                        .into(),
+            })
+            .collect(),
+    ));
+    ui.set_matched("Faces known for 1 of 2 speakers".into());
+    ui.set_matched_level(DirectorLevel::Low);
+    ui.set_uncertain("33 uncertain parts, 0:56.7 in all".into());
+    ui.set_shot_facts(model(vec![
+        fact("Average length", "4.8 s"),
+        fact("At the recording's own cuts", "56 of 57 changes"),
+    ]));
+    ui.set_restless("Many shots are short. Try a calmer rhythm.".into());
+    ui.set_owners(model(vec![
+        "No speaker".into(),
+        "Speaker A".into(),
+        "سارة".into(),
+    ]));
+    ui.set_output(model(vec![
+        fact("Picture", "1080 × 1920 (9:16)"),
+        fact("Format", "MP4 · H.264 · AAC"),
+    ]));
+    ui.set_doubts(model(vec![DirectorDoubtView {
+        start: 40.0,
+        length: 6.0,
+    }]));
+    ui.set_analyzed(true);
+    ui.set_edits(true);
+    ui.set_can_edit(true);
+    ui.set_shot(DirectorShotProps {
+        there: true,
+        id: 2,
+        title: "Shot 3, 0:16.0 – 0:24.0".into(),
+        reason: "It isn't sure enough whose face goes with the voice, so nobody is picked out"
+            .into(),
+        level: DirectorLevel::Unresolved,
+        word: "Unresolved".into(),
+        number: "0.30".into(),
+        from: 16.0,
+        length: 8.0,
+        start: "0:16.0".into(),
+        end: "0:24.0".into(),
+        facts: model(vec![
+            fact("Shows", "Speaker A"),
+            fact("Crop", "607 × 1080 px, x 192, y 0"),
+        ]),
+        warning:
+            "The whole scene is shown to be safe. Pick someone under Shows if you know better."
+                .into(),
+        same_next: true,
+        can_join: true,
+        framed: true,
+        one_frame: true,
+        here: true,
+        ..Default::default()
+    });
+    ui.set_frame(picture(90, 640, 360));
+    ui.set_has_frame(true);
+    ui.set_total(96.0);
+    ui.set_position(18.0);
+    ui.set_clock_text("0:18.0".into());
+    ui.set_length_text("1:36.0".into());
+    ui.set_now_camera("Camera 1 · A long name of a recording, camera 1.mp4".into());
+    ui.set_now_shown("Speaker A".into());
+    ui.set_now_speaks("Speaker A speaks".into());
+    ui.set_now_change("A cut of the recording itself".into());
+    ui.set_now_crop("607 × 1080 px, x 192, y 0".into());
+    ui.set_panes(model(vec![DirectorPaneView {
+        place: rect(0.0, 0.0, 1.0, 1.0),
+        crop: rect(0.1, 0.0, 0.316, 1.0),
+    }]));
+    ui.set_faces(model(
+        (0..3)
+            .map(|n| DirectorFaceView {
+                x: 0.2 + 0.25 * n as f32,
+                y: if n == 1 { 0.01 } else { 0.3 },
+                width: 0.1,
+                height: 0.2,
+                label: format!("Speaker {n}").into(),
+                tone: tones[n as usize],
+                speaks: n == 0,
+                known: n < 2,
+                track: n,
+                owner: if n < 2 { n + 1 } else { 0 },
+            })
+            .collect(),
+    ));
+    ui.set_rows(3);
+    ui.set_turns(model(
+        (0..12)
+            .map(|n| DirectorTurnView {
+                name: format!("Speaker {}", n % 3).into(),
+                start: n as f32 * 8.0,
+                length: 7.4,
+                row: n % 3,
+                tone: tones[n as usize % 3],
+            })
+            .collect(),
+    ));
+    ui.set_shots(model(
+        (0..12)
+            .map(|n| DirectorShotView {
+                id: n,
+                start: n as f32 * 8.0,
+                length: 8.0,
+                camera: format!("Camera {}", n % 2 + 1).into(),
+                who: format!("Speaker {}", n % 3).into(),
+                tone: tones[n as usize % 3],
+                picture: picture(n as u8 * 20, 128, 72),
+                has_picture: n != 4,
+                selected: n == 2,
+                glide: n % 4 == 3,
+                first: n == 0,
+                by_hand: false,
+                kind: n % 3,
+                own_cut: n % 2 == 1,
+            })
+            .collect(),
+    ));
+    ui.set_keys(model(vec![DirectorKeyView {
+        at: 20.0,
+        glide: 0.8,
+    }]));
+    ui.set_ranged(true);
+    ui.set_range_start(8.0);
+    ui.set_range_end(88.0);
+    ui.set_output_placeholder("A long name of a recording, camera 1_speaker_view.mp4".into());
+    ui.set_output_note("Goes to /home/me/Videos/Podcasts of this year".into());
+}
+
+/// How long the page takes to draw with recordings of some length on its
+/// timeline: cargo test --release --test ui_layout -- --ignored --nocapture.
+/// Drawn by the processor here; the application draws with the graphics card.
+#[test]
+#[ignore = "prints times and judges nothing"]
+fn how_long_a_long_timeline_takes() {
+    slint::platform::set_platform(Box::new(TestingBackend::new(TestingBackendOptions {
+        mock_time: true,
+        threading: false,
+        renderer_name: Some("software".into()),
+    })))
+    .unwrap();
+    let window = AppWindow::new().unwrap();
+    window.show().unwrap();
+    window
+        .window()
+        .set_size(slint::LogicalSize::new(1920.0, 1080.0));
+    window.global::<UiState>().set_mode(AppModeKind::Director);
+    fill_director(&window);
+    let ui = window.global::<DirectorUi>();
+    for minutes in [1, 10, 60, 180] {
+        let count = minutes * 16;
+        let shots = (0..count).map(|n| DirectorShotView {
+            id: n,
+            start: n as f32 * 3.75,
+            length: 3.75,
+            camera: "Camera 1".into(),
+            who: "Speaker A".into(),
+            tone: Color::from_rgb_u8(124, 58, 237),
+            first: n == 0,
+            ..Default::default()
+        });
+        let turns = (0..count).map(|n| DirectorTurnView {
+            name: "Speaker A".into(),
+            start: n as f32 * 3.75,
+            length: 3.0,
+            row: n % 3,
+            tone: Color::from_rgb_u8(124, 58, 237),
+        });
+        let begun = std::time::Instant::now();
+        ui.set_total(minutes as f32 * 60.0);
+        ui.set_shots(model(shots.collect()));
+        ui.set_turns(model(turns.collect()));
+        window.window().take_snapshot().unwrap();
+        let first = begun.elapsed();
+        let begun = std::time::Instant::now();
+        for step in 0..20 {
+            ui.set_position(step as f32);
+            window.window().take_snapshot().unwrap();
+        }
+        println!(
+            "{minutes} min, {count} shots: {:.0} ms anew, {:.1} ms a picture while it plays",
+            first.as_secs_f64() * 1e3,
+            begun.elapsed().as_secs_f64() * 1e3 / 20.0
+        );
+    }
+}
+
+/// However the previews share their room, neither picture is stretched, in
+/// every shape a video can have.
+fn director_pictures_keep_their_shape(window: &AppWindow) {
+    let director = window.global::<DirectorUi>();
+    let size = |id: &str| {
+        let element = ElementHandle::find_by_element_id(window, id).next();
+        let element = element.unwrap_or_else(|| panic!("no {id}"));
+        (element.absolute_position(), element.size())
+    };
+    for (width, height) in [(1920.0, 1080.0), (1280.0, 760.0), (640.0, 900.0)] {
+        window
+            .window()
+            .set_size(slint::LogicalSize::new(width, height));
+        for aspect in [9.0 / 16.0, 0.8, 1.0, 16.0 / 9.0] {
+            director.set_aspect(aspect);
+            for split in [0.2, 0.6, 0.8] {
+                director.set_split(split);
+                let (at, original) = size("DirectorPreview::canvas");
+                let (other, result) = size("DirectorPreview::video");
+                for (shape, wanted) in [(original, 16.0 / 9.0), (result, aspect)] {
+                    let own = shape.width / shape.height;
+                    assert!(
+                        (own / wanted - 1.0).abs() < 0.03,
+                        "{shape:?} isn't {wanted} at {width}, {split}"
+                    );
+                }
+                let apart = at.x + original.width <= other.x + 0.5
+                    || at.y + original.height <= other.y + 0.5;
+                assert!(apart, "{width} {split}: they cover each other");
+            }
+        }
+    }
+    director.set_aspect(9.0 / 16.0);
+    director.set_split(0.6);
+}
+
+/// Speaker View with everything on it, in the languages and sizes it is
+/// used in: each button is in the window, or under what is scrolled.
+fn director_fits(window: &AppWindow) {
+    let ui = window.global::<UiState>();
+    let director = window.global::<DirectorUi>();
+    fill_director(window);
+    ui.set_mode(AppModeKind::Director);
+    for (language, code) in [(0, ""), (1, "ar")] {
+        slint::select_bundled_translation(code).unwrap();
+        ui.set_language(language);
+        for (width, height) in [
+            (1280, 760),
+            (1920, 1080),
+            (1100, 660),
+            (960, 1040),
+            (640, 480),
+        ] {
+            window
+                .window()
+                .set_size(slint::LogicalSize::new(width as f32, height as f32));
+            for (tab, open) in [(0, false), (0, true), (1, false), (1, true), (2, false)] {
+                director.set_tab(tab);
+                director.set_others_open(open);
+                director.set_shots_open(open);
+                director.set_more_open(open);
+                // Laid out each time, drawn once.
+                let captured = std::env::var_os("CLIPTERA_UI_CAPTURE_DIR").is_some();
+                if captured || (tab == 0 && !open) {
+                    let snapshot = window.window().take_snapshot().unwrap();
+                    assert_eq!((snapshot.width(), snapshot.height()), (width, height));
+                    let part = if open { "open" } else { "" };
+                    capture(&snapshot, &format!("director{code}-{width}-{tab}{part}"));
+                }
+                let found = |id: &str| {
+                    let element = ElementHandle::find_by_element_id(window, id).next();
+                    element.unwrap_or_else(|| panic!("no {id} at {width}"))
+                };
+                let (page, scroll) = (found("AppWindow::page"), found("AppWindow::scroll"));
+                assert!(
+                    page.size().width <= scroll.size().width + 0.5,
+                    "{width}: the page is {:?} in {:?}",
+                    page.size(),
+                    scroll.size()
+                );
+                if width >= 1280 {
+                    // The panels scroll, whatever is open in them.
+                    let (page, room) = (page.size().height, scroll.size().height);
+                    assert!(page <= room + 0.5, "{width}: {page} in {room}");
+                }
+                let edge = page.absolute_position().x + page.size().width;
+                for role in [
+                    AccessibleRole::Button,
+                    AccessibleRole::Checkbox,
+                    AccessibleRole::Combobox,
+                    AccessibleRole::TextInput,
+                ] {
+                    let all = page
+                        .query_descendants()
+                        .match_accessible_role(role)
+                        .find_all();
+                    for control in all {
+                        let (at, size) = (control.absolute_position(), control.size());
+                        let name = control.accessible_label().unwrap_or_default();
+                        // A shot on the timeline, or a face's frame, scrolls.
+                        if name.contains("Camera") || name.contains("Speaker") {
+                            continue;
+                        }
+                        assert!(
+                            at.x + size.width <= edge + 0.5,
+                            "{name} at {width}{code}: {at:?} {size:?}, the page ends at {edge}"
+                        );
+                    }
+                }
+                let stage = found("DirectorPreview::stage").size();
+                assert!(
+                    stage.width >= 180.0 && stage.height >= 150.0,
+                    "{width}: {stage:?}"
+                );
+                // The result has its own shape, whatever room there is.
+                let screen = found("DirectorPreview::video").size();
+                let shape = screen.width / screen.height;
+                assert!(
+                    (shape / director.get_aspect() - 1.0).abs() < 0.03 && screen.height >= 90.0,
+                    "{width}: {screen:?}"
+                );
+            }
+        }
+    }
+    slint::select_bundled_translation("").unwrap();
+    ui.set_language(0);
+    director_pictures_keep_their_shape(window);
+    // Its work, and what it says.
+    director.set_analyzing(true);
+    director.set_stages(model(
+        [
+            "Taking the sound out",
+            "Finding faces, and who of them speaks",
+        ]
+        .iter()
+        .enumerate()
+        .map(|(n, label)| DirectorStageView {
+            label: (*label).into(),
+            progress: if n == 0 { 1.0 } else { -1.0 },
+            begun: true,
+        })
+        .collect(),
+    ));
+    director.set_status("A camera could not be lined up by its sound".into());
+    director.set_failed(true);
+    window
+        .window()
+        .set_size(slint::LogicalSize::new(1280.0, 760.0));
+    capture(
+        &window.window().take_snapshot().unwrap(),
+        "director-analyzing",
+    );
+    fits(
+        window,
+        "Cancel analysis",
+        AccessibleRole::Button,
+        (1280, 760),
+    );
+    fits(window, "Export", AccessibleRole::Button, (1280, 760));
+    director.set_analyzing(false);
+}
+
 /// A project with every kind of item on the timeline.
 fn fill_edit(window: &AppWindow) {
     let edit = window.global::<EditUi>();
@@ -246,6 +716,7 @@ fn fill_edit(window: &AppWindow) {
                 id: i,
                 name: format!("my stream clip number {i}.mp4").into(),
                 detail: "1:02.5  1920×1080".into(),
+                length: "1:02.5".into(),
                 picture: picture(i as u8 * 28, 128, 72),
                 has_picture: i != 4,
                 audio: i == 4,
@@ -270,9 +741,13 @@ fn fill_edit(window: &AppWindow) {
         note: if id == 1 { "1.5×".into() } else { "".into() },
         fade_in: if id == 0 { 1.5 } else { 0.0 },
         fade_out: if id == 2 { 1.5 } else { 0.0 },
+        effects: ["Fade in", "Warm · 1.5× · Mute", ""][id as usize].into(),
         selected: id == 1,
         missing: false,
+        ..Default::default()
     };
+    edit.set_has_effects(true);
+    edit.set_hook_shown(true);
     edit.set_hook(EditHookView {
         count: 2,
         length: 4.5,
@@ -288,6 +763,7 @@ fn fill_edit(window: &AppWindow) {
             from: 15.0,
             length: 3.0,
             placed: true,
+            row: 0,
             selected: true,
         },
         EditMomentView {
@@ -297,6 +773,7 @@ fn fill_edit(window: &AppWindow) {
             from: 2.0,
             length: 1.5,
             placed: true,
+            row: 0,
             selected: false,
         },
         EditMomentView {
@@ -306,6 +783,7 @@ fn fill_edit(window: &AppWindow) {
             from: 19.0,
             length: 2.5,
             placed: false,
+            row: 0,
             selected: false,
         },
     ]));
@@ -330,8 +808,6 @@ fn fill_edit(window: &AppWindow) {
         start,
         end,
         row,
-        room_before: 1.0,
-        room_after: 2.0,
         picture: picture((id * 9) as u8, 128, 72),
         has_picture: id != 21,
         selected: id == 20,
@@ -339,6 +815,7 @@ fn fill_edit(window: &AppWindow) {
     };
     edit.set_layers(model(vec![layer(20, 0.0, 9.0, 0), layer(21, 6.0, 14.0, 1)]));
     edit.set_layer_rows(2);
+    edit.set_hook_rows(1);
     edit.set_on_top(model(vec![EditOnTopView {
         id: 20,
         name: "face cam number 20.mp4".into(),
@@ -350,6 +827,7 @@ fn fill_edit(window: &AppWindow) {
         picture: picture(90, 128, 72),
         has_picture: true,
         selected: true,
+        ..Default::default()
     }]));
     edit.set_overlays(model(vec![
         EditOverlayView {
@@ -358,12 +836,18 @@ fn fill_edit(window: &AppWindow) {
             x: 0.5,
             y: 0.8,
             letters: 0.12 * 0.62,
+            size: 0.12,
+            smallest: 0.02,
+            largest: 0.4,
             family: "Montserrat ExtraBold".into(),
             em: 1.0 / 0.7,
+            line: 1.562,
             color: Color::from_rgb_u8(255, 255, 255),
             back: Color::from_rgb_u8(0, 0, 0),
             style: 1,
             selected: true,
+            start: 0.0,
+            end: 5.0,
         },
         EditOverlayView {
             id: 10,
@@ -371,12 +855,18 @@ fn fill_edit(window: &AppWindow) {
             x: 0.5,
             y: 0.2,
             letters: 0.12 * 0.62,
+            size: 0.12,
+            smallest: 0.02,
+            largest: 0.4,
             family: "Almarai ExtraBold".into(),
             em: 1.0 / 0.716,
+            line: 1.561,
             color: Color::from_rgb_u8(255, 229, 44),
             back: Color::from_rgb_u8(0, 0, 0),
             style: 0,
             selected: false,
+            start: 0.0,
+            end: 5.0,
         },
     ]));
     edit.set_music(EditMusicView {
@@ -388,6 +878,7 @@ fn fill_edit(window: &AppWindow) {
     });
     edit.set_kind(EditKind::Clip);
     edit.set_clip(EditClipProps {
+        id: 1,
         name: "my stream clip number 1.mp4".into(),
         speed: 1.5,
         volume: 1.0,
@@ -397,6 +888,7 @@ fn fill_edit(window: &AppWindow) {
         saturation: -0.4,
         fade_in: 0.0,
         fade_out: 1.0,
+        ..Default::default()
     });
     edit.set_text(EditTextProps {
         text: "Wait for it!".into(),
@@ -404,6 +896,7 @@ fn fill_edit(window: &AppWindow) {
         color: Color::from_rgb_u8(255, 255, 255),
         custom: false,
         style: 1,
+        ..Default::default()
     });
     edit.set_text_colors(model(vec![
         Color::from_rgb_u8(255, 255, 255),
@@ -420,6 +913,57 @@ fn fill_edit(window: &AppWindow) {
     edit.set_has_frame(true);
     edit.set_can_undo(true);
     edit.set_can_export(true);
+}
+
+/// While a video plays, each new time is drawn alone. The page isn't laid out
+/// again for it, which would also write anew every time along the timeline and
+/// give the graphics card all its pictures again, ten times a second.
+fn playing_lays_nothing_out_again(window: &AppWindow) {
+    let written = Rc::new(Cell::new(0));
+    let clock = || {
+        let written = written.clone();
+        move |seconds: f32| -> slint::SharedString {
+            written.set(written.get() + 1);
+            format!("{}:{:02}", seconds as u32 / 60, seconds as u32 % 60).into()
+        }
+    };
+    let (edit, director) = (window.global::<EditUi>(), window.global::<DirectorUi>());
+    edit.on_clock(clock());
+    director.on_clock(clock());
+    window
+        .window()
+        .set_size(slint::LogicalSize::new(1280.0, 760.0));
+    for (mode, name) in [
+        (AppModeKind::Edit, "Edit"),
+        (AppModeKind::Director, "Speaker View"),
+    ] {
+        window.global::<UiState>().set_mode(mode);
+        // The clock has the room for the widest digits already.
+        for digit in 0..10 {
+            director.set_clock_text(format!("0:01.{digit}").into());
+            window.window().take_snapshot().unwrap();
+        }
+        // Another zoom writes them all.
+        edit.set_zoom(1.5);
+        director.set_zoom(1.5);
+        window.window().take_snapshot().unwrap();
+        edit.set_zoom(1.0);
+        director.set_zoom(1.0);
+        window.window().take_snapshot().unwrap();
+        assert!(written.take() > 0, "{name} has no times along its timeline");
+        for tenth in 11..20 {
+            let (at, text) = (tenth as f32 / 10.0, format!("0:01.{}", tenth - 10));
+            edit.set_position(at);
+            edit.set_position_text(text.as_str().into());
+            edit.set_time_text(format!("{text} / 0:25").into());
+            director.set_position(at);
+            director.set_clock_text(text.as_str().into());
+            director.set_now_speaks(format!("Speaker {text}").into());
+            director.set_now_crop(format!("{tenth} % of the picture").into());
+            window.window().take_snapshot().unwrap();
+            assert_eq!(written.get(), 0, "{name} is laid out again at {text}");
+        }
+    }
 }
 
 #[test]
@@ -454,7 +998,7 @@ fn layout_fits_any_window_size() {
         );
         assert!(portrait.absolute_position().x + portrait.size().width <= width as f32);
         assert!(portrait.absolute_position().y + portrait.size().height < height as f32);
-        let save = ElementHandle::find_by_accessible_label(&window, "Save 9:16 Clip")
+        let save = ElementHandle::find_by_accessible_label(&window, "Save vertical clip")
             .find(|e| e.accessible_role() == Some(AccessibleRole::Button))
             .unwrap();
         // Its buttons never scroll away, and neither does anything else.
@@ -476,10 +1020,12 @@ fn layout_fits_any_window_size() {
         StudioCamView {
             crop: rect(0.02, 0.02, 0.24, 0.3),
             place: rect(0.0, 0.0, 0.5, 0.16),
+            ..Default::default()
         },
         StudioCamView {
             crop: rect(0.74, 0.02, 0.24, 0.3),
             place: rect(0.5, 0.0, 0.5, 0.16),
+            ..Default::default()
         },
     ]));
     ui.set_studio_cam(1);
@@ -498,9 +1044,46 @@ fn layout_fits_any_window_size() {
             fits(&window, "Webcam 2", AccessibleRole::Tab, size);
             fits(&window, "Remove webcam 2", AccessibleRole::Button, size);
             fits(&window, "Add webcam", AccessibleRole::Button, size);
-            fits(&window, "9:16 settings", AccessibleRole::Button, size);
+            fits(&window, "Vertical settings", AccessibleRole::Button, size);
         }
     }
+    // However many webcams there are, in both languages, what the selected
+    // one can be given stays under the picture's width.
+    let mut too_wide = Vec::new();
+    for language in ["ar", ""] {
+        slint::select_bundled_translation(language).unwrap();
+        for count in [1, 2, 4] {
+            let cam = |n: i32| StudioCamView {
+                crop: rect(0.02, 0.02, 0.24, 0.3),
+                place: rect(0.0, 0.0, 0.5, 0.16),
+                cut_out: n == 0,
+                ..Default::default()
+            };
+            ui.set_studio_cams(model((0..count).map(cam).collect()));
+            ui.set_studio_cam(0);
+            ui.set_studio_can_add_cam(count < 4);
+            for (width, height) in [(1280, 760), (1100, 760), (960, 700)] {
+                window
+                    .window()
+                    .set_size(slint::LogicalSize::new(width as f32, height as f32));
+                let snapshot = window.window().take_snapshot().unwrap();
+                let picture = ElementHandle::find_by_element_id(&window, "StudioPage::preview")
+                    .next()
+                    .unwrap();
+                let end = picture.absolute_position().x + picture.size().width;
+                capture(&snapshot, &format!("cut-out-{language}{count}-{width}"));
+                let last = row_end(&window);
+                if last > end + 0.5 {
+                    let (past, wide) = (last - end, picture.size().width);
+                    too_wide.push(format!(
+                        "{language:?} {count} webcams at {width}: {past} past {wide}"
+                    ));
+                }
+            }
+        }
+    }
+    assert!(too_wide.is_empty(), "{too_wide:#?}");
+    ui.set_studio_can_add_cam(true);
     ui.set_has_frame(false);
     ui.set_crop_editor_open(true);
     for (width, height) in [(1280, 760), (480, 360)] {
@@ -670,6 +1253,11 @@ fn layout_fits_any_window_size() {
     ui.set_subtitle_background(1);
     ui.set_subtitle_latin_font(3);
     ui.set_subtitle_arabic_font(5);
+    let tools = "Last checked 12 days ago. They update by themselves after you close Cliptera.";
+    ui.set_app_update(UpdateView {
+        tools: tools.into(),
+        ..Default::default()
+    });
     ui.set_mode(AppModeKind::Settings);
     // Each with controls that must fit, and cards with pictures of a type.
     for (section, name, controls, (cards, picture)) in [
@@ -685,7 +1273,7 @@ fn layout_fits_any_window_size() {
             &[
                 ("Sharp", AccessibleRole::RadioButton),
                 ("Rounded", AccessibleRole::RadioButton),
-                ("Open 9:16", AccessibleRole::Button),
+                ("Open Vertical", AccessibleRole::Button),
             ][..],
             (&["Sharp", "Rounded"][..], "CornersPreview"),
         ),
@@ -707,14 +1295,18 @@ fn layout_fits_any_window_size() {
                 ("El Messiri", AccessibleRole::RadioButton),
                 ("Subtitle colour 10", AccessibleRole::RadioButton),
                 ("Custom subtitle colour", AccessibleRole::TextInput),
-                ("Open Convey", AccessibleRole::Button),
+                ("Open Cuts & Subtitles", AccessibleRole::Button),
             ][..],
             (&["None", "Dark", "Light"][..], "SubtitleSample"),
         ),
         (
             SettingsSection::About,
             "about",
-            &[("Check for updates automatically", AccessibleRole::Checkbox)][..],
+            &[
+                ("Check for updates automatically", AccessibleRole::Checkbox),
+                ("Media tools", AccessibleRole::Text),
+                (tools, AccessibleRole::Text),
+            ][..],
             (&[][..], ""),
         ),
     ] {
@@ -750,8 +1342,11 @@ fn layout_fits_any_window_size() {
             }
         }
     }
+    ui.set_app_update(UpdateView::default());
     // The themes are under Appearance.
     ui.set_settings_section(SettingsSection::Appearance);
+
+    director_fits(&window);
 
     // Edit: everything fits without scrolling on a normal window.
     fill_edit(&window);
@@ -775,9 +1370,11 @@ fn layout_fits_any_window_size() {
         for label in [
             "Export",
             "Play (Space)",
-            "Split (S)",
-            "Play the hook, 2 moments · 4.5 s, then the video",
-            "Zoom timeline in",
+            "Undo (Ctrl+Z)",
+            "Zoom in (+)",
+            "Fit the whole video (0)",
+            "More",
+            "Put a video, picture or GIF on top of the video",
             "Hide media",
             "Full screen (F)",
             "Hide the settings panel",
@@ -794,6 +1391,8 @@ fn layout_fits_any_window_size() {
             .unwrap();
         assert!(stage.size().width >= 200.0 && stage.size().height >= 130.0);
     }
+    playing_lays_nothing_out_again(&window);
+    ui.set_mode(AppModeKind::Edit);
     window
         .window()
         .set_size(slint::LogicalSize::new(1280.0, 760.0));
@@ -814,6 +1413,31 @@ fn layout_fits_any_window_size() {
             &format!("edit-{name}"),
         );
     }
+    // A part of the video: its panel, and its box being drawn.
+    edit.set_kind(EditKind::Layer);
+    edit.set_layer(EditLayerProps {
+        name: "Part of my stream clip.mp4".into(),
+        size: 0.4,
+        opacity: 1.0,
+        part: true,
+        crop: StudioRectView {
+            x: 0.7,
+            y: 0.1,
+            width: 0.25,
+            height: 0.3,
+        },
+        cut_out: true,
+        see_through: true,
+        ..Default::default()
+    });
+    edit.set_part_note("Downloading background removal (100 MB) — 42%".into());
+    capture(&window.window().take_snapshot().unwrap(), "edit-part");
+    edit.set_whole(picture(60, 160, 90));
+    edit.set_has_whole(true);
+    edit.set_picking(true);
+    edit.set_picking_again(true);
+    capture(&window.window().take_snapshot().unwrap(), "edit-part-box");
+    edit.set_picking(false);
     edit.set_exporting(true);
     edit.set_progress(0.4);
     edit.set_status("Rendering 40%".into());
@@ -942,7 +1566,7 @@ fn layout_fits_any_window_size() {
         .filter_map(|e| e.accessible_label().map(|l| l.to_string()))
         .collect();
     for name in [
-        "Clip Range",
+        "Clip range",
         "Start the clip here",
         "End the clip here",
         "Play clip",
@@ -979,6 +1603,64 @@ fn layout_fits_any_window_size() {
         }
     }
     ui.set_quit(QuitView::default());
+
+    // Edit's project: its long name beside the page's other buttons, a file
+    // that is missing, and the questions about unsaved work.
+    let edit = window.global::<EditUi>();
+    ui.set_mode(AppModeKind::Edit);
+    let project = |asking: ProjectAsk| EditProjectView {
+        named: true,
+        name: "A film with quite a long name, the last version".into(),
+        path: "~/Videos/A film with quite a long name, the last version.cliptera".into(),
+        unsaved: true,
+        asking,
+        ..Default::default()
+    };
+    for (width, height) in [(1280, 760), (960, 700), (640, 600), (480, 360)] {
+        window
+            .window()
+            .set_size(slint::LogicalSize::new(width as f32, height as f32));
+        edit.set_project(project(ProjectAsk::None));
+        capture(
+            &window.window().take_snapshot().unwrap(),
+            &format!("project-{width}"),
+        );
+        let size = (width, height);
+        fits(
+            &window,
+            "Project: A film with quite a long name, the last version, Unsaved",
+            AccessibleRole::Button,
+            size,
+        );
+        // In the smallest window the page scrolls sideways to it.
+        if width > 480 {
+            fits(&window, "Export", AccessibleRole::Button, size);
+        }
+        edit.set_project(project(ProjectAsk::Leave));
+        capture(
+            &window.window().take_snapshot().unwrap(),
+            &format!("unsaved-{width}"),
+        );
+        for label in ["Save the project first", "Don't save", "Keep working"] {
+            fits(&window, label, AccessibleRole::Button, size);
+        }
+        edit.set_project(project(ProjectAsk::None));
+        edit.set_found(EditFoundView {
+            shown: true,
+            name: "A film with quite a long name, the last version".into(),
+            when: "12 minutes ago".into(),
+            detail: "3 clips, 1:02.5".into(),
+        });
+        capture(
+            &window.window().take_snapshot().unwrap(),
+            &format!("found-{width}"),
+        );
+        for label in ["Restore", "Not now", "Delete the unsaved project"] {
+            fits(&window, label, AccessibleRole::Button, size);
+        }
+        edit.set_found(EditFoundView::default());
+    }
+    edit.set_project(EditProjectView::default());
 
     // Three link boxes, downloading (a long right-to-left title), checking
     // and refused, and one download that ended: they must fit every size.
@@ -1048,6 +1730,7 @@ fn layout_fits_any_window_size() {
             (AppModeKind::Record, "record"),
             (AppModeKind::Studio, "studio"),
             (AppModeKind::Auto, "auto"),
+            (AppModeKind::Director, "director"),
             (AppModeKind::Edit, "edit"),
             (AppModeKind::Settings, "settings"),
         ] {
@@ -1072,12 +1755,12 @@ fn layout_fits_any_window_size() {
             let (scroll_at, scroll_size) = inside("AppWindow::scroll");
             // The page's buttons are always in view, under it.
             let action = match mode {
-                AppModeKind::Clip => Some("Start Clip"),
+                AppModeKind::Clip => Some("Save clip"),
                 AppModeKind::Download => Some("Download all"),
-                AppModeKind::Record => Some("Start Recording"),
-                AppModeKind::Studio => Some("Save 9:16 Clip"),
+                AppModeKind::Record => Some("Start recording"),
+                AppModeKind::Studio => Some("Save vertical clip"),
                 AppModeKind::Auto => Some("Cut video"),
-                AppModeKind::Edit | AppModeKind::Settings => None,
+                AppModeKind::Director | AppModeKind::Edit | AppModeKind::Settings => None,
             };
             if let Some(action) = action {
                 let action = button(&window, action);
@@ -1177,6 +1860,7 @@ fn layout_fits_any_window_size() {
                 (AppModeKind::Clip, "clip"),
                 (AppModeKind::Download, "download"),
                 (AppModeKind::Auto, "auto"),
+                (AppModeKind::Director, "director"),
                 (AppModeKind::Edit, "edit"),
             ] {
                 ui.set_mode(mode);
@@ -1190,6 +1874,24 @@ fn layout_fits_any_window_size() {
     window.global::<Theme>().invoke_apply(ThemeMode::Dark);
     ui.set_theme_mode(ThemeMode::Dark);
 
+    // The first page a new user sees tells the whole of what to do, on two
+    // lines where one is too short for it.
+    ui.set_mode(AppModeKind::Clip);
+    let height_at = |width: f32| {
+        window
+            .window()
+            .set_size(slint::LogicalSize::new(width, 760.0));
+        capture(
+            &window.window().take_snapshot().unwrap(),
+            &format!("nothing-open-{width}"),
+        );
+        let hint = "Paste a video link above, or open a local file.";
+        let hint = ElementHandle::find_by_accessible_label(&window, hint).next();
+        hint.unwrap().size().height
+    };
+    let (narrow, wide) = (height_at(1280.0), height_at(1920.0));
+    assert!(narrow > 1.5 * wide, "the hint is cut: {narrow}, {wide}");
+
     // In Arabic, each page still fits the window, wide and small.
     slint::select_bundled_translation("ar").unwrap();
     ui.set_language(1);
@@ -1202,6 +1904,7 @@ fn layout_fits_any_window_size() {
             (AppModeKind::Record, "record"),
             (AppModeKind::Studio, "studio"),
             (AppModeKind::Auto, "auto"),
+            (AppModeKind::Director, "director"),
             (AppModeKind::Edit, "edit"),
             (AppModeKind::Settings, "settings"),
         ] {
@@ -1218,7 +1921,12 @@ fn layout_fits_any_window_size() {
                 element.unwrap().size().height
             };
             let (page, room) = (height_of("AppWindow::page"), height_of("AppWindow::scroll"));
-            if mode != AppModeKind::Settings && mode != AppModeKind::Auto {
+            let scrolls = [
+                AppModeKind::Settings,
+                AppModeKind::Auto,
+                AppModeKind::Director,
+            ];
+            if !scrolls.contains(&mode) {
                 assert!(page <= room + 0.5, "{name} at {width}: {page} in {room}");
             }
         }
@@ -1371,24 +2079,30 @@ fn layout_fits_any_window_size() {
     });
     let mut playback = ui.get_playback();
     playback.loaded = true;
-    playback.time_text = "2010:00:47.566 / 2010:14:54.733".into();
     ui.set_playback(playback);
-    let no_range = ui.get_timeline();
-    let mut range = no_range.clone();
-    range.active = true;
-    range.has_duration = true;
-    range.selectable = true;
-    range.has_selection = true;
-    range.live = true;
-    range.duration = "00:13:20.316".into();
-    range.start = "2009:58:09.566".into();
-    range.end = "2010:11:29.882".into();
-    range.start_fraction = 0.3;
-    range.end_fraction = 0.7;
-    range.available = "168:12:04".into();
-    range.playhead = 0.5;
-    range.now = "168:12:04.000".into();
-    ui.set_timeline(range);
+    ui.set_played(PlayedView {
+        position: 0.5,
+        text: "2010:00:47.566 / 2010:14:54.733".into(),
+    });
+    let (no_timeline, no_range) = (ui.get_timeline(), ui.get_range());
+    ui.set_timeline(TimelineView {
+        active: true,
+        has_duration: true,
+        selectable: true,
+        has_selection: true,
+        live: true,
+        ..no_timeline.clone()
+    });
+    ui.set_range(RangeView {
+        duration: "00:13:20.316".into(),
+        start: "2009:58:09.566".into(),
+        end: "2010:11:29.882".into(),
+        start_fraction: 0.3,
+        end_fraction: 0.7,
+        playhead: 0.5,
+        now: "168:12:04.000".into(),
+    });
+    ui.set_live_kept("168:12:04".into());
     for (language, code, controls) in [
         (
             1,
@@ -1478,6 +2192,8 @@ fn layout_fits_any_window_size() {
             assert!(page <= room + 0.5, "{width}x{height}: {page} in {room}");
         }
     }
-    ui.set_timeline(no_range);
+    ui.set_timeline(no_timeline);
+    ui.set_range(no_range);
+    ui.set_live_kept("".into());
     ui.set_source(SourceView::default());
 }

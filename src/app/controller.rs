@@ -5,11 +5,17 @@
 
 mod auto_edit;
 mod broadcast;
+mod cutout;
+mod director;
 mod downloads;
 mod editor;
+mod look;
+mod online;
 mod players;
+mod project;
 mod update;
 
+pub use director::{thumb_key, DirectorParts, DirectorPlayerFactory};
 pub use editor::{EditPlayers, EditPlayersFactory, EditorParts, LayerPlayerFactory, LayerSinks};
 pub use players::PlayerFactory;
 
@@ -22,12 +28,14 @@ use crate::domain::clip::{safe_file_stem, validate_output_name, with_output_exte
 use crate::domain::feedback;
 use crate::domain::media::{file_name_lossy, has_video_extension};
 use crate::domain::source::{RemoteMediaSource, SourcePlatform, SourceUrl};
+use crate::domain::update::MediaTools;
 use crate::domain::{
     Anchor, Clip, JobId, Media, MediaSource, Playback, PlaybackStatus, Recent, Settings,
     StudioComposition, TimeRange, Timecode, VideoQuality,
 };
 use crate::services::auto_edit::AutoEditService;
 use crate::services::background::ServiceEvent;
+use crate::services::cutout::CutoutService;
 use crate::services::desktop::Desktop;
 use crate::services::encoding;
 use crate::services::media::{MediaEvent, MediaLoadError, MediaService};
@@ -44,6 +52,7 @@ use crate::services::source::{
 use crate::services::tools::{ToolAvailability, ToolKind, ToolService, ToolSource};
 
 use super::action::{Action, Update};
+use super::project::ProjectAction;
 use super::state::{
     AppMode, AppState, Download, DownloadBox, DownloadState, LiveClipState, LiveClipTransform,
     MediaStatus, Notice, NoticeKind, RecordingState, RemoteStatus, RenderState, UrlField,
@@ -63,8 +72,17 @@ pub struct AppController {
     media: MediaService,
     sources: SourceService,
     player: Option<Box<dyn PlaybackBackend>>,
+    /// The Clip Range's pictures; none in tests that don't ask.
+    thumbnails: Option<crate::services::thumbnails::Thumbnails>,
+    /// The small versions of the online videos that are open.
+    small: Vec<look::Small>,
+    trail: online::Trail,
     render: RenderService,
     auto_edit: AutoEditService,
+    /// Takes webcams' backgrounds away; none in tests that don't ask.
+    cutout: Option<CutoutService>,
+    /// Speaker View; none in tests that don't ask.
+    director: Option<DirectorParts>,
     remote_clip_job: Option<JobId>,
     live_cache: Option<tempfile::TempDir>,
     live_recovery: LiveRecovery,
@@ -90,6 +108,8 @@ pub struct AppController {
     /// Recordings left by an earlier run have been looked for.
     recovered: bool,
     editor: EditorParts,
+    /// Saves and opens projects; none in tests that don't ask.
+    projects: Option<project::Projects>,
     desktop: Box<dyn Desktop>,
     /// Why the computer is kept awake.
     awake_for: Option<String>,
@@ -132,8 +152,13 @@ impl AppController {
             media,
             sources,
             player,
+            thumbnails: None,
+            small: Vec::new(),
+            trail: online::Trail::default(),
             render,
             auto_edit,
+            cutout: None,
+            director: None,
             remote_clip_job: None,
             live_cache: None,
             live_recovery: LiveRecovery::default(),
@@ -148,6 +173,7 @@ impl AppController {
             next_page: None,
             recovered: false,
             editor,
+            projects: None,
             desktop,
             awake_for: None,
             updates: None,
@@ -158,6 +184,11 @@ impl AppController {
         controller.apply_hardware_decoding();
         encoding::allow_card(controller.state.settings.hardware_encoding);
         controller
+    }
+
+    /// Cliptera runs with media tools it keeps up to date itself.
+    pub fn set_media_tools(&mut self, tools: MediaTools) {
+        self.state.media_tools = Some(tools);
     }
 
     /// Cliptera stopped while the graphics card decoded video last time.
@@ -191,7 +222,14 @@ impl AppController {
             let _ = self.render.cancel(job);
         }
         self.auto_edit.cancel();
+        if let Some(cutout) = &mut self.cutout {
+            cutout.cancel_setup();
+        }
+        self.leave_project();
         self.editor.shutdown();
+        if let Some(director) = &mut self.director {
+            director.shutdown();
+        }
         self.sources.cancel();
         self.sources.cancel_clip();
         self.sources.cancel_transfers();
@@ -204,6 +242,11 @@ impl AppController {
         self.new_player = None;
         self.parked_players.clear();
         self.spare_players.clear();
+        if let Some(mut thumbnails) = self.thumbnails.take() {
+            thumbnails.shutdown();
+        }
+        self.small.clear();
+        self.sources.forget_copies(|_| false);
         if self.player.take().is_some() {
             tracing::debug!("Player shut down");
             self.live_cache = None;
@@ -232,7 +275,15 @@ impl AppController {
             }
         }
         self.settle_broadcast();
+        self.forget_small();
         self.keep_awake();
+        // The playhead moving changes nothing that is saved.
+        if !matches!(
+            update,
+            Update::Nothing | Update::EditPosition | Update::Look
+        ) {
+            self.settle_project();
+        }
         update
     }
 
@@ -246,9 +297,18 @@ impl AppController {
     }
 
     fn handle(&mut self, action: Action) -> Update {
+        // A project dropped on the window, or chosen among videos, is opened.
+        if let Action::OpenDroppedFiles(paths) = &action {
+            if let Some(project) = self.project_among(paths) {
+                return self.on_project_action(ProjectAction::Open(project));
+            }
+        }
         if let (AppMode::Edit, Action::OpenDroppedFiles(paths)) = (self.state.mode, &action) {
             // Adds to the edit; the open source stays.
             return self.drop_into_edit(paths.clone());
+        }
+        if let (AppMode::Director, Action::OpenDroppedFiles(paths)) = (self.state.mode, &action) {
+            return self.drop_into_director(paths.clone());
         }
         // Settings and Download show no video: one opened from there (Ctrl+O,
         // or dropped on the window) is shown on Clip.
@@ -356,13 +416,26 @@ impl AppController {
             Action::ForgetRecent => self.update_settings(|s| s.recent.clear()),
             Action::OpenDroppedFiles(paths) => self.open_dropped(paths),
             Action::Service(ServiceEvent::AutoEdit(event)) => self.on_auto_edit_event(event),
+            Action::Service(ServiceEvent::Cutout(event)) => self.on_cutout_event(event),
             Action::Service(ServiceEvent::Editor(event)) => self.on_editor_event(event),
             Action::Service(ServiceEvent::EditPlayback(event)) => self.on_edit_playback(event),
+            Action::Service(ServiceEvent::Director(event)) => self.on_director_event(*event),
+            Action::Service(ServiceEvent::DirectorPlayback(event)) => {
+                self.on_director_playback(event)
+            }
+            Action::Service(ServiceEvent::Project(event)) => self.on_project_event(*event),
             Action::Service(ServiceEvent::Media(event)) => self.on_media_event(event),
             Action::Service(ServiceEvent::Source(event)) => self.on_source_event(event),
-            Action::Service(ServiceEvent::Playback(event)) => self.on_playback_event(event),
+            Action::Service(ServiceEvent::Playback(event)) => {
+                let update = self.on_playback_event(event);
+                self.settle_look();
+                update
+            }
             Action::Service(ServiceEvent::Render(event)) => self.on_render_event(event),
             Action::Service(ServiceEvent::Update(event)) => self.on_update_event(event),
+            Action::Service(ServiceEvent::Thumbnail(thumbnail)) => self.on_thumbnail(thumbnail),
+            Action::LookAt { fraction, dragging } => self.look_at(fraction, dragging),
+            Action::LookAway => self.look_away(),
             Action::Service(ServiceEvent::Tool(event)) => {
                 match ToolService::apply(&mut self.state.tools, event) {
                     Some(status) if status.is_available() => tracing::info!("{status}"),
@@ -370,6 +443,8 @@ impl AppController {
                     None => return Update::Nothing,
                 }
                 self.recover_recordings();
+                // A project opened before the tools were checked.
+                self.request_thumbs();
                 Update::Tools
             }
             Action::SetMode(mode) => self.set_mode(mode),
@@ -436,9 +511,15 @@ impl AppController {
             Action::AddStudioCam => self.update_settings(|s| {
                 s.studio_layout.add_cam();
             }),
-            Action::RemoveStudioCam(cam) => self.update_settings(|s| {
-                s.studio_layout.remove_cam(cam);
-            }),
+            Action::SetStudioCutOut { cam, on } => self.set_cut_out(cam, on),
+            Action::LookAtPeople(picture) => self.look_at_people(picture),
+            Action::RemoveStudioCam(cam) => {
+                let update = self.update_settings(|s| {
+                    s.studio_layout.remove_cam(cam);
+                });
+                self.settle_cutout();
+                update
+            }
             Action::ArrangeStudio(arrangement) => self.update_settings(|s| {
                 s.studio_layout.arrange(arrangement);
             }),
@@ -479,12 +560,13 @@ impl AppController {
             }
             Action::TogglePlay => self.toggle_play(),
             Action::SeekTo(position) => {
-                if self.state.playback.has_media() {
-                    // Looked elsewhere: it no longer stops at the clip's end.
-                    self.state.play_until = None;
-                    self.with_player("seek", |p| p.seek(position));
+                if !self.state.playback.has_media() {
+                    return Update::Nothing;
                 }
-                Update::Nothing
+                // Looked elsewhere: it no longer stops at the clip's end.
+                self.state.play_until = None;
+                self.go_to("seek", position);
+                Update::Playback
             }
             Action::SeekBy(seconds) => self.seek_by(seconds),
             Action::SetVolume(volume) => {
@@ -498,11 +580,16 @@ impl AppController {
             }
             Action::SeekFraction(fraction) if self.state.live_range() => self.seek_live(fraction),
             Action::SeekFraction(fraction) => {
-                if let Some(position) = self.fraction_to_timecode(fraction) {
-                    self.state.play_until = None;
+                let Some(position) = self.fraction_to_timecode(fraction) else {
+                    return Update::Nothing;
+                };
+                self.state.play_until = None;
+                if self.live_source() {
                     self.with_player("seek", |p| p.seek(position));
+                    return Update::Nothing;
                 }
-                Update::Nothing
+                self.go_to("seek", position);
+                Update::Playback
             }
             Action::SetSelectionStartFraction(fraction) if self.state.live_range() => {
                 self.drag_live(true, fraction)
@@ -616,6 +703,8 @@ impl AppController {
             Action::CancelAutoEdit => self.cancel_auto(),
             Action::InstallSpeech => self.install_speech(),
             Action::Edit(action) => self.on_edit_action(action),
+            Action::Project(action) => self.on_project_action(action),
+            Action::Director(action) => self.on_director_action(action),
         }
     }
 
@@ -648,10 +737,11 @@ impl AppController {
     }
 
     /// Tells the desktop about the current notice, for a user who is looking
-    /// at something else.
-    pub fn notify_desktop(&self) {
+    /// at something else, in the language `translate` puts it in.
+    pub fn notify_desktop(&self, translate: impl Fn(&str) -> String) {
         if let Some(notice) = &self.state.notice {
-            self.desktop.notify(&notice.title, &notice.detail);
+            self.desktop
+                .notify(&translate(&notice.title), &translate(&notice.detail));
         }
     }
 
@@ -671,6 +761,9 @@ impl AppController {
         self.state.preview_error = None;
         self.forget_auto_result();
         self.stop_player();
+        if let Some(thumbnails) = &mut self.thumbnails {
+            thumbnails.close();
+        }
         self.bring_source_back();
 
         tracing::info!("Source cleared");
@@ -740,7 +833,7 @@ impl AppController {
     fn live_output_path(&self) -> Result<PathBuf, String> {
         let source = match &self.state.remote {
             RemoteStatus::Ready(source) if source.metadata.is_live() => source.as_ref(),
-            _ => return Err("no live source is loaded".into()),
+            _ => return Err("no live stream is open".into()),
         };
 
         let typed = self.state.output_name.trim();
@@ -804,6 +897,7 @@ impl AppController {
             self.live_copy_started = Some(Instant::now());
             self.state.live_cancelling = false;
             self.state.live_progress = "Saving selected packets…".into();
+            self.state.live_note = None;
             self.state.live_clip = LiveClipState::Saving {
                 output,
                 temp: Some(temp),
@@ -823,6 +917,12 @@ impl AppController {
         if !self.state.can_save_studio() {
             tracing::warn!("Nothing to save yet: footage, FFmpeg and ffprobe are required");
             return Update::Nothing;
+        }
+        if self.state.settings.studio_layout.cuts_out() && !self.state.cutout.ready {
+            return self.problem(
+                "One moment",
+                "Background removal is still being set up. Save the clip when it is done.",
+            );
         }
         match self.state.active_source() {
             Some(MediaSource::Local(media)) => self.save_vertical_file(&media),
@@ -858,7 +958,7 @@ impl AppController {
         ) {
             (Ok(ffmpeg), Ok(ffprobe)) => (ffmpeg, ffprobe),
             (Err(reason), _) | (_, Err(reason)) => {
-                return self.problem("The 9:16 clip wasn't saved", &reason)
+                return self.problem("The vertical clip wasn't saved", &reason)
             }
         };
         let output = self
@@ -871,6 +971,7 @@ impl AppController {
             output.display()
         );
         self.state.live_progress = "Starting…".into();
+        self.state.live_note = None;
         self.state.live_cancelling = false;
         self.state.live_clip = LiveClipState::Saving {
             output: output.clone(),
@@ -1258,11 +1359,16 @@ impl AppController {
             self.show_edge(start);
             return Update::Playback;
         }
-        if let Some(range) = self.state.selection {
-            let edge = if start { range.start() } else { range.end() };
+        let Some(range) = self.state.selection else {
+            return self.look_away();
+        };
+        let edge = if start { range.start() } else { range.end() };
+        if self.live_source() {
             self.with_player("show the clip's edge", |p| p.seek(edge));
+            return Update::Nothing;
         }
-        Update::Nothing
+        self.go_to("show the clip's edge", edge);
+        Update::Playback
     }
 
     /// Whether the open source has a Clip Range with a fixed length: a video
@@ -1474,10 +1580,15 @@ impl AppController {
         };
         let target = (playback.position.as_secs_f64() + seconds)
             .clamp(lower.as_secs_f64(), upper.as_secs_f64());
-        if let Ok(target) = Timecode::from_secs_f64(target) {
+        let Ok(target) = Timecode::from_secs_f64(target) else {
+            return Update::Nothing;
+        };
+        if self.live_source() {
             self.with_player("seek", |p| p.seek(target));
+            return Update::Nothing;
         }
-        Update::Nothing
+        self.step_to(target);
+        Update::Playback
     }
 
     /// Seeks to the selection start and plays; the position handler pauses
@@ -1490,10 +1601,10 @@ impl AppController {
             return Update::Nothing;
         }
         self.pause_the_others();
-        self.with_player("seek to the clip start", |p| p.seek(selection.start()));
+        self.go_to("seek to the clip start", selection.start());
         self.with_player("play the selection", |p| p.play());
         self.state.play_until = Some(selection.end());
-        Update::Nothing
+        Update::Playback
     }
 
     /// Runs a player command. Failures are logged; the state only changes
@@ -1533,6 +1644,7 @@ impl AppController {
     fn load_into_player(&mut self, media: &Media) {
         self.sources.cancel_preview();
         self.state.preview_error = None;
+        self.renew_thumbnails(media);
         let Some(player) = &mut self.player else {
             return;
         };
@@ -1557,6 +1669,7 @@ impl AppController {
 
     fn load_remote_into_player(&mut self, source: &RemoteMediaSource) {
         self.live_recovery = LiveRecovery::default();
+        self.trail = online::Trail::default();
         self.follow_broadcast(source);
         self.state.preview_error = None;
         let quality = self.state.settings.download.quality;
@@ -1631,6 +1744,7 @@ impl AppController {
     /// Unloads the player's file, if any.
     fn stop_player(&mut self) {
         self.sources.cancel_preview();
+        self.rest_thumbnails();
         if self.state.playback.has_media() {
             self.with_player("stop playback", |p| p.stop());
         }
@@ -1696,6 +1810,9 @@ impl AppController {
 
     fn on_playback_event(&mut self, event: PlaybackEvent) -> Update {
         if event == PlaybackEvent::Poll {
+            if let Some(thumbnails) = &mut self.thumbnails {
+                thumbnails.tend(Instant::now());
+            }
             return match self.check_live_copy(Instant::now()) {
                 Update::Nothing => self.check_live_playback(Instant::now()),
                 update => update,
@@ -1703,6 +1820,10 @@ impl AppController {
         }
         let playback = &mut self.state.playback;
         let loaded = playback.has_media();
+        let moved = matches!(
+            event,
+            PlaybackEvent::Position(_) | PlaybackEvent::EndReached(true)
+        );
         match event {
             PlaybackEvent::Poll => unreachable!("handled above"),
             PlaybackEvent::Volume(volume) => playback.volume = volume,
@@ -1784,6 +1905,9 @@ impl AppController {
                 if let Some(update) = self.earlier_failed(&message) {
                     return update;
                 }
+                if let Some(update) = self.refused_online(&message) {
+                    return update;
+                }
                 let live = self.state.active_source().is_some_and(|s| s.is_live());
                 if live && !self.live_recovery.exhausted() {
                     // Reconnects by itself.
@@ -1846,6 +1970,9 @@ impl AppController {
                 }
             }
         }
+        if let Some(update) = moved.then(|| self.follow_online(Instant::now())).flatten() {
+            return update;
+        }
         if self.state.source_page == AppMode::Clip {
             self.broadcast_played();
         }
@@ -1874,17 +2001,26 @@ impl AppController {
             return Update::Nothing;
         }
         let left = std::mem::replace(&mut self.state.mode, mode);
+        self.rest_thumbnails();
         if left == AppMode::Edit {
             self.leave_edit();
         }
         if mode == AppMode::Edit {
             self.enter_edit();
         }
+        if left == AppMode::Director {
+            self.leave_director();
+        }
+        if mode == AppMode::Director {
+            self.enter_director();
+        }
         if other_source {
             self.show_source_of(mode);
         }
         match mode {
-            AppMode::Edit | AppMode::Auto | AppMode::Settings => self.set_source_aside(),
+            AppMode::Edit | AppMode::Auto | AppMode::Director | AppMode::Settings => {
+                self.set_source_aside()
+            }
             _ => self.bring_source_back(),
         }
         if mode == AppMode::Download && self.live_source() {
@@ -2102,20 +2238,32 @@ impl AppController {
                     Ok(mut media) => {
                         // Clip's live stream can be found in its broadcast.
                         media.own_clock = media.live && self.state.source_page == AppMode::Clip;
+                        let small = media.small.take();
                         self.pause_the_others();
                         let Some(player) = &mut self.player else {
                             return Update::Nothing;
                         };
-                        match player.load_resolved(&media).and_then(|()| player.play()) {
-                            // The player only reports a change, and it may
-                            // have been playing before.
-                            Ok(()) => self.state.playback.status = PlaybackStatus::Playing,
+                        match player.load_resolved(&media) {
+                            Ok(()) => {
+                                self.keep_small(&url, small);
+                                // The player only reports a change, and it may
+                                // have been playing before.
+                                self.state.playback.status = PlaybackStatus::Playing;
+                                if self.go_on_online() {
+                                    self.with_player("play", |p| p.play());
+                                } else {
+                                    self.state.playback.status = PlaybackStatus::Paused;
+                                }
+                            }
                             Err(error) => {
                                 tracing::error!("Could not start resolved preview: {error}");
                                 self.preview_failed(error.to_string());
                             }
                         }
-                        if matches!(self.state.mode, AppMode::Edit | AppMode::Auto) {
+                        if matches!(
+                            self.state.mode,
+                            AppMode::Edit | AppMode::Auto | AppMode::Director
+                        ) {
                             self.set_source_aside();
                         }
                     }
@@ -2126,6 +2274,7 @@ impl AppController {
                 }
                 Update::Source
             }
+            SourceEvent::SmallCopied { url, result } => self.on_small_copy(&url, result),
             SourceEvent::BoxInspected {
                 slot,
                 request,
@@ -2211,6 +2360,21 @@ impl AppController {
                     }
                 }
             }
+            SourceEvent::Note { operation, text } => {
+                if !self.sources.is_current(operation) {
+                    return Update::Nothing;
+                }
+                match operation {
+                    crate::services::operation::Operation::Live(_) => {
+                        self.state.live_note = Some(text);
+                        Update::Playback
+                    }
+                    _ => {
+                        self.state.render_note = Some(text);
+                        Update::Render
+                    }
+                }
+            }
             SourceEvent::TransferFinished {
                 operation,
                 kind,
@@ -2233,7 +2397,7 @@ impl AppController {
                             tracing::error!("Recording failed: {error}");
                             // Not before the user has read it.
                             self.state.quit_when_saved = false;
-                            self.problem("The recording wasn't saved", &error.to_string());
+                            self.problem("The recording wasn't saved", &error.reason());
                             RecordingState::Failed { error }
                         }
                     };
@@ -2258,7 +2422,7 @@ impl AppController {
                         self.problem_elsewhere(
                             &[AppMode::Download],
                             "The download failed",
-                            &error.to_string(),
+                            &error.reason(),
                         );
                         self.free_box(id, Some(error.user_message()));
                         (DownloadState::Failed { error }, false)
@@ -2284,8 +2448,8 @@ impl AppController {
                         self.state.render_state = RenderState::Finished { output };
                     }
                     Err(error) => {
-                        let reason = error.to_string();
-                        tracing::error!("Online clip failed: {reason}");
+                        tracing::error!("Online clip failed: {error}");
+                        let reason = error.reason();
                         let page = match self.state.render_vertical {
                             true => AppMode::Studio,
                             false => AppMode::Clip,
@@ -2320,8 +2484,8 @@ impl AppController {
                         self.state.live_clip = LiveClipState::Saved { output };
                     }
                     Err(error) => {
-                        let message = error.to_string();
-                        tracing::error!("Live clip failed: {message}");
+                        tracing::error!("Live clip failed: {error}");
+                        let message = error.reason();
                         self.problem_elsewhere(
                             &[AppMode::Clip, AppMode::Studio],
                             "The live clip wasn't saved",
@@ -2418,7 +2582,7 @@ impl AppController {
             title: MediaSource::Remote(source.clone()).title(),
             url: source.url.clone(),
             state: DownloadState::Running {
-                progress: "Preparing source…".into(),
+                progress: "Starting…".into(),
             },
             // Known once its file is.
             silent: false,
@@ -2430,7 +2594,7 @@ impl AppController {
         let source = match &self.state.remote {
             RemoteStatus::Ready(source) => (**source).clone(),
             _ => {
-                tracing::warn!("Validate an online source first");
+                tracing::warn!("Open a link first");
                 return Update::Nothing;
             }
         };
@@ -2650,7 +2814,6 @@ impl AppController {
 /// Durations offered by the recent-range shortcuts.
 pub const RECENT_RANGE_SECONDS: [u32; 7] = [15, 30, 60, 120, 180, 240, 300];
 
-/// `Streamer 2026-12-01 16-25-03`: whose stream it is and when it was recorded.
 /// What a source can be recognised by later: a live stream's title changes, its
 /// channel doesn't.
 fn lasting_name(source: &RemoteMediaSource) -> String {
@@ -2661,6 +2824,7 @@ fn lasting_name(source: &RemoteMediaSource) -> String {
         .unwrap_or_else(|| MediaSource::Remote(source.clone()).title())
 }
 
+/// `Streamer 2026-12-01 16-25-03`: whose stream it is and when it was recorded.
 fn recording_name(source: &RemoteMediaSource) -> String {
     let info = &source.metadata;
     let who = info
@@ -2812,9 +2976,15 @@ mod tests {
     use crate::services::source::OnlineSourceBackend;
     use crate::services::tools::tests::{FakeLocator, FakeVerifier};
 
+    mod anything;
     mod broadcast;
+    mod cutout;
+    mod director;
+    mod dragging;
     mod editing;
+    mod look;
     mod players;
+    mod projects;
 
     use std::cell::RefCell;
     use std::rc::Rc;
@@ -2846,6 +3016,7 @@ mod tests {
         edit_player: FakePlayer,
         /// Every video on top's player.
         layer_player: FakePlayer,
+        background: Background,
         _runtime: tokio::runtime::Runtime,
     }
 
@@ -2931,7 +3102,7 @@ mod tests {
                 player,
                 RenderService::new(render_backend, bg.clone()),
                 AutoEditService::new(auto_edit.clone(), bg.clone()),
-                editor_parts(bg, &edit_player, &layer_player),
+                editor_parts(bg.clone(), &edit_player, &layer_player),
                 Box::new(desktop.clone()),
             );
             Self {
@@ -2941,6 +3112,7 @@ mod tests {
                 events,
                 edit_player,
                 layer_player,
+                background: bg,
                 _runtime: runtime,
             }
         }
@@ -3166,6 +3338,7 @@ mod tests {
             AppMode::Clip,
             AppMode::Studio,
             AppMode::Download,
+            AppMode::Director,
             AppMode::Edit,
             AppMode::Record,
         ] {
@@ -3303,7 +3476,7 @@ mod tests {
         assert_eq!(
             progress(&h, ids[0]),
             Some(DownloadState::Running {
-                progress: "Preparing source…".into()
+                progress: "Starting…".into()
             })
         );
 
@@ -3573,7 +3746,7 @@ mod tests {
         h.controller.state.remote =
             RemoteStatus::Ready(Box::new(live_source("https://kick.com/a")));
         h.controller.state.playback.status = PlaybackStatus::Playing;
-        // Clip's stream is put away; Convey has nothing open.
+        // Clip's stream is put away; Cuts & Subtitles has nothing open.
         h.controller.dispatch(Action::SetMode(AppMode::Auto));
         assert_eq!(*commands.borrow(), ["stop"]);
         assert!(!h.controller.state.playback.has_media());
@@ -3747,7 +3920,7 @@ mod tests {
     fn a_video_opened_from_settings_waits_for_a_live_clip_being_copied() {
         let mut h = Harness::new(vec!["ffprobe"], Ok(bare_media("ignored", 20_000)));
         h.settle_tools(1);
-        // 9:16 copies a live clip; Settings is shown meanwhile.
+        // Vertical copies a live clip; Settings is shown meanwhile.
         h.controller.dispatch(Action::SetMode(AppMode::Studio));
         h.controller.dispatch(Action::SetMode(AppMode::Settings));
         h.controller.state.live_copying = true;
@@ -3987,16 +4160,16 @@ mod tests {
     #[test]
     fn notices_reach_the_desktop_and_lead_to_the_file() {
         let mut h = online_harness(FakeBackend::returning(Ok(sample_info())));
-        h.controller.notify_desktop();
+        h.controller.notify_desktop(str::to_owned);
         assert!(h.desktop.0.borrow().is_empty());
         h.controller.saved_to_edit(&["/v/clip.mp4".into()]);
-        h.controller.notify_desktop();
+        h.controller.notify_desktop(|text| match text {
+            "Saved" => "حُفظ".to_owned(),
+            name => name.to_owned(),
+        });
         h.controller
             .dispatch(Action::ShowInFolder("/v/clip.mp4".into()));
-        assert_eq!(
-            *h.desktop.0.borrow(),
-            ["Saved: clip.mp4", "show /v/clip.mp4"]
-        );
+        assert_eq!(*h.desktop.0.borrow(), ["حُفظ: clip.mp4", "show /v/clip.mp4"]);
         let count = h.controller.state().notice_count;
         assert_eq!(h.controller.dispatch(Action::DismissNotice), Update::Notice);
         assert_eq!(h.controller.state().notice, None);
@@ -4975,10 +5148,7 @@ mod tests {
         match &h.controller.state().remote {
             RemoteStatus::Failed { error, .. } => {
                 assert!(matches!(error, SourceError::ToolUnavailable(_)));
-                assert_eq!(
-                    error.user_message(),
-                    "yt-dlp is required to inspect online video sources."
-                );
+                assert_eq!(error.user_message(), "yt-dlp is needed to open links.");
             }
             other => panic!("unexpected {other:?}"),
         }
@@ -5283,7 +5453,7 @@ mod tests {
         );
     }
 
-    /// A song's subtitles: what Convey shows with Song chosen.
+    /// A song's subtitles: what Cuts & Subtitles shows with Song chosen.
     fn song_harness(dir: &tempfile::TempDir) -> Harness {
         let mut h = auto_harness(dir);
         let settings = crate::domain::AutoEditSettings {
@@ -5316,10 +5486,10 @@ mod tests {
             Update::Auto
         );
         assert_eq!(shown(&h), ["Hi there", "And goodbye"]);
-        let note = kept(&h).paste_note.unwrap();
+        let note = kept(&h).paste_note;
         assert!(
-            note.starts_with("The subtitles show your 4 words"),
-            "{note}"
+            note[0].starts_with("The subtitles show your 4 words"),
+            "{note:?}"
         );
         h.controller.dispatch(Action::StartAutoEdit);
         h.pump_until(|s| s.auto.task.is_none());
@@ -5330,7 +5500,7 @@ mod tests {
         // Emptied, the box gives back what was heard.
         h.controller.dispatch(Action::SetRealText(String::new()));
         assert_eq!(shown(&h), ["hi"]);
-        assert!(kept(&h).paste_note.is_none());
+        assert!(kept(&h).paste_note.is_empty());
         h.controller.dispatch(Action::StartAutoEdit);
         h.pump_until(|s| s.auto.task.is_none());
         assert_eq!(texts(&h.auto_edit.given.lock().unwrap()[1]), ["hi"]);
@@ -5368,10 +5538,10 @@ mod tests {
                     Song A\nSome Band\nSong B\nSome Band\nBye now5Embed";
         h.controller.dispatch(Action::SetRealText(page.into()));
         assert_eq!(shown(&h), ["Hi there", "Bye now"]);
-        let note = kept(&h).paste_note.unwrap();
+        let note = kept(&h).paste_note;
         assert!(
-            note.contains("Left out what the lyrics page added: “3 Contributors”, “[Verse 1]”, “You might also like”, “Song A” and 4 more."),
-            "{note}"
+            note.contains(&"Left out what the lyrics page added: “3 Contributors”, “[Verse 1]”, “You might also like”, “Song A” and 4 more.".to_owned()),
+            "{note:?}"
         );
         h.controller.dispatch(Action::StartAutoEdit);
         h.pump_until(|s| s.auto.task.is_none());
@@ -5381,10 +5551,7 @@ mod tests {
         h.controller
             .dispatch(Action::SetRealText("[Chorus]\n12Embed".into()));
         assert_eq!(shown(&h), ["hi"]);
-        assert!(kept(&h)
-            .paste_note
-            .unwrap()
-            .starts_with("Nothing in it is sung"));
+        assert!(kept(&h).paste_note[0].starts_with("Nothing in it is sung"));
 
         // Pasted before writing: the lines show them once written.
         let dir = tempfile::tempdir().unwrap();
@@ -5424,7 +5591,7 @@ mod tests {
         // A podcast shows what was heard; the lyrics stay for a song.
         kind(&mut h, crate::domain::SubtitleKind::Podcast);
         assert_eq!(shown(&h), ["hi"]);
-        assert!(kept(&h).paste_note.is_none());
+        assert!(kept(&h).paste_note.is_empty());
         h.controller.dispatch(Action::StartAutoEdit);
         h.pump_until(|s| s.auto.task.is_none());
         let given = h.auto_edit.given.lock().unwrap().clone();
@@ -5509,7 +5676,7 @@ mod tests {
         h.controller.dispatch(Action::StartAutoEdit);
         assert_eq!(
             asked(&h),
-            [r#"awake: Some("Cliptera is working on a video in Convey")"#]
+            [r#"awake: Some("Cliptera is working on a video in Cuts & Subtitles")"#]
         );
         // Asked once, not for every step.
         h.pump_until(|s| s.auto.task.is_none());
@@ -5842,7 +6009,7 @@ mod tests {
         h.controller.state.playback.position = seconds(900);
         h.controller.state.playback.cache_ranges =
             vec![TimeRange::new(seconds(100), seconds(1000)).unwrap()];
-        // What 9:16's range box chose is kept.
+        // What Vertical's range box chose is kept.
         let chosen = TimeRange::new(seconds(970), seconds(1000)).unwrap();
         h.controller.state.selection = Some(chosen);
         for action in [
@@ -5870,7 +6037,9 @@ mod tests {
         // Dragging seeks; clear the log before the assertions that matter.
         player.0.borrow_mut().clear();
 
-        assert_eq!(c.dispatch(Action::PlaySelection), Update::Nothing);
+        // The mark is there at once.
+        assert_eq!(c.dispatch(Action::PlaySelection), Update::Playback);
+        assert_eq!(c.state().playback.position, Timecode::from_millis(5_000));
         assert_eq!(*player.0.borrow(), ["seek 5000", "play"]);
 
         let event = |e| Action::Service(ServiceEvent::Playback(e));

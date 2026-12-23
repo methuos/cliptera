@@ -49,14 +49,14 @@ component ClipActions inherits HorizontalLayout {
         clicked => { UiState.cancel-live-clip(); }
     }
     if !(UiState.timeline.live && UiState.live-clip-saving): ToneButton {
-        text: @tr("Start Clip");
-        icon: Icons.play;
+        text: @tr("Save clip");
+        icon: Icons.download;
         tone: Theme.start;
         enabled: UiState.timeline.live ? UiState.timeline.has-selection : UiState.render.can-start;
         clicked => { UiState.start-clip(); }
     }
     if !UiState.timeline.live: ToneButton {
-        text: @tr("Stop / Cancel");
+        text: @tr("Cancel");
         icon: Icons.close;
         tone: Theme.danger-strong;
         button-style: ButtonStyle.soft;
@@ -92,14 +92,14 @@ component RecordActions inherits HorizontalLayout {
     changed busy => { self.sure = false; }
     spacing: 8px;
     if !UiState.recording-busy: ToneButton {
-        text: @tr("Start Recording");
+        text: @tr("Start recording");
         icon: Icons.record;
         tone: Theme.mode-record;
         enabled: UiState.can-record;
         clicked => { UiState.start-recording(); }
     }
     if UiState.recording-busy && !root.sure: ToneButton {
-        text: UiState.recording-stopping ? @tr("Finishing…") : @tr("Stop & Save");
+        text: UiState.recording-stopping ? @tr("Finishing…") : @tr("Stop and save");
         icon: Icons.stop;
         tone: Theme.mode-record;
         enabled: !UiState.recording-stopping;
@@ -134,7 +134,7 @@ component VerticalActions inherits HorizontalLayout {
     property <bool> saving: UiState.live-clip-saving || self.online;
     spacing: 8px;
     ToneButton {
-        text: root.saving ? @tr("Building 9:16 clip…") : @tr("Save 9:16 Clip");
+        text: root.saving ? @tr("Saving vertical clip…") : @tr("Save vertical clip");
         icon: Icons.download;
         tone: Theme.start;
         enabled: UiState.can-save-studio-clip;
@@ -156,10 +156,13 @@ component VerticalActions inherits HorizontalLayout {
 }
 
 component AutoActions inherits HorizontalLayout {
+    property <string> start: UiState.auto-options.cut == 2 ? @tr("Save with subtitles")
+        : UiState.auto-options.cut == 1 ? @tr("Cut video") : @tr("Cut pauses");
     spacing: 8px;
     ToneButton {
-        text: UiState.auto-options.cut == 2 ? @tr("Save with subtitles")
-            : UiState.auto-options.cut == 1 ? @tr("Cut video") : @tr("Cut pauses");
+        // Three buttons wider than a narrow window would widen its page too.
+        text: !Metrics.wide && UiState.auto-options.cut == 2 ? @tr("Save") : root.start;
+        accessible-label: root.start;
         icon: Icons.auto;
         tone: Theme.mode-auto;
         enabled: UiState.auto-can-start;
@@ -185,7 +188,7 @@ component AutoActions inherits HorizontalLayout {
     }
     if !UiState.auto-speech-ready && UiState.auto-options.subtitles: ToneButton {
         // The download size, where there is room for it.
-        text: Metrics.wide ? "Set up subtitles (" + UiState.auto-setup-size + ")" : "Set up";
+        text: Metrics.wide ? @tr("Set up subtitles ({})", UiState.auto-setup-size) : @tr("Set up");
         accessible-label: @tr("Set up subtitles");
         icon: Icons.download;
         button-style: ButtonStyle.outline;

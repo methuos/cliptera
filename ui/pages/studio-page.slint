@@ -1,4 +1,4 @@
-// 9:16 (called Studio in code): webcams cut out of a live stream or a video,
+// Vertical (called Studio in code): webcams cut out of a live stream or a video,
 // and its gameplay, each a box placed anywhere on a vertical 1080×1920 frame.
 //
 // Boxes are fractions: of the video for what a webcam shows, of the frame
@@ -44,6 +44,11 @@ component RangeArrow inherits Rectangle {
     accessible-role: button;
     accessible-label: label;
     accessible-enabled: enabled;
+    accessible-action-default => {
+        if (root.enabled) {
+            root.clicked();
+        }
+    }
 
     touch := TouchArea {
         enabled: root.enabled;
@@ -264,7 +269,7 @@ component CamPicker inherits Rectangle {
     if !UiState.has-frame: Text {
         text: UiState.preview-error != "" ? @tr("No preview: ") + UiState.preview-error
             : UiState.source.state == SourceStateKind.ready ? UiState.preview-text
-            : @tr("Validate a live stream or open a video");
+            : @tr("Open a live stream or a video");
         width: parent.width - 24px;
         wrap: word-wrap;
         color: Theme.text-muted;
@@ -393,7 +398,7 @@ component FrameCanvas inherits Rectangle {
     border-color: Theme.border;
     clip: true;
     accessible-role: image;
-    accessible-label: @tr("The 9:16 frame");
+    accessible-label: @tr("The vertical frame");
 
     // The gameplay fills its box, cut at the sides or top as needed.
     Rectangle {
@@ -426,16 +431,24 @@ component FrameCanvas inherits Rectangle {
     for cam[i] in UiState.studio-cams: cam-box := Rectangle {
         property <StudioRectView> p: root.dragging == i ? root.draft.place : cam.place;
         property <StudioRectView> crop: root.crop-dragging == i ? root.crop-draft : cam.crop;
+        // The streamer alone.
+        property <bool> person-only: UiState.has-frame && cam.cut-out && cam.found && root.crop-dragging != i;
         x: self.p.x * root.width;
         y: self.p.y * root.height;
         width: self.p.width * root.width;
         height: self.p.height * root.height;
-        border-radius: root.rounded
+        border-radius: root.rounded && !cam.cut-out
             ? Rounding.of(min(self.p.width * 1080, self.p.height * 1920)) * root.unit : 0px;
-        background: #232833;
+        background: self.person-only ? transparent : #232833;
         clip: true;
 
-        if UiState.has-frame: Image {
+        if cam-box.person-only: Image {
+            width: parent.width;
+            height: parent.height;
+            source: cam.person;
+            image-fit: fill;
+        }
+        if UiState.has-frame && !cam-box.person-only: Image {
             // The whole picture, large enough that the webcam's part covers
             // the box, its middle in the middle.
             width: max(cam-box.width / max(cam-box.crop.width, 0.001),
@@ -568,6 +581,10 @@ export component StudioPage inherits VerticalLayout {
         + (UiState.playback.loaded ? 32px : 0px) + (root.notes ? 38px : 0px) + (root.fixed ? 0px : 42px);
     property <length> frame-width: root.frame-height * 9 / 16;
     property <bool> compact: root.picture-width < 560px;
+    // The webcams' row holds more the more webcams there are.
+    property <bool> tight: root.picture-width < 455px + UiState.studio-cams.length * 160px;
+    property <bool> tiny: root.picture-width < 350px + UiState.studio-cams.length * 60px;
+    property <bool> cut-out: UiState.studio-cams[UiState.studio-cam].cut-out;
     horizontal-stretch: 1;
 
     padding-left: 20px;
@@ -580,7 +597,7 @@ export component StudioPage inherits VerticalLayout {
     SourceHeader {
         horizontal-stretch: 1;
         cache-rendering-hint: true;
-        title: "9:16";
+        title: @tr("Vertical");
         subtitle: @tr("Pick the webcams in a live stream or a video, arrange them with the gameplay, and save a vertical clip.");
     }
 
@@ -611,7 +628,7 @@ export component StudioPage inherits VerticalLayout {
                         index: i;
                         selected: i == UiState.studio-cam;
                         removable: UiState.studio-cams.length > 1;
-                        compact: root.compact;
+                        compact: root.tight;
                         picked => { UiState.studio-cam = i; }
                         removed => { UiState.remove-studio-cam(i); }
                     }
@@ -619,7 +636,7 @@ export component StudioPage inherits VerticalLayout {
                 if UiState.studio-can-add-cam: VerticalLayout {
                     alignment: center;
                     ToneButton {
-                        text: root.compact ? @tr("Add") : @tr("Add webcam");
+                        text: root.tight ? @tr("Add") : @tr("Add webcam");
                         accessible-label: @tr("Add webcam");
                         icon: Icons.plus;
                         button-style: ButtonStyle.soft;
@@ -628,7 +645,22 @@ export component StudioPage inherits VerticalLayout {
                     }
                 }
                 Rectangle { horizontal-stretch: 1; }
-                VerticalLayout {
+                // Only the person in the selected webcam, without the room.
+                if !root.tiny: VerticalLayout {
+                    alignment: center;
+                    ToneButton {
+                        text: root.tight ? @tr("No background") : @tr("Remove background");
+                        accessible-role: checkbox;
+                        accessible-label: @tr("Remove the background of webcam ") + (UiState.studio-cam + 1);
+                        accessible-checkable: true;
+                        accessible-checked: root.cut-out;
+                        icon: root.cut-out ? Icons.tick : Icons.person;
+                        button-style: root.cut-out ? ButtonStyle.soft : ButtonStyle.outline;
+                        button-height: 28px;
+                        clicked => { UiState.set-studio-cut-out(UiState.studio-cam, !root.cut-out); }
+                    }
+                }
+                if !root.tiny: VerticalLayout {
                     alignment: center;
                     ToneButton {
                         text: @tr("Adjust");
@@ -636,6 +668,29 @@ export component StudioPage inherits VerticalLayout {
                         icon: Icons.zoom-in;
                         button-style: ButtonStyle.outline;
                         button-height: 28px;
+                        enabled: UiState.has-frame;
+                        clicked => { UiState.capture-crop-still(); }
+                    }
+                }
+                // Only their icons where the row is very narrow.
+                if root.tiny: VerticalLayout {
+                    alignment: center;
+                    IconButton {
+                        icon: root.cut-out ? Icons.tick : Icons.person;
+                        label: @tr("Remove the background of webcam ") + (UiState.studio-cam + 1);
+                        accessible-role: checkbox;
+                        accessible-checkable: true;
+                        accessible-checked: root.cut-out;
+                        size: 28px;
+                        clicked => { UiState.set-studio-cut-out(UiState.studio-cam, !root.cut-out); }
+                    }
+                }
+                if root.tiny: VerticalLayout {
+                    alignment: center;
+                    IconButton {
+                        icon: Icons.zoom-in;
+                        label: @tr("Adjust webcam ") + (UiState.studio-cam + 1);
+                        size: 28px;
                         enabled: UiState.has-frame;
                         clicked => { UiState.capture-crop-still(); }
                     }
@@ -721,10 +776,10 @@ export component StudioPage inherits VerticalLayout {
                     accessible-label: @tr("Layout");
                     activated(i) => { UiState.arrange-studio(i); }
                 }
-                // Webcam corners are in Settings → 9:16.
+                // Webcam corners are in Settings → Vertical.
                 IconButton {
                     icon: Icons.settings;
-                    label: @tr("9:16 settings");
+                    label: @tr("Vertical settings");
                     size: 28px;
                     clicked => {
                         UiState.settings-section = SettingsSection.studio;
@@ -735,5 +790,5 @@ export component StudioPage inherits VerticalLayout {
         }
     }
 
-    if root.fixed: ClipRange { cache-rendering-hint: true; }
+    if root.fixed: ClipRange { }
 }

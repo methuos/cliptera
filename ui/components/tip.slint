@@ -20,3 +20,25 @@ export component Tip inherits Rectangle {
         }
     }
 }
+
+// For a sentence or two: as many lines as it needs.
+export component WideTip inherits Rectangle {
+    in property <string> text;
+    in property <length> most: 280px;
+    width: min(root.most, words.preferred-width + 20px);
+    height: words.preferred-height + 12px;
+    border-radius: Theme.radius-sm;
+    background: #23232c;
+    border-width: 1px;
+    border-color: #ffffff24;
+    words := Text {
+        x: 10px;
+        y: 6px;
+        width: parent.width - 20px;
+        text: root.text;
+        color: #f3f3f7;
+        font-size: Theme.font-xs;
+        horizontal-alignment: left;
+        wrap: word-wrap;
+    }
+}

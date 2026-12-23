@@ -8,10 +8,14 @@ use cliptera::domain::editor::{
     Aspect, Asset, AssetKind, EditClip, EditProject, Filter, Fit, Music, Quality, TextStyle,
     Timeline,
 };
-use cliptera::domain::ClipLayout;
+use cliptera::domain::timing::{Grip, Pull, Timed};
+use cliptera::domain::{ClipLayout, StudioCrop};
 use cliptera::infrastructure::editor::{export, import, pictures, thumb};
 use cliptera::infrastructure::output;
-use cliptera::services::editor::{ExportRequest, ImportRequest, PicturesRequest, ThumbsRequest};
+use cliptera::services::background::{Background, ServiceEvent};
+use cliptera::services::editor::{
+    EditorEvent, ExportReporter, ExportRequest, ImportRequest, PicturesRequest, ThumbsRequest,
+};
 
 fn available() -> bool {
     let encoder = Command::new("ffmpeg")
@@ -118,16 +122,29 @@ fn read(id: u32, path: &Path) -> Result<Asset, String> {
 }
 
 fn render(project: &EditProject, output: &Path) -> Result<PathBuf, String> {
-    block(export(
-        &ExportRequest {
-            ffmpeg: "ffmpeg".into(),
-            ffprobe: "ffprobe".into(),
-            project: project.clone(),
-            fonts: Default::default(),
-            output: output.to_owned(),
-        },
-        &|_, fraction| assert!((0.0..=1.0).contains(&fraction)),
-    ))
+    render_part(project, None, output)
+}
+
+/// Renders the timeline, or only `part` of the video.
+fn render_part(project: &EditProject, part: Option<u32>, output: &Path) -> Result<PathBuf, String> {
+    let request = ExportRequest {
+        ffmpeg: "ffmpeg".into(),
+        ffprobe: "ffprobe".into(),
+        project: project.clone(),
+        fonts: Default::default(),
+        part,
+        output: output.to_owned(),
+    };
+    let runtime = tokio::runtime::Runtime::new().unwrap();
+    let (background, events) = Background::new(runtime.handle().clone());
+    let report = ExportReporter::new(1, background.sink());
+    let made = runtime.block_on(export(&request, &report));
+    for event in events.drain() {
+        if let ServiceEvent::Editor(EditorEvent::Progress { fraction, .. }) = event {
+            assert!((0.0..=1.0).contains(&fraction));
+        }
+    }
+    made
 }
 
 /// Colour at a point of the frame shown at `t`.
@@ -354,6 +371,66 @@ fn looks_texts_fades_shape_and_music_are_rendered() {
 }
 
 #[test]
+fn a_blur_hides_its_part_only_while_it_shows() {
+    if !available() {
+        return;
+    }
+    let dir = tempfile::tempdir().unwrap();
+    // Black on the left, white on the right.
+    let path = dir.path().join("edge.mp4");
+    run(
+        &[
+            "-f",
+            "lavfi",
+            "-i",
+            "color=black:s=640x360:r=30:d=3",
+            "-vf",
+            "drawbox=x=320:y=0:w=320:h=360:color=white:t=fill,format=yuv420p",
+            "-c:v",
+            "libx264",
+        ],
+        &path,
+    );
+    let mut project = EditProject {
+        assets: vec![read(1, &path).unwrap()],
+        next_id: 1,
+        ..Default::default()
+    };
+    project.append(1);
+    // Over the middle of the edge, from 1 s to 2 s, as strong as it goes.
+    let id = project.add_blur(1.0);
+    let blur = project
+        .timeline
+        .blurs
+        .iter_mut()
+        .find(|b| b.id == id)
+        .unwrap();
+    (blur.end, blur.width, blur.height, blur.strength) = (2.0, 0.4, 0.5, 1.0);
+    // And a text in two lines, drawn over it.
+    project.add_text(0.0, 0xFFFFFF);
+    let text = &mut project.timeline.texts[0];
+    (text.text, text.y, text.style) = ("One\nTwo".into(), 0.12, TextStyle::Box);
+
+    let out = render(&project, &dir.path().join("out.mp4")).unwrap();
+    let (left, right) = ((310, 180), (330, 180));
+    let grey = |c: [u8; 3]| c.iter().all(|v| (40..=215).contains(v));
+    assert!(near(pixel(&out, 0.5, left), BLACK) && near(pixel(&out, 0.5, right), WHITE));
+    let (l, r) = (pixel(&out, 1.5, left), pixel(&out, 1.5, right));
+    assert!(grey(l) && grey(r) && l[0] < r[0], "{l:?} {r:?}");
+    // Only its part of the picture.
+    assert!(near(pixel(&out, 1.5, (310, 330)), BLACK));
+    assert!(near(pixel(&out, 1.5, (330, 330)), WHITE));
+    assert!(near(pixel(&out, 2.5, left), BLACK) && near(pixel(&out, 2.5, right), WHITE));
+    // The text's box holds both lines.
+    let boxed = |y| {
+        (240..400)
+            .step_by(8)
+            .any(|x| near(pixel(&out, 0.5, (x, y)), BLACK))
+    };
+    assert!(boxed(20) && boxed(70), "two lines");
+}
+
+#[test]
 fn many_clips_join_without_drift() {
     if !available() {
         return;
@@ -418,10 +495,10 @@ fn blurred_backgrounds_keep_the_colours_of_frames_the_card_decoded() {
         return;
     }
     // Frames decoded on the graphics card come as NV12. Both blurred
-    // backgrounds, Edit's and Convey's, are the picture's colour at their
+    // backgrounds, Edit's and the subtitles', are the picture's colour at their
     // left and right, whatever form the frames come in.
     let orange = [200, 100, 50];
-    let edit = EditClip::default().picture((360, 640), Fit::Blur, "");
+    let edit = EditClip::default().picture((360, 640), Fit::Blur, "", false);
     let convey = ClipLayout::Blur.filter("in", "out");
     for form in ["yuv420p", "nv12"] {
         let edit = format!("[in]format={form},{edit}[out]");
@@ -433,7 +510,7 @@ fn blurred_backgrounds_keep_the_colours_of_frames_the_card_decoded() {
             convey.replacen("[in]", "[src]", 1)
         );
         for seen in filtered("0xC86432", &convey, &[(8, 8), (1071, 8), (1071, 1911)]) {
-            assert!(near(seen, orange), "Convey, {form}: {seen:?}");
+            assert!(near(seen, orange), "Cuts & Subtitles, {form}: {seen:?}");
         }
     }
 }
@@ -638,4 +715,220 @@ fn videos_pictures_and_gifs_go_on_top_with_their_sound() {
     );
     assert!(loudness(&out, 0.2, 1.7) < -60.0);
     assert!(loudness(&out, 5.5, 9.5) < -60.0);
+}
+
+/// Grey that changes with every frame, the same all over the picture, with a
+/// red box where the webcam is.
+fn flicker(dir: &Path) -> PathBuf {
+    let path = dir.join("flicker.mp4");
+    run(
+        &[
+            "-f",
+            "lavfi",
+            "-i",
+            "color=gray:s=320x180:r=30:d=4,format=yuv420p,\
+             geq=lum='40+mod(N*37,160)':cb=128:cr='if(gte(X,120)*lt(Y,22),220,128)'",
+            "-f",
+            "lavfi",
+            "-i",
+            "sine=440:sample_rate=48000:duration=4",
+            "-c:v",
+            "libx264",
+            "-qp",
+            "4",
+            "-c:a",
+            "aac",
+            "-shortest",
+        ],
+        &path,
+    );
+    path
+}
+
+/// The brightness of every frame at two places, 8 by 8 pixels each.
+fn brightness(video: &Path, places: [(u32, u32); 2]) -> Vec<(u8, u8)> {
+    let [a, b] = places.map(|(x, y)| format!("crop=8:8:{x}:{y},scale=1:1:flags=area"));
+    let out = Command::new("ffmpeg")
+        .args(["-v", "error", "-i"])
+        .arg(video)
+        .arg("-filter_complex")
+        .arg(format!(
+            "[0:v]format=gray,split[a][b];[a]{a}[x];[b]{b}[y];[x][y]hstack"
+        ))
+        .args(["-fps_mode", "passthrough", "-f", "rawvideo", "pipe:1"])
+        .output()
+        .unwrap();
+    out.stdout
+        .as_chunks::<2>()
+        .0
+        .iter()
+        .map(|p| (p[0], p[1]))
+        .collect()
+}
+
+#[test]
+fn a_part_of_the_video_moves_with_it_frame_by_frame() {
+    if !available() {
+        return;
+    }
+    let dir = tempfile::tempdir().unwrap();
+    let mut project = EditProject {
+        assets: vec![read(1, &flicker(dir.path())).unwrap()],
+        next_id: 1,
+        ..Default::default()
+    };
+    // Cuts between frames, and a piece that plays faster.
+    let a = project.append(1).unwrap();
+    project.trim(a, 0.317, 0.0);
+    project.split(1.21).unwrap();
+    project.split(2.05).unwrap();
+    project.timeline.clips[1].speed = 1.5;
+    let webcam = StudioCrop::new(0.75, 0.0, 0.25, 0.25);
+    let part = project.cut_part(webcam, 0.5).unwrap();
+    let total = project.timeline.length();
+    assert!((project.layer(part).unwrap().end - total).abs() < 1e-6);
+    project.time_layer(part, 0.4, total - 0.5);
+
+    let out = render(&project, &dir.path().join("out.mp4")).unwrap();
+    // The part is in the middle, 128 px wide; the picture is beside it.
+    let frames = brightness(&out, [(156, 86), (20, 90)]);
+    assert!((frames.len() as f64 - total * 30.0).abs() < 2.0);
+    for (n, (part, video)) in frames.iter().enumerate() {
+        assert!(part.abs_diff(*video) < 10, "{n}: {part} {video}");
+    }
+    let red = |t: f64| pixel(&out, t, (160, 90));
+    let reddish = |p: [u8; 3]| i32::from(p[0]) - i32::from(p[1]) > 80;
+    assert!(!reddish(red(0.2)) && reddish(red(0.6)), "from 0.4 s");
+    assert!(reddish(red(1.5)) && reddish(red(total - 0.7)));
+    assert!(!reddish(red(total - 0.3)));
+
+    // Upright, where the webcam itself is cut off at the side.
+    project.timeline.aspect = Aspect::Tall;
+    project.timeline.fit = Fit::Fill;
+    project.timeline.quality = Quality::P720;
+    let tall = render(&project, &dir.path().join("tall.mp4")).unwrap();
+    let frames = brightness(&tall, [(356, 636), (40, 636)]);
+    for (n, (part, video)) in frames.iter().enumerate() {
+        assert!(part.abs_diff(*video) < 10, "{n}: {part} {video}");
+    }
+    assert!(reddish(pixel(&tall, 1.0, (360, 640))));
+
+    // By itself: its own size and time, with the sound.
+    let alone = render_part(&project, Some(part), &dir.path().join("part.mp4")).unwrap();
+    let media = block(output::probe(Path::new("ffprobe"), &alone)).unwrap();
+    assert_eq!(media.resolution(), Some((80, 44)));
+    assert!((length(&alone) - (total - 0.9)).abs() < 0.1);
+    assert!(reddish(pixel(&alone, 1.0, (4, 4))) && reddish(pixel(&alone, 1.0, (76, 40))));
+    assert!(loudness(&alone, 0.2, 1.0) > -30.0);
+}
+
+/// Of every frame, how far it is from black at three places: a text's, a
+/// blur's edge and what is on top.
+fn marks(video: &Path) -> Vec<[u8; 3]> {
+    let places = ["crop=64:16:128:82", "crop=8:8:16:16", "crop=8:8:276:146"];
+    let mut graph = String::from("[0:v]format=gray,split=3[a][b][c];");
+    for (name, place) in ["a", "b", "c"].iter().zip(places) {
+        graph += &format!("[{name}]{place},scale=1:1:flags=area[{name}{name}];");
+    }
+    let out = Command::new("ffmpeg")
+        .args(["-v", "error", "-i"])
+        .arg(video)
+        .arg("-filter_complex")
+        .arg(graph + "[aa][bb][cc]hstack=3")
+        .args(["-fps_mode", "passthrough", "-f", "rawvideo", "pipe:1"])
+        .output()
+        .unwrap();
+    out.stdout.as_chunks::<3>().0.to_vec()
+}
+
+#[test]
+fn what_is_timed_starts_and_ends_on_its_exact_frame() {
+    if !available() {
+        return;
+    }
+    let dir = tempfile::tempdir().unwrap();
+    // Black, with a white corner that a blur over its edge greys.
+    let base = dir.path().join("base.mp4");
+    run(
+        &[
+            "-f",
+            "lavfi",
+            "-i",
+            "color=black:s=320x180:r=30:d=6,drawbox=0:0:16:16:white:fill",
+            "-c:v",
+            "libx264",
+            "-qp",
+            "4",
+            "-pix_fmt",
+            "yuv420p",
+        ],
+        &base,
+    );
+    let white = dir.path().join("white.png");
+    run(
+        &["-f", "lavfi", "-i", "color=white:s=64x64", "-frames:v", "1"],
+        &white,
+    );
+    let mut project = EditProject {
+        assets: vec![read(1, &base).unwrap(), read(2, &white).unwrap()],
+        next_id: 2,
+        ..Default::default()
+    };
+    project.append(1).unwrap();
+    let frame = |n: f64| n / 30.0;
+    let text = project.add_text(0.0, 0xffffff);
+    let blur = project.add_blur(0.0);
+    let layer = project.add_layer(2, 0.0).unwrap();
+    // Dragged there on the timeline.
+    let drags = [
+        (Timed::Text(text), 31.0, 74.0),
+        (Timed::Blur(blur), 47.0, 101.0),
+        (Timed::Layer(layer), 13.0, 89.0),
+    ];
+    for (item, from, to) in drags {
+        for (grip, wanted) in [(Grip::End, to), (Grip::Start, from)] {
+            let span = project.span(item).unwrap();
+            let now = if grip == Grip::End { span.1 } else { span.0 };
+            let pull = Pull {
+                grip,
+                by: frame(wanted) - now + 0.004,
+                reach: 0.0,
+                room: 0.0,
+                playhead: None,
+            };
+            project.pull(item, &pull).unwrap();
+        }
+    }
+    project.timeline.texts[0].text = "MMMM".into();
+    let b = project.timeline.blurs.iter_mut().find(|b| b.id == blur);
+    let b = b.unwrap();
+    (b.x, b.y, b.width, b.height, b.strength) = (0.0, 0.0, 0.25, 0.4, 1.0);
+    let l = project.timeline.layers.iter_mut().find(|l| l.id == layer);
+    let l = l.unwrap();
+    (l.x, l.y, l.size) = (0.875, 0.83, 0.15);
+
+    // After the hook's flash, which is white all over.
+    let first_and_last = |video: &Path, at: usize, after: usize| -> (usize, usize) {
+        let frames = marks(video);
+        let seen = |n: &usize| frames[*n][at] > 8;
+        let shown: Vec<usize> = (after..frames.len()).filter(seen).collect();
+        assert!(!shown.is_empty(), "{at} never shows: {frames:?}");
+        let (first, last) = (shown[0], *shown.last().unwrap());
+        assert_eq!(shown.len(), last - first + 1, "without a gap");
+        (first, last)
+    };
+    let out = render(&project, &dir.path().join("out.mp4")).unwrap();
+    for (at, (_, from, to)) in drags.iter().enumerate() {
+        let wanted = (*from as usize, *to as usize - 1);
+        assert_eq!(first_and_last(&out, at, 0), wanted, "{at}");
+    }
+
+    // After a hook of 25 frames, all of them 25 frames later.
+    let moment = project.add_to_hook(frame(120.0), frame(145.0))[0];
+    assert!(project.timeline.place_moment(moment, 0.0, 0.0));
+    let out = render(&project, &dir.path().join("hooked.mp4")).unwrap();
+    for (at, (_, from, to)) in drags.iter().enumerate() {
+        let wanted = (*from as usize + 25, *to as usize - 1 + 25);
+        assert_eq!(first_and_last(&out, at, 34), wanted, "{at}, after the hook");
+    }
 }

@@ -7,11 +7,11 @@ import { Theme, Metrics } from "../theme.slint";
 import { AppModeKind, RecentView, UiState, SourceStateKind } from "../state.slint";
 import { Icon, Icons } from "icons.slint";
 import { PlatformIcon } from "platform-icon.slint";
-import { ButtonStyle, IconButton, ToneButton } from "controls.slint";
+import { ButtonStyle, IconButton, RunningTime, ToneButton } from "controls.slint";
 import { QualityChoice, RenderModeChoices, VerticalChoice } from "options.slint";
 
 component PreviewTile inherits Rectangle {
-    // Convey is only for videos: a stream that goes on meanwhile isn't
+    // Cuts & Subtitles is only for videos: a stream that goes on meanwhile isn't
     // shown there.
     property <bool> showing-video: UiState.playback.loaded && UiState.has-frame
         && UiState.source.state == SourceStateKind.ready;
@@ -97,6 +97,8 @@ component ValueBar inherits Rectangle {
     accessible-role: slider;
     accessible-label: root.label;
     accessible-value: round(root.shown * 100) + "%";
+    accessible-action-increment => { root.committed(min(root.value + 0.05, 1)); }
+    accessible-action-decrement => { root.committed(max(root.value - 0.05, 0)); }
 
     Rectangle {
         y: (parent.height - self.height) / 2;
@@ -166,12 +168,10 @@ export component Transport inherits HorizontalLayout {
             }
         }
     }
-    Text {
-        text: UiState.playback.time-text;
-        color: Theme.text-muted;
+    RunningTime {
+        text: UiState.played.text;
+        text-color: Theme.text-muted;
         font-size: Theme.font-xs;
-        font-family: Theme.mono-family;
-        vertical-alignment: center;
     }
     VerticalLayout {
         alignment: center;
@@ -179,7 +179,7 @@ export component Transport inherits HorizontalLayout {
         min-width: 40px;
         ValueBar {
             label: @tr("Seek");
-            value: UiState.playback.position;
+            value: UiState.played.position;
             committed(fraction) => {
                 UiState.seek(fraction);
             }
@@ -232,6 +232,7 @@ component RecentRow inherits Rectangle {
     background: touch.has-hover ? Theme.surface-raised : transparent;
     accessible-role: button;
     accessible-label: @tr("Open ") + root.recent.title;
+    accessible-action-default => { UiState.open-recent(root.recent.target); }
     touch := TouchArea {
         mouse-cursor: pointer;
         clicked => { UiState.open-recent(root.recent.target); }
@@ -298,6 +299,7 @@ component SourceInfo inherits HorizontalLayout {
                 mouse-cursor: pointer;
                 accessible-role: button;
                 accessible-label: @tr("Clear list");
+                accessible-action-default => { UiState.forget-recent(); }
                 clicked => { UiState.forget-recent(); }
                 forget-text := Text {
                     text: @tr("Clear list");
@@ -320,7 +322,7 @@ component SourceInfo inherits HorizontalLayout {
         spacing: 3px;
         horizontal-stretch: 1;
         Text {
-            text: UiState.mode == AppModeKind.auto ? @tr("No video opened") : @tr("No source loaded");
+            text: @tr("Nothing open yet");
             color: Theme.text;
             font-size: Theme.font;
             font-weight: 600;
@@ -333,12 +335,14 @@ component SourceInfo inherits HorizontalLayout {
                 : @tr("Paste a video link above, or open a local file.");
             color: Theme.text-muted;
             font-size: Theme.font-sm;
+            wrap: root.wrap-lines ? TextWrap.word-wrap : TextWrap.no-wrap;
             overflow: elide;
         }
         if UiState.drop-supported: Text {
             text: @tr("You can also drop a video file onto the window.");
             color: Theme.text-faint;
             font-size: Theme.font-xs;
+            wrap: root.wrap-lines ? TextWrap.word-wrap : TextWrap.no-wrap;
             overflow: elide;
         }
     }

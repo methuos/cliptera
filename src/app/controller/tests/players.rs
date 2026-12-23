@@ -37,7 +37,7 @@ fn a_page_left_playing_plays_on_unseen_and_is_back_where_it_is() {
     let (mut h, clip) = playing_on_clip(&dir);
     let made = more_players(&mut h);
 
-    // 9:16 has nothing open: it gets a player of its own, and Clip's video
+    // Vertical has nothing open: it gets a player of its own, and Clip's video
     // goes on, sound only, without its picture being decoded.
     h.controller.dispatch(Action::SetMode(AppMode::Studio));
     assert_eq!(*clip.borrow(), ["quiet true", "hide picture"]);
@@ -65,10 +65,47 @@ fn a_page_left_playing_plays_on_unseen_and_is_back_where_it_is() {
     assert_eq!(playback.volume, 0.5);
     assert!(h.controller.state.loaded_media().is_some());
 
-    // The player 9:16 had is used again, not another one made.
+    // The player Vertical had is used again, not another one made.
     h.controller.dispatch(Action::SetMode(AppMode::Studio));
     h.controller.dispatch(Action::SetMode(AppMode::Clip));
     assert_eq!(made.borrow().len(), 1);
+}
+
+#[test]
+fn a_picture_that_came_as_its_page_was_left_is_not_shown_on_another() {
+    use crate::services::playback::VideoFrame;
+    let dir = tempfile::tempdir().unwrap();
+    let (mut h, _) = playing_on_clip(&dir);
+    more_players(&mut h);
+    let latest = std::sync::Arc::new(std::sync::Mutex::new(None));
+    let sink = latest.clone();
+    h.controller
+        .set_frame_sink(Box::new(move |frame| *sink.lock().unwrap() = Some(frame)));
+    let picture = VideoFrame {
+        width: 1,
+        height: 1,
+        rgba: vec![9; 4],
+    };
+
+    // It was handed over, but the window had no time to show it yet.
+    *latest.lock().unwrap() = Some(picture.clone());
+    h.controller.dispatch(Action::SetMode(AppMode::Studio));
+    assert!(latest.lock().unwrap().take().unwrap().is_nothing());
+    // Nothing is open on Vertical, whatever comes.
+    assert!(!h.controller.player_picture_came());
+
+    // Settings shows no video, and Clip's is back with its picture.
+    h.controller.dispatch(Action::SetMode(AppMode::Clip));
+    latest.lock().unwrap().take();
+    assert!(h.controller.player_picture_came());
+    *latest.lock().unwrap() = Some(picture.clone());
+    h.controller.dispatch(Action::SetMode(AppMode::Settings));
+    h.controller.dispatch(Action::SetMode(AppMode::Clip));
+    assert_eq!(latest.lock().unwrap().take(), Some(picture));
+
+    // Closed, a late one stays hidden too.
+    h.controller.dispatch(Action::ClearSource);
+    assert!(!h.controller.player_picture_came());
 }
 
 #[test]
@@ -91,7 +128,7 @@ fn what_plays_on_another_page_stops_when_something_else_plays() {
     assert_eq!(*auto.borrow(), ["load b.mkv", "play"]);
 
     // Paused only for that, Clip's video plays on where it was when Clip
-    // is back, and Convey's is paused in turn.
+    // is back, and that of Cuts & Subtitles is paused.
     h.controller.state.playback.status = PlaybackStatus::Playing;
     h.controller.dispatch(Action::SetMode(AppMode::Clip));
     assert_eq!(h.controller.state.playback.status, PlaybackStatus::Playing);
@@ -135,7 +172,7 @@ fn edit_playing_stops_the_video_playing_behind_it() {
 
 #[test]
 fn closing_cliptera_lets_go_of_every_player() {
-    // Clip's video playing on behind 9:16; then 9:16's player kept spare
+    // Clip's video playing on behind Vertical; then Vertical's player kept spare
     // while Clip's plays behind Settings.
     for pages in [
         &[AppMode::Studio][..],
@@ -150,9 +187,9 @@ fn closing_cliptera_lets_go_of_every_player() {
         let held = |commands: &Commands| Rc::strong_count(commands) > 1;
         assert!(held(&clip) && held(&made.borrow()[0]), "{pages:?}");
         h.controller.shutdown();
-        // None goes on: not Clip's, still playing unseen, nor 9:16's.
+        // None goes on: not Clip's, still playing unseen, nor Vertical's.
         assert!(!held(&clip), "{pages:?}: Clip's player is kept");
-        assert!(!held(&made.borrow()[0]), "{pages:?}: 9:16's is kept");
+        assert!(!held(&made.borrow()[0]), "{pages:?}: Vertical's is kept");
     }
 }
 

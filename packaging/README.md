@@ -7,7 +7,7 @@ builds and validation. Media tools are downloaded automatically into the user's 
 For a Debian package, install dependencies with:
 
 ```sh
-sudo apt install ./cliptera_0.3.3_amd64.deb
+sudo apt install ./cliptera_*_amd64.deb
 cliptera
 ```
 
@@ -16,7 +16,7 @@ after pkexec asks for the password (the package recommends `pkexec`).
 
 From a source tree, `bash packaging/install-user.sh` installs a build for the
 current user: the program in `~/.local/bin`, its entry in the applications menu and
-**Open with**, and its icon. `bash packaging/install-user.sh --remove` takes them away.
+**Open with**, its icon and the file type of saved projects. `bash packaging/install-user.sh --remove` takes them away.
 
 For the archive, unpack it into a folder of its own and start `bin/cliptera`:
 
@@ -38,8 +38,10 @@ On its first start, Cliptera adds itself to the applications menu and
 starts this folder's program and uses its icon. The dock and the window
 switcher then show Cliptera's name and icon. The entry moves along when the
 folder moves; an entry written by hand is kept as long as the program it
-starts is there. Deleting the folder hides the entry; to remove it as well,
-delete that file.
+starts is there. With the entry it writes `~/.local/share/mime/packages/cliptera.xml`
+(`packaging/cliptera.xml`), which makes saved projects (`.cliptera`) a file type that a
+double-click opens in Cliptera; the `.deb` installs both. Deleting the folder hides
+the entry; to remove it as well, delete the two files.
 
 Cliptera updates the folder it was unpacked to by itself, when the user may
 write to it. The `.cliptera-archive` file in it marks the folder as unpacked
@@ -79,7 +81,8 @@ installer (`packaging/windows/cliptera.nsi`):
 - installs for the current user into `%LOCALAPPDATA%\Programs\Cliptera`, with
   no administrator rights
 - adds a Start menu entry, an optional desktop shortcut, **Open with** for
-  common video types (under HKCU only) and an entry in Settings > Apps
+  common video types and the file type of saved projects (`.cliptera`), which a
+  double-click opens (under HKCU only), and an entry in Settings > Apps
 - runs `cliptera.exe --prepare-tools` and shows its progress. If that fails
   (no internet), the installation still finishes and Cliptera retries at its
   first start.
@@ -100,7 +103,8 @@ release. It checks that everything is committed and pushed, that the tag is
 new and that [CHANGELOG.md](../CHANGELOG.md) has a dated section for the
 version. Then it waits for the "Build and tests" run of the same commit, which
 must pass as a whole: the Linux build and tests, the Windows installer and its
-install test on Windows, and the dependency check. It downloads the installer,
+install test on Windows, and the dependency check; and for the "Automatic media
+tools" run, which installs and updates the media tools on both systems. It downloads the installer,
 the `.deb` and the `.tar.gz` that run built, checks each against its build
 attestation, writes a `.sha256` for each, and creates the draft release
 `v<version>` with the changelog section as its notes. Nothing is built on this

@@ -9,17 +9,22 @@
 use std::future::Future;
 use std::pin::Pin;
 use std::sync::mpsc::{self, Receiver, Sender};
+use std::sync::{Arc, OnceLock};
 use std::time::Duration;
 
 use tokio::runtime::Handle;
 use tokio::task::AbortHandle;
 
 use super::auto_edit::AutoEditEvent;
+use super::cutout::CutoutEvent;
+use super::director::DirectorEvent;
 use super::editor::EditorEvent;
 use super::media::MediaEvent;
 use super::playback::PlaybackEvent;
+use super::project::ProjectEvent;
 use super::render::RenderEvent;
 use super::source::SourceEvent;
+use super::thumbnails::Thumbnail;
 use super::tools::ToolEvent;
 use super::update::UpdateEvent;
 
@@ -30,33 +35,63 @@ pub type BoxFuture<T> = Pin<Box<dyn Future<Output = T> + Send + 'static>>;
 #[derive(Debug, Clone, PartialEq)]
 pub enum ServiceEvent {
     AutoEdit(AutoEditEvent),
+    Cutout(CutoutEvent),
+    Director(Box<DirectorEvent>),
+    /// The preview player of Speaker View.
+    DirectorPlayback(PlaybackEvent),
     Editor(EditorEvent),
     /// The preview player of Edit.
     EditPlayback(PlaybackEvent),
     Media(MediaEvent),
     Playback(PlaybackEvent),
+    Project(Box<ProjectEvent>),
     Render(RenderEvent),
     Source(SourceEvent),
+    /// A small picture for the Clip Range.
+    Thumbnail(Thumbnail),
     Tool(ToolEvent),
     /// Updates of Cliptera itself.
     Update(UpdateEvent),
 }
 
+/// Has the UI thread take the events now, not when it next looks for them.
+type Waker = Arc<OnceLock<Box<dyn Fn() + Send + Sync>>>;
+
 /// Sending half of the service event channel. Cheap to clone and `Send`.
-#[derive(Debug, Clone)]
-pub struct EventSink(Sender<ServiceEvent>);
+#[derive(Clone)]
+pub struct EventSink(Sender<ServiceEvent>, Waker);
+
+impl std::fmt::Debug for EventSink {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        f.write_str("EventSink")
+    }
+}
 
 impl EventSink {
     /// Sends an event. If the UI has shut down the event is dropped.
     pub fn send(&self, event: ServiceEvent) {
         let _ = self.0.send(event);
     }
+
+    /// Sends an event the user is waiting for: it is taken at once.
+    pub fn send_now(&self, event: ServiceEvent) {
+        self.send(event);
+        if let Some(wake) = self.1.get() {
+            wake();
+        }
+    }
 }
 
 /// Receiving half of the service event channel, owned by the UI thread.
-pub struct ServiceEvents(Receiver<ServiceEvent>);
+pub struct ServiceEvents(Receiver<ServiceEvent>, Waker);
 
 impl ServiceEvents {
+    /// `wake` is called, on any thread, for events that are to be taken at
+    /// once. Set once, by the window that takes them.
+    pub fn on_urgent(&self, wake: impl Fn() + Send + Sync + 'static) {
+        let _ = self.1.set(Box::new(wake));
+    }
+
     /// Returns every event received so far, without blocking.
     pub fn drain(&self) -> Vec<ServiceEvent> {
         self.0.try_iter().collect()
@@ -79,12 +114,13 @@ pub struct Background {
 impl Background {
     pub fn new(runtime: Handle) -> (Self, ServiceEvents) {
         let (sender, receiver) = mpsc::channel();
+        let waker = Waker::default();
         (
             Self {
                 runtime,
-                sink: EventSink(sender),
+                sink: EventSink(sender, waker.clone()),
             },
-            ServiceEvents(receiver),
+            ServiceEvents(receiver, waker),
         )
     }
 

@@ -1,13 +1,19 @@
-//! 9:16: its callbacks, and the boxes the window shows.
+//! Vertical: its callbacks, and the boxes the window shows.
 //!
 //! The page asks what is under the pointer and where a dragged box goes;
 //! the layout answers, so webcams keep their shape and edges snap the same
 //! way the controller places them.
 
+use super::people::{People, LOOK_EVERY};
 use super::*;
 use crate::domain::studio::MAX_CAMS;
-use crate::domain::{Arrangement, Handle, Place, StudioBox, StudioCrop, StudioLayout};
+use crate::domain::{Arrangement, Handle, Place, StudioBox, StudioCrop, StudioLayout, Timecode};
+use crate::services::cutout::Picture;
 use crate::ui::generated::{StudioCamView, StudioDragView, StudioHitView, StudioRectView};
+
+fn lock<T>(mutex: &Mutex<T>) -> std::sync::MutexGuard<'_, T> {
+    mutex.lock().unwrap_or_else(|p| p.into_inner())
+}
 
 /// A box of the frame as the window numbers it: -1 the gameplay, else a
 /// webcam.
@@ -61,7 +67,7 @@ fn place_view(place: Place) -> StudioRectView {
     rect(place.x, place.y, place.width, place.height)
 }
 
-fn crop_view(crop: StudioCrop) -> StudioRectView {
+pub(super) fn crop_view(crop: StudioCrop) -> StudioRectView {
     rect(crop.x, crop.y, crop.width, crop.height)
 }
 
@@ -69,16 +75,71 @@ fn place(view: &StudioRectView) -> Place {
     Place::new(view.x, view.y, view.width, view.height)
 }
 
-fn crop(view: &StudioRectView) -> StudioCrop {
+pub(super) fn crop(view: &StudioRectView) -> StudioCrop {
     StudioCrop::new(view.x, view.y, view.width, view.height)
 }
 
-pub(super) fn cams(layout: &StudioLayout) -> Vec<StudioCamView> {
-    let cams = layout.cams.iter().map(|cam| StudioCamView {
-        crop: crop_view(cam.crop),
-        place: place_view(cam.place),
+thread_local! {
+    /// Only the UI thread shows pictures.
+    static PEOPLE: RefCell<People> = RefCell::default();
+}
+
+/// The player's next picture, before it is shown.
+pub(super) fn picture_came(window: &AppWindow, frame: &VideoFrame) {
+    PEOPLE.with_borrow_mut(|people| {
+        people.came(frame, |crop, person| {
+            let crop = crop_view(crop);
+            let cams = window.global::<UiState>().get_studio_cams();
+            for (at, mut cam) in cams.iter().enumerate() {
+                if cam.cut_out && cam.crop == crop {
+                    cam.person = person.clone();
+                    cams.set_row_data(at, cam);
+                }
+            }
+        });
+    });
+}
+
+fn cams(layout: &StudioLayout, people: &People) -> Vec<StudioCamView> {
+    let cams = layout.cams.iter().map(|cam| {
+        let person = people.within(cam.crop).filter(|_| cam.cut_out);
+        StudioCamView {
+            crop: crop_view(cam.crop),
+            place: place_view(cam.place),
+            cut_out: cam.cut_out,
+            found: person.is_some(),
+            person: person.unwrap_or_default(),
+        }
     });
     cams.collect()
+}
+
+/// A picture asked for by the user comes first: the player takes one at a
+/// time.
+const AFTER_A_STILL: Duration = Duration::from_secs(3);
+/// Who is in a webcam is found in so many pictures of the video's own size,
+/// and then followed in those of the preview.
+const IN_FULL: u32 = 3;
+
+/// Looking for the people in webcams shown without their background.
+#[derive(Default)]
+pub(super) struct Looking {
+    last: Cell<Option<Instant>>,
+    /// What was looked at last: a paused video is looked at once.
+    at: RefCell<Option<(Timecode, Vec<StudioCrop>)>>,
+    /// How many pictures of these webcams were taken in full.
+    full: Cell<u32>,
+    /// The player's picture, on its way to the controller.
+    picture: Arc<Mutex<Option<Picture>>>,
+    /// The user asked for a picture of their own.
+    still: Cell<Option<Instant>>,
+}
+
+impl Looking {
+    pub(super) fn still_asked(&self) {
+        self.still.set(Some(Instant::now()));
+        self.at.take();
+    }
 }
 
 const NO_HIT: StudioHitView = StudioHitView {
@@ -149,6 +210,13 @@ impl Bridge {
         });
 
         let bridge = self.clone();
+        state.on_set_studio_cut_out(move |cam, on| {
+            if let Ok(cam) = usize::try_from(cam) {
+                bridge.dispatch(Action::SetStudioCutOut { cam, on });
+            }
+        });
+
+        let bridge = self.clone();
         state.on_video_aspect_changed(move |aspect| {
             bridge.dispatch(Action::SetStudioSourceAspect(aspect));
         });
@@ -207,6 +275,69 @@ impl Bridge {
         });
     }
 
+    /// Has the people in webcams shown without their background looked for,
+    /// when it is time to.
+    pub(super) fn look_for_people(&self) {
+        let newest = PEOPLE.with_borrow_mut(|people| people.newest.take());
+        let picture = newest.or_else(|| lock(&self.looking.picture).take());
+        if let Some(picture) = picture {
+            self.looking.last.set(Some(Instant::now()));
+            self.dispatch(Action::LookAtPeople(picture));
+            return;
+        }
+        let recent = |at: &Cell<Option<Instant>>, for_: Duration| {
+            at.get().is_some_and(|t| t.elapsed() < for_)
+        };
+        if recent(&self.looking.last, LOOK_EVERY) || recent(&self.looking.still, AFTER_A_STILL) {
+            return;
+        }
+        let Some(window) = self.window.upgrade() else {
+            return;
+        };
+        let ui = window.global::<UiState>();
+        let wanted = {
+            let controller = self.controller.borrow();
+            let state = controller.state();
+            if !state.settings.studio_layout.cuts_out() {
+                self.looking.at.take();
+                return;
+            }
+            let cams = state.settings.studio_layout.cams.iter();
+            let crops = cams.filter(|cam| cam.cut_out).map(|cam| cam.crop);
+            (controller.can_look_at_people() && ui.get_has_frame() && !ui.get_crop_editor_open())
+                .then(|| (state.playback.position, crops.collect()))
+        };
+        // A video that stands still is looked at once, unless it failed.
+        if wanted.is_none() || wanted == *self.looking.at.borrow() {
+            return;
+        }
+        self.looking.last.set(Some(Instant::now()));
+        let crops = |at: &Option<(Timecode, Vec<StudioCrop>)>| at.as_ref().map(|at| at.1.clone());
+        if crops(&wanted) != crops(&self.looking.at.borrow()) {
+            self.looking.full.set(0);
+        }
+        let flowing = PEOPLE.with_borrow_mut(|people| {
+            people.wanted = people.flowing() && self.looking.full.get() >= IN_FULL;
+            people.wanted
+        });
+        if flowing {
+            *self.looking.at.borrow_mut() = wanted;
+            return;
+        }
+        let to = self.looking.picture.clone();
+        let sink = Box::new(move |frame: Option<VideoFrame>| {
+            *lock(&to) = frame.map(|frame| Picture {
+                width: frame.width,
+                height: frame.height,
+                rgba: Arc::new(frame.rgba),
+            });
+        });
+        if self.controller.borrow_mut().capture_frame(sink).is_ok() {
+            *self.looking.at.borrow_mut() = wanted;
+            self.looking.full.set(self.looking.full.get() + 1);
+        }
+    }
+
     /// Looks at the 9:16 layout, unless the controller is busy: the window
     /// may ask while a binding is evaluated.
     fn with_layout<R>(&self, look: impl FnOnce(&StudioLayout) -> R) -> Option<R> {
@@ -222,7 +353,10 @@ impl Bridge {
         let controller = self.controller.borrow();
         let layout = &controller.state().settings.studio_layout;
         let ui = window.global::<UiState>();
-        edit::update(&self.studio_cams, cams(layout));
+        PEOPLE.with_borrow_mut(|people| {
+            people.take(&controller.state().cutout);
+            edit::update(&self.studio_cams, cams(layout, people));
+        });
         ui.set_studio_gameplay(place_view(layout.gameplay));
         ui.set_studio_arrangement(match layout.arrangement {
             Some(Arrangement::Top) => 0,

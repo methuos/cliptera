@@ -63,25 +63,35 @@ changes=$(awk -v heading="$heading" '
 # The files are GitHub's build of this very commit: the Linux packages on
 # Ubuntu 24.04 (a program built on a newer system would not start on most
 # others), the Windows installer cross-compiled there and installed on
-# Windows by the same run. The run a push starts, or one started by hand when
-# a push started none (gh workflow run ci.yml --ref main).
+# Windows by the same run. The media tools every Cliptera downloads and updates
+# are tried on both systems by a run of their own. The runs a push starts, or
+# ones started by hand when a push started none (gh workflow run ci.yml --ref
+# main, and managed-tools.yml).
 commit=$(git rev-parse HEAD)
-ci_run() {
-    gh run list --workflow ci.yml --commit "$commit" --json databaseId,event \
+run_of() {
+    gh run list --workflow "$1" --commit "$commit" --json databaseId,event \
         --jq '[.[] | select(.event == "push" or .event == "workflow_dispatch")][0].databaseId // empty'
 }
-run=$(ci_run)
-for _ in {1..12}; do
-    [[ -n $run ]] && break
-    sleep 10
-    run=$(ci_run)
-done
-[[ -n $run ]] || fail "GitHub has not started the build of $commit"
+started() {
+    local run
+    run=$(run_of "$1")
+    for _ in {1..12}; do
+        [[ -n $run ]] && break
+        sleep 10
+        run=$(run_of "$1")
+    done
+    [[ -n $run ]] || fail "GitHub has not started $1 for $commit"
+    echo "$run"
+}
+run=$(started ci.yml)
+tools_run=$(started managed-tools.yml)
 
 echo "Preparing Cliptera $version ($tag)."
 echo "Waiting for GitHub's build and tests of $commit..."
-gh run watch "$run" --exit-status >/dev/null ||
-    fail "the build or tests failed: gh run view $run --log-failed"
+for each in "$run" "$tools_run"; do
+    gh run watch "$each" --exit-status >/dev/null ||
+        fail "the build or tests failed: gh run view $each --log-failed"
+done
 
 files=$(mktemp -d)
 trap 'rm -f "$files"/*; rmdir "$files"' EXIT

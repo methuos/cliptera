@@ -1,5 +1,5 @@
 // Settings, by section: General and Appearance for the whole window, then
-// each page's own settings (9:16, Edit and Convey), then About. Each choice
+// each page's own settings (Vertical, Edit and Cuts & Subtitles), then About. Each choice
 // is saved the moment it is made; there is nothing to confirm. Where a
 // choice changes how a video looks, a preview shows it.
 
@@ -19,14 +19,13 @@ struct ThemeChoice {
     detail: string,
 }
 
-// A small picture of the window in `theme`: its backdrop, sidebar, tab bar
-// and a card with a button, all in that theme's own colours.
+// A small picture of the window in `theme`: its backdrop, sidebar and a card
+// with a button, all in that theme's own colours.
 component ThemePreview inherits Rectangle {
     in property <ThemeMode> theme;
     property <Scheme> s: Theme.scheme(root.theme);
     property <length> u: root.height / 100;
     property <length> side: root.width * 0.27;
-    property <length> bar: 17 * root.u;
 
     border-radius: 6px;
     clip: true;
@@ -79,40 +78,10 @@ component ThemePreview inherits Rectangle {
         }
     }
 
-    // Tab bar
-    Rectangle {
-        x: root.side;
-        y: 0;
-        width: root.width - root.side;
-        height: root.bar;
-        background: root.s.bar;
-
-        Rectangle {
-            y: parent.height - 1px;
-            height: 1px;
-            background: root.s.border;
-        }
-        for i in 3: Rectangle {
-            x: 8 * root.u + i * 24 * root.u;
-            y: (parent.height - self.height) / 2;
-            width: 16 * root.u;
-            height: 4 * root.u;
-            border-radius: 2 * root.u;
-            background: i == 0 ? root.s.text : root.s.muted.transparentize(0.4);
-        }
-        Rectangle {
-            x: 6 * root.u;
-            y: parent.height - self.height;
-            width: 20 * root.u;
-            height: 2 * root.u;
-            background: root.s.accent;
-        }
-    }
-
     // The page: its title and a line under it.
     Rectangle {
         x: root.side + 8 * root.u;
-        y: root.bar + 9 * root.u;
+        y: 9 * root.u;
         width: 32 * root.u;
         height: 6 * root.u;
         border-radius: 3 * root.u;
@@ -120,7 +89,7 @@ component ThemePreview inherits Rectangle {
     }
     Rectangle {
         x: root.side + 8 * root.u;
-        y: root.bar + 19 * root.u;
+        y: 20 * root.u;
         width: min(56 * root.u, root.width - root.side - 16 * root.u);
         height: 3.5 * root.u;
         border-radius: 1.75 * root.u;
@@ -130,9 +99,9 @@ component ThemePreview inherits Rectangle {
     // A card with a filled and an outlined button.
     Rectangle {
         x: root.side + 8 * root.u;
-        y: root.bar + 29 * root.u;
+        y: 32 * root.u;
         width: root.width - root.side - 16 * root.u;
-        height: root.height - root.bar - 37 * root.u;
+        height: root.height - 40 * root.u;
         border-radius: 5 * root.u;
         background: root.s.card;
         border-width: 1px;
@@ -150,6 +119,14 @@ component ThemePreview inherits Rectangle {
             x: 7 * root.u;
             y: 17 * root.u;
             width: parent.width * 0.72;
+            height: 3.5 * root.u;
+            border-radius: 1.75 * root.u;
+            background: root.s.muted.transparentize(0.35);
+        }
+        Rectangle {
+            x: 7 * root.u;
+            y: 25 * root.u;
+            width: parent.width * 0.58;
             height: 3.5 * root.u;
             border-radius: 1.75 * root.u;
             background: root.s.muted.transparentize(0.35);
@@ -388,7 +365,7 @@ component NavRow inherits Rectangle {
     background: root.selected ? Theme.accent-soft
         : touch.has-hover ? Theme.surface-raised : transparent;
     accessible-role: tab;
-    // Not "Edit" or "Convey" alone: those are the pages' own tabs.
+    // Not "Edit" or "Vertical" alone: those are the pages' own tabs.
     accessible-label: root.label + @tr(" settings");
     accessible-description: root.detail;
     accessible-item-selected: root.selected;
@@ -461,9 +438,9 @@ component SectionNav inherits VerticalLayout {
 
     NavRow { section: SettingsSection.general; label: @tr("General"); detail: @tr("Output, graphics card, keys"); icon: Icons.sliders; tone: Theme.mode-settings; compact: root.compact; }
     NavRow { section: SettingsSection.appearance; label: @tr("Appearance"); detail: @tr("Theme"); icon: Icons.palette; tone: Theme.accent; compact: root.compact; }
-    NavRow { section: SettingsSection.studio; label: "9:16"; detail: @tr("Webcam corners"); icon: Icons.watch; tone: Theme.mode-watch; compact: root.compact; }
+    NavRow { section: SettingsSection.studio; label: @tr("Vertical"); detail: @tr("Webcam corners"); icon: Icons.watch; tone: Theme.mode-watch; compact: root.compact; }
     NavRow { section: SettingsSection.edit; label: @tr("Edit"); detail: @tr("Fonts, text colour"); icon: Icons.edit; tone: Theme.mode-edit; compact: root.compact; }
-    NavRow { section: SettingsSection.convey; label: @tr("Convey"); detail: @tr("Subtitle look and fonts"); icon: Icons.auto; tone: Theme.mode-auto; compact: root.compact; }
+    NavRow { section: SettingsSection.convey; label: @tr("Cuts & Subtitles"); detail: @tr("Subtitle look and fonts"); icon: Icons.auto; tone: Theme.mode-auto; compact: root.compact; }
     NavRow { section: SettingsSection.about; label: @tr("About"); detail: @tr("Updates, feedback"); icon: Icons.check; tone: Theme.success; compact: root.compact; }
 }
 
@@ -582,7 +559,7 @@ component Face inherits Rectangle {
     }
 }
 
-// The top of a 9:16 clip, where the webcams are: two of them over the
+// The top of a vertical clip, where the webcams are: two of them over the
 // gameplay, their corners sharp or rounded as the export draws them. The
 // whole clip would show them too small to tell the two apart.
 component CornersPreview inherits Rectangle {
@@ -601,7 +578,7 @@ component CornersPreview inherits Rectangle {
     Face { x: 570 * root.u; y: 40 * root.u; width: 470 * root.u; height: 352 * root.u; border-radius: root.radius; }
 }
 
-// A line of subtitles over a video, as Convey draws it: with an outline, or
+// A line of subtitles over a video, as Cuts & Subtitles draws it: with an outline, or
 // on a dark or a light box.
 component SubtitleSample inherits Rectangle {
     // 0 an outline, 1 a dark box, 2 a light one.
@@ -637,7 +614,7 @@ component SubtitleSample inherits Rectangle {
     }
 }
 
-// A line in English and one in Arabic as Convey draws them: side by side, or
+// A line in English and one in Arabic as Cuts & Subtitles draws them: side by side, or
 // one above the other where there is no room for both on a line.
 component SubtitlePreviews inherits Rectangle {
     property <bool> stacked: root.width < 440px;
@@ -787,7 +764,7 @@ component GeneralSection inherits Section {
 
     Setting {
         title: @tr("Output location");
-        text: @tr("Where clips, downloads and recordings are saved. Without one, next to the source, or in Downloads for online videos.");
+        text: @tr("Where clips, downloads and recordings are saved. Without one, next to the file, or in Downloads for online videos.");
         HorizontalLayout {
             spacing: 6px;
             InputField {
@@ -795,7 +772,7 @@ component GeneralSection inherits Section {
                 field-height: 30px;
                 read-only: true;
                 text: UiState.output-directory;
-                placeholder: @tr("Source / Downloads");
+                placeholder: @tr("Next to the file, or Downloads");
                 accessible-role: text-input;
                 accessible-label: @tr("Output location");
             }
@@ -863,9 +840,9 @@ component AppearanceSection inherits Section {
 }
 
 component StudioSection inherits Section {
-    title: "9:16";
+    title: @tr("Vertical");
     icon: Icons.watch;
-    text: @tr("How the webcams look on every 9:16 clip.");
+    text: @tr("How the webcams look on every vertical clip.");
 
     Setting {
         title: @tr("Webcam corners");
@@ -894,8 +871,8 @@ component StudioSection inherits Section {
     }
 
     PageLink {
-        text: @tr("Add webcams, and move and resize them and the gameplay, on the 9:16 page.");
-        button: @tr("Open 9:16");
+        text: @tr("Add webcams, and move and resize them and the gameplay, on the Vertical page.");
+        button: @tr("Open Vertical");
         page: AppModeKind.studio;
     }
 }
@@ -985,6 +962,12 @@ component EditSection inherits Section {
                 hex-field.text = self.hex;
             }
         }
+        // In the place of what is being typed.
+        function pick(tone: color) {
+            UiState.set-edit-text-color(tone);
+            self.hex-invalid = false;
+            hex-field.text = self.hex;
+        }
         // As many to a row as fit, then the field for any other colour.
         swatches := Rectangle {
             property <length> step: 34px;
@@ -1002,10 +985,10 @@ component EditSection inherits Section {
                 accessible-role: radio-button;
                 accessible-label: @tr("Colour ") + (i + 1);
                 accessible-checked: tone == UiState.edit-text-color;
-                accessible-action-default => { UiState.set-edit-text-color(tone); }
+                accessible-action-default => { colour.pick(tone); }
                 TouchArea {
                     mouse-cursor: pointer;
-                    clicked => { UiState.set-edit-text-color(tone); }
+                    clicked => { colour.pick(tone); }
                 }
             }
         }
@@ -1051,9 +1034,9 @@ component EditSection inherits Section {
 }
 
 component ConveySection inherits Section {
-    title: @tr("Convey");
+    title: @tr("Cuts & Subtitles");
     icon: Icons.auto;
-    text: @tr("How Convey's subtitles look on every video it makes: what is behind them, their colour and their fonts.");
+    text: @tr("How the subtitles look on every video you make on Cuts & Subtitles: what is behind them, their colour and their fonts.");
 
     Setting {
         title: @tr("Background");
@@ -1095,6 +1078,19 @@ component ConveySection inherits Section {
                 tone-field.text = self.hex;
             }
         }
+        // In the place of what is being typed.
+        function show-picked() {
+            self.hex-invalid = false;
+            tone-field.text = self.hex;
+        }
+        function pick(swatch: color) {
+            UiState.set-subtitle-text-color(swatch);
+            self.show-picked();
+        }
+        function pick-automatic() {
+            UiState.set-subtitle-text-auto();
+            self.show-picked();
+        }
         // Automatic, then as many colours to a row as fit.
         tones := Rectangle {
             property <length> step: 34px;
@@ -1113,10 +1109,10 @@ component ConveySection inherits Section {
                 accessible-role: radio-button;
                 accessible-label: @tr("Automatic colour");
                 accessible-checked: UiState.subtitle-text-auto;
-                accessible-action-default => { UiState.set-subtitle-text-auto(); }
+                accessible-action-default => { tone.pick-automatic(); }
                 TouchArea {
                     mouse-cursor: pointer;
-                    clicked => { UiState.set-subtitle-text-auto(); }
+                    clicked => { tone.pick-automatic(); }
                 }
             }
             for swatch[i] in EditUi.text-colors: Rectangle {
@@ -1132,10 +1128,10 @@ component ConveySection inherits Section {
                 accessible-role: radio-button;
                 accessible-label: @tr("Subtitle colour ") + (i + 1);
                 accessible-checked: self.chosen;
-                accessible-action-default => { UiState.set-subtitle-text-color(swatch); }
+                accessible-action-default => { tone.pick(swatch); }
                 TouchArea {
                     mouse-cursor: pointer;
-                    clicked => { UiState.set-subtitle-text-color(swatch); }
+                    clicked => { tone.pick(swatch); }
                 }
             }
         }
@@ -1203,8 +1199,8 @@ component ConveySection inherits Section {
     }
 
     PageLink {
-        text: @tr("Choose Song or Podcast subtitles, and their style, for each video on the Convey page.");
-        button: @tr("Open Convey");
+        text: @tr("Choose Song or Podcast subtitles, and their style, for each video on the Cuts & Subtitles page.");
+        button: @tr("Open Cuts & Subtitles");
         page: AppModeKind.auto;
     }
 }
@@ -1275,6 +1271,10 @@ component AboutSection inherits Section {
             checked: UiState.app-update.automatic;
             toggled(on) => { UiState.set-automatic-updates(on); }
         }
+    }
+    if UiState.app-update.tools != "": Setting {
+        title: @tr("Media tools");
+        text: UiState.app-update.tools;
     }
 }
 

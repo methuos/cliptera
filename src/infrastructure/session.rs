@@ -51,6 +51,14 @@ pub fn scratch() -> io::Result<tempfile::TempDir> {
     tempfile::Builder::new().prefix(SCRATCH_PREFIX).tempdir()
 }
 
+/// A scratch folder in `parent`, the cache of online videos: for what may be
+/// too large for the temporary folder, which is often in memory.
+pub fn scratch_in(parent: &Path) -> io::Result<tempfile::TempDir> {
+    tempfile::Builder::new()
+        .prefix(SCRATCH_PREFIX)
+        .tempdir_in(parent)
+}
+
 /// Where a session's files are.
 #[derive(Debug, Clone, Default)]
 pub struct Places {
@@ -187,6 +195,7 @@ fn clean(places: &Places) -> usize {
     for folder in [&places.edit_media, &places.online_cache] {
         removed += empty(folder);
     }
+    removed += remove_folders(&places.online_cache, SCRATCH_PREFIX, |_| true);
     removed += remove_folders(&places.temp, SCRATCH_PREFIX, idle);
     for output in &places.outputs {
         removed += remove_folders(output, JOB_PREFIX, |job| {
@@ -470,6 +479,7 @@ mod tests {
             root.join("config/edit_project.json"),
             root.join("state/edit_media/1.mp4"),
             root.join("cache/live/mpv-cache"),
+            root.join("cache/live/.cliptera-scratch-c/small.mp4"),
             root.join("temp/.cliptera-scratch-a/names/names.ass"),
             root.join("out/.cliptera-job-old/video.part"),
             root.join("out/.cliptera-cache-old/cache.mkv"),
@@ -506,6 +516,7 @@ mod tests {
             assert!(!file.exists(), "{} was left", file.display());
         }
         for folder in [
+            "cache/live/.cliptera-scratch-c",
             "temp/.cliptera-scratch-a",
             "out/.cliptera-job-old",
             "out/.cliptera-cache-old",

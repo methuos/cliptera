@@ -5,9 +5,12 @@
 
 use std::path::{Path, PathBuf};
 
+use serde::{Deserialize, Serialize};
+
 use super::captions::{clean, stamp};
 use super::fonts::Fonts;
 use super::media::Rational;
+use super::studio::StudioCrop;
 
 /// Nothing on the timeline is shorter than this.
 pub const MIN_LENGTH: f64 = 0.1;
@@ -15,7 +18,14 @@ pub const SPEED: (f64, f64) = (0.25, 4.0);
 pub const MAX_VOLUME: f64 = 2.0;
 pub const MAX_FADE: f64 = 3.0;
 const TEXT_LENGTH: f64 = 3.0;
-const MAX_TEXT_CHARS: usize = 120;
+const BLUR_LENGTH: f64 = 5.0;
+/// How far a copy pasted without a place is from the one copied.
+const PASTE_STEP: f64 = 0.04;
+/// At the very end the video's last picture is shown: this far before it.
+pub const LAST_MOMENT: f64 = 0.02;
+const MAX_TEXT_CHARS: usize = 400;
+/// Lines a text box may have.
+const MAX_TEXT_LINES: usize = 8;
 /// How long the white flash that opens each of the hook's moments, and the
 /// video after them, lasts.
 pub const HOOK_ENTRANCE: f64 = 0.25;
@@ -25,7 +35,8 @@ pub const HOOK_ADVISED: f64 = 10.0;
 pub type Id = u32;
 
 /// What a file is to Edit.
-#[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Default, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
 pub enum AssetKind {
     /// A video, or sound only.
     #[default]
@@ -70,7 +81,8 @@ impl Asset {
     }
 }
 
-#[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Default, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
 pub enum Filter {
     #[default]
     None,
@@ -101,9 +113,15 @@ impl Filter {
             Self::Vintage => Some("curves=preset=vintage"),
         }
     }
+
+    /// Whether it works on red, green and blue instead of on the video's own
+    /// planes: the picture is converted for it, and back.
+    pub fn converts(self) -> bool {
+        matches!(self, Self::Warm | Self::Cool | Self::Vintage)
+    }
 }
 
-#[derive(Debug, Clone, PartialEq)]
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
 pub struct EditClip {
     pub id: Id,
     pub asset: Id,
@@ -152,6 +170,26 @@ impl EditClip {
         (self.end - self.start).max(0.0) / self.speed
     }
 
+    /// Plays it at another speed, no faster than leaves something to see.
+    pub fn set_speed(&mut self, speed: f64) {
+        let most = ((self.end - self.start) / MIN_LENGTH).clamp(SPEED.0, SPEED.1);
+        self.speed = speed.clamp(SPEED.0, most);
+    }
+
+    /// Keeps its part within its file, of `duration` seconds: another one that
+    /// took its place may be a little shorter.
+    pub fn keep_within(&mut self, duration: f64) {
+        if self.end <= duration {
+            return;
+        }
+        let length = self.end - self.start;
+        self.end = duration;
+        // Too little would be left at the end: what is just before it, then.
+        if self.end - self.start < MIN_LENGTH * self.speed {
+            self.start = (duration - length).max(0.0);
+        }
+    }
+
     /// Fades never overlap.
     pub fn fades(&self) -> (f64, f64) {
         let length = self.length();
@@ -169,6 +207,13 @@ impl EditClip {
         up.min(down).clamp(0.0, 1.0)
     }
 
+    /// Whether anything but the cut was changed.
+    pub fn has_effects(&self) -> bool {
+        let mut plain = self.clone();
+        plain.reset();
+        plain != *self
+    }
+
     /// Removes every effect; the cut stays.
     pub fn reset(&mut self) {
         *self = Self {
@@ -183,7 +228,13 @@ impl EditClip {
     /// Filters that place the clip's picture on a `canvas`, colours included.
     /// The first filter's input and the last one's output are left open;
     /// `tag` keeps inner labels apart when several are joined in one graph.
-    pub fn picture(&self, (w, h): (u32, u32), fit: Fit, tag: &str) -> String {
+    pub fn picture(&self, canvas: (u32, u32), fit: Fit, tag: &str, hd: bool) -> String {
+        let (upright, look) = (self.upright(), self.look(hd));
+        format!("{upright}{}{look}", placed(canvas, fit, tag))
+    }
+
+    /// Filters that turn the file's picture as the clip shows it, whole.
+    pub fn upright(&self) -> String {
         let mut graph = String::from("scale=trunc(iw*sar/2)*2:trunc(ih/2)*2,setsar=1");
         match self.rotation % 4 {
             1 => graph.push_str(",transpose=clock"),
@@ -194,32 +245,33 @@ impl EditClip {
         if self.flip {
             graph.push_str(",hflip");
         }
-        match fit {
-            Fit::Bars => graph.push_str(&format!(
-                ",scale={w}:{h}:force_original_aspect_ratio=decrease:force_divisible_by=2,\
-                 pad={w}:{h}:(ow-iw)/2:(oh-ih)/2:black"
-            )),
-            Fit::Fill => graph.push_str(&format!(
-                ",scale={w}:{h}:force_original_aspect_ratio=increase,crop={w}:{h}"
-            )),
-            Fit::Blur => {
-                let (sw, sh) = ((w / 4) & !1, (h / 4) & !1);
-                // boxblur blurs each plane by itself. Frames decoded on the
-                // graphics card come as NV12, whose two colour planes are
-                // one, and came out half grey, half green: yuv420p first.
-                graph.push_str(&format!(
-                    ",split=2[bs{tag}][fs{tag}];\
-                     [bs{tag}]scale={sw}:{sh}:force_original_aspect_ratio=increase,\
-                     crop={sw}:{sh},format=yuv420p,boxblur=8:2,scale={w}:{h},setsar=1[bg{tag}];\
-                     [fs{tag}]scale={w}:{h}:force_original_aspect_ratio=decrease:\
-                     force_divisible_by=2,setsar=1[fg{tag}];\
-                     [bg{tag}][fg{tag}]overlay=(W-w)/2:(H-h)/2"
-                ));
-            }
+        graph
+    }
+
+    /// The size of a picture of `size`, as its file shows it, once turned by
+    /// [`Self::upright`].
+    pub fn upright_size(&self, (w, h): (u32, u32)) -> (u32, u32) {
+        let (w, h) = ((w & !1).max(2), (h & !1).max(2));
+        match self.rotation % 2 {
+            1 => (h, w),
+            _ => (w, h),
         }
+    }
+
+    /// Filters for the clip's colours, after others. `hd`: the file says that
+    /// its colours are HD's (BT.709). FFmpeg 6 forgets that in a filter that
+    /// converts them, and converts them back as an older video's, which looks
+    /// off. Newer ones remember: their picture is the same either way.
+    pub fn look(&self, hd: bool) -> String {
+        let mut graph = String::new();
         if let Some(filter) = self.filter.graph() {
             graph.push(',');
             graph.push_str(filter);
+            if hd && self.filter.converts() {
+                graph.push_str(
+                    ",scale=out_color_matrix=bt709,format=yuv420p,setparams=colorspace=bt709",
+                );
+            }
         }
         if self.brightness != 0.0 || self.contrast != 0.0 || self.saturation != 0.0 {
             graph.push_str(&format!(
@@ -234,7 +286,133 @@ impl EditClip {
     }
 }
 
-#[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
+/// How far the blurred background's averaging reaches on a canvas a quarter
+/// as large, as a share of the canvas's shorter side.
+const BACKGROUND_BLUR: f64 = 8.0 / 1080.0;
+
+/// Filters that place a picture on a canvas of another shape, after others.
+pub fn placed((w, h): (u32, u32), fit: Fit, tag: &str) -> String {
+    match fit {
+        Fit::Bars => format!(
+            ",scale={w}:{h}:force_original_aspect_ratio=decrease:force_divisible_by=2,\
+             pad={w}:{h}:(ow-iw)/2:(oh-ih)/2:black"
+        ),
+        Fit::Fill => format!(",{}", covering((w, h))),
+        Fit::Blur => {
+            let (sw, sh) = ((w / 4) & !1, (h / 4) & !1);
+            // As blurred on every canvas as on 1080p: the preview's is
+            // smaller, 4K's larger.
+            let spread = (BACKGROUND_BLUR * f64::from(w.min(h))).round().max(1.0);
+            // boxblur blurs each plane by itself. Frames decoded on the
+            // graphics card come as NV12, whose two colour planes are
+            // one, and came out half grey, half green: yuv420p first.
+            format!(
+                ",split=2[bs{tag}][fs{tag}];\
+                 [bs{tag}]{},format=yuv420p,boxblur={spread}:2,\
+                 scale={w}:{h}:flags=bilinear,setsar=1[bg{tag}];\
+                 [fs{tag}]scale={w}:{h}:force_original_aspect_ratio=decrease:\
+                 force_divisible_by=2,setsar=1[fg{tag}];\
+                 [bg{tag}][fg{tag}]overlay=(W-w)/2:(H-h)/2",
+                covering((sw, sh))
+            )
+        }
+    }
+}
+
+/// Scales a picture to cover `w`×`h`, and cuts off what is over. Cutting
+/// starts on an even pixel: what is over is made a multiple of four, so that
+/// the middle stays the middle. Cut unevenly, the small preview was a pixel
+/// off the export.
+fn covering((w, h): (u32, u32)) -> String {
+    let cover = format!("max({w}/iw,{h}/ih)");
+    let side = |side: u32, input: &str| format!("'{side}+4*round(({cover}*{input}-{side})/4)'");
+    let (wide, tall) = (side(w, "iw"), side(h, "ih"));
+    format!("scale=w={wide}:h={tall},crop={w}:{h}")
+}
+
+/// Begins the preview's filters where they make a small picture larger. The
+/// scaler the player shrinks pictures with sets one it enlarges up to one
+/// percent to the right; this one doesn't and costs the same there, but four
+/// to six times as much where it shrinks (measured 2026-12-22). There the
+/// preview stays up to 0.2 % off, and a blurred background, made from a
+/// picture shrunk further, up to 1 %.
+pub const ENLARGING: &str = "sws_flags=bilinear;";
+
+/// Whether a picture is made larger where it is placed on `canvas`.
+fn enlarges((pw, ph): (u32, u32), (w, h): (u32, u32), fit: Fit) -> bool {
+    let wide = f64::from(w) / f64::from(pw.max(1));
+    let tall = f64::from(h) / f64::from(ph.max(1));
+    match fit {
+        Fit::Fill => wide.max(tall) > 1.0,
+        Fit::Bars | Fit::Blur => wide.min(tall) > 1.0,
+    }
+}
+
+/// What the preview draws when a part of the video is shown beside the
+/// video: the canvas and the clip's whole picture in one frame, so that the
+/// two are always of the same moment.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct Sheet {
+    pub size: (u32, u32),
+    /// The canvas in it, from its top left corner.
+    pub canvas: (u32, u32),
+    /// The whole picture in it: left, top, width and height. Over the canvas
+    /// where that shows just the same.
+    pub picture: (u32, u32, u32, u32),
+}
+
+/// The shorter and the longer side of a whole picture on a sheet, at most.
+const SHEET_PICTURE: (u32, u32) = (540, 960);
+
+impl Sheet {
+    /// For a clip whose turned picture is `picture`, on `canvas`.
+    fn new(canvas: (u32, u32), picture: (u32, u32)) -> Self {
+        let (cw, ch) = canvas;
+        let (w, h) = (f64::from(picture.0.max(2)), f64::from(picture.1.max(2)));
+        if (w / h * f64::from(ch) - f64::from(cw)).abs() < 2.0 {
+            return Self {
+                size: canvas,
+                canvas,
+                picture: (0, 0, cw, ch),
+            };
+        }
+        let (short, long) = (f64::from(SHEET_PICTURE.0), f64::from(SHEET_PICTURE.1));
+        let scale = (short / w.min(h)).min(long / w.max(h)).min(1.0);
+        let even = |v: f64| ((v * scale / 2.0).round() as u32 * 2).max(2);
+        let (pw, ph) = (even(w), even(h));
+        // Under the canvas or beside it, whichever leaves less empty.
+        let (under, beside) = ((cw.max(pw), ch + ph), (cw + pw, ch.max(ph)));
+        let (size, (x, y)) = match under.0 * under.1 <= beside.0 * beside.1 {
+            true => (under, (0, ch)),
+            false => (beside, (cw, 0)),
+        };
+        Self {
+            size,
+            canvas,
+            picture: (x, y, pw, ph),
+        }
+    }
+
+    /// Filters that draw it, instead of [`EditClip::picture`].
+    fn filter(&self, clip: &EditClip, fit: Fit) -> String {
+        if self.size == self.canvas {
+            return clip.picture(self.canvas, fit, "", false);
+        }
+        let (sw, sh) = self.size;
+        let (x, y, w, h) = self.picture;
+        let (upright, look) = (clip.upright(), clip.look(false));
+        let placed = placed(self.canvas, fit, "");
+        format!(
+            "{upright},split=2[onto][whole];\
+             [whole]scale={w}:{h},setsar=1{look}[beside];\
+             [onto]null{placed}{look},pad={sw}:{sh}:0:0:black[sheet];\
+             [sheet][beside]overlay={x}:{y}"
+        )
+    }
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Default, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
 pub enum TextStyle {
     #[default]
     Outline,
@@ -246,14 +424,14 @@ impl TextStyle {
     pub const ALL: [Self; 3] = [Self::Outline, Self::Box, Self::Plain];
 }
 
-/// `0xRRGGBB`, offered as swatches.
-/// The colours offered for texts: white, black, then the colours of reels.
+/// The colours offered for texts, `0xRRGGBB`: white, black, then the colours
+/// of reels.
 pub const TEXT_COLORS: [u32; 10] = [
     0xFFFFFF, 0x111111, 0xFFE52C, 0xFF9F1C, 0xFF4D4D, 0xFF5FCB, 0xA66CFF, 0x5AA9FF, 0x2EE6D6,
     0x3DDC84,
 ];
 
-#[derive(Debug, Clone, PartialEq)]
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
 pub struct TextItem {
     pub id: Id,
     pub text: String,
@@ -299,9 +477,9 @@ impl TextItem {
     }
 }
 
-pub const TEXT_SIZE: (f64, f64) = (0.03, 0.25);
+pub const TEXT_SIZE: (f64, f64) = (0.02, 0.4);
 
-#[derive(Debug, Clone, PartialEq)]
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
 pub struct Music {
     pub asset: Id,
     pub volume: f64,
@@ -311,17 +489,140 @@ pub struct Music {
 /// Length of the music's fade at the end.
 pub const MUSIC_FADE: f64 = 2.0;
 
+/// A part of the picture blurred for a time, such as a face or a number
+/// plate. It blurs the video under what is on top of it and the texts.
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+pub struct BlurBox {
+    pub id: Id,
+    /// Timeline seconds.
+    pub start: f64,
+    pub end: f64,
+    /// Its centre, and its width and height, as fractions of the picture.
+    pub x: f64,
+    pub y: f64,
+    pub width: f64,
+    pub height: f64,
+    /// `0..=1`, from a light blur to one that hides everything.
+    pub strength: f64,
+}
+
+/// How far a blur spreads (its sigma) at its lightest and strongest, as a
+/// share of the picture's shorter side.
+pub const BLUR_SPREAD: (f64, f64) = (0.006, 0.05);
+/// How far a blur of `strength` spreads, in pixels, on a picture whose
+/// shorter side is `short`.
+pub fn blur_spread(strength: f64, short: f64) -> f64 {
+    let (light, strong) = BLUR_SPREAD;
+    (light + strength.clamp(0.0, 1.0) * (strong - light)) * short
+}
+
+/// A blur's sides, at least, as a share of the picture's.
+pub const BLUR_SIDE: f64 = 0.03;
+
+impl BlurBox {
+    pub fn shows_at(&self, t: f64) -> bool {
+        self.start <= t && t < self.end
+    }
+
+    /// How far it spreads, in pixels, on a picture whose shorter side is
+    /// `short`.
+    pub fn spread(&self, short: f64) -> f64 {
+        blur_spread(self.strength, short)
+    }
+
+    /// Its place on a `canvas`, inside it: left, top, width and height in
+    /// pixels, all even. `None` when nothing of it is on the picture.
+    pub fn frame(&self, (cw, ch): (u32, u32)) -> Option<(u32, u32, u32, u32)> {
+        let even_down = |v: f64| (v.max(0.0) / 2.0).floor() as u32 * 2;
+        let even_up = |v: f64| (v.max(0.0) / 2.0).ceil() as u32 * 2;
+        let (w, h) = (f64::from(cw), f64::from(ch));
+        let left = even_down((self.x - self.width / 2.0) * w).min(cw);
+        let top = even_down((self.y - self.height / 2.0) * h).min(ch);
+        let right = even_up((self.x + self.width / 2.0) * w).min(cw & !1);
+        let bottom = even_up((self.y + self.height / 2.0) * h).min(ch & !1);
+        (right >= left + 2 && bottom >= top + 2).then(|| (left, top, right - left, bottom - top))
+    }
+
+    /// Kept on the picture and no smaller than [`BLUR_SIDE`].
+    pub fn settle(&mut self) {
+        self.width = self.width.clamp(BLUR_SIDE, 1.0);
+        self.height = self.height.clamp(BLUR_SIDE, 1.0);
+        self.x = self.x.clamp(self.width / 2.0, 1.0 - self.width / 2.0);
+        self.y = self.y.clamp(self.height / 2.0, 1.0 - self.height / 2.0);
+        self.strength = self.strength.clamp(0.0, 1.0);
+    }
+}
+
+/// A text, blur or something on top of the video, copied to be pasted.
+#[derive(Debug, Clone, PartialEq)]
+pub enum Copied {
+    Text(TextItem),
+    Blur(BlurBox),
+    Layer(Layer),
+    /// A clip of the video, with its look and sound.
+    Clip(EditClip),
+}
+
+impl Copied {
+    fn span(&self) -> (f64, f64) {
+        match self {
+            Self::Text(t) => (t.start, t.end),
+            Self::Blur(b) => (b.start, b.end),
+            Self::Layer(l) => (l.start, l.end),
+            Self::Clip(c) => (0.0, c.length()),
+        }
+    }
+
+    fn centre(&self) -> (f64, f64) {
+        match self {
+            Self::Text(t) => (t.x, t.y),
+            Self::Blur(b) => (b.x, b.y),
+            Self::Layer(l) => (l.x, l.y),
+            Self::Clip(_) => (0.5, 0.5),
+        }
+    }
+}
+
 /// A layer's width, as a share of the picture's.
 pub const LAYER_SIZE: (f64, f64) = (0.05, 1.0);
 /// How long a picture put on top of the video stays at first.
 const PICTURE_LENGTH: f64 = 5.0;
+/// How large a video, or a part of the video, is on top of it at first.
+const VIDEO_SIZE: f64 = 0.4;
 
-/// A video, picture or GIF on top of the video, for a time. Later layers
-/// are on top of earlier ones; texts are on top of them all.
-#[derive(Debug, Clone, PartialEq)]
+/// A part of the video's own picture, such as a webcam.
+#[derive(Debug, Clone, Copy, PartialEq, Serialize, Deserialize)]
+pub struct Part {
+    /// Where it is in the clip's picture, as that is turned.
+    pub crop: StudioCrop,
+    /// Only the person or character in it is shown, without what is behind
+    /// them.
+    pub cut_out: bool,
+    /// Saved by itself without its background, it is see-through there
+    /// rather than green.
+    pub see_through: bool,
+}
+
+impl Part {
+    pub fn new(crop: StudioCrop) -> Self {
+        Self {
+            crop,
+            cut_out: false,
+            see_through: true,
+        }
+    }
+}
+
+/// A video, picture or GIF on top of the video, or a part of the video put
+/// elsewhere, for a time. Later layers are on top of earlier ones; texts are
+/// on top of them all.
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
 pub struct Layer {
     pub id: Id,
+    /// Its file; for a part of the video, the one the part was drawn on. It
+    /// shows that part of whatever plays of the file.
     pub asset: Id,
+    pub part: Option<Part>,
     /// Timeline seconds.
     pub start: f64,
     pub end: f64,
@@ -373,7 +674,7 @@ impl Layer {
 /// One of the hook's moments: a part of a clip of the video. Picked, it
 /// waits under its part; moved to the start, it is in the intro, played
 /// before the video. It follows its pictures as the video is edited.
-#[derive(Debug, Clone, PartialEq)]
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
 pub struct HookMoment {
     pub id: Id,
     /// The clip it is a part of.
@@ -413,6 +714,8 @@ pub struct Exported {
     pub texts: Vec<TextItem>,
     /// What is on top of the video, after the hook too.
     pub layers: Vec<Layer>,
+    /// The parts blurred, after the hook too.
+    pub blurs: Vec<BlurBox>,
     /// Where the music starts: with the video, after the hook.
     pub music_start: f64,
 }
@@ -439,7 +742,8 @@ fn starts(clips: &[EditClip]) -> Vec<f64> {
         .collect()
 }
 
-#[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Default, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
 pub enum Aspect {
     /// The first clip's own shape.
     #[default]
@@ -461,7 +765,8 @@ impl Aspect {
 }
 
 /// How a clip of another shape is placed.
-#[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Default, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
 pub enum Fit {
     #[default]
     Bars,
@@ -473,7 +778,8 @@ impl Fit {
     pub const ALL: [Self; 3] = [Self::Bars, Self::Fill, Self::Blur];
 }
 
-#[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Default, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
 pub enum Quality {
     P720,
     #[default]
@@ -493,8 +799,10 @@ impl Quality {
     }
 }
 
-/// Everything undo can bring back.
-#[derive(Debug, Clone, PartialEq, Default)]
+/// Everything undo can bring back. It is saved as it is in a project's file
+/// (see `domain::project`): a field added here needs `#[serde(default)]`, and
+/// one renamed or removed a new version of the file.
+#[derive(Debug, Clone, PartialEq, Default, Serialize, Deserialize)]
 pub struct Timeline {
     pub clips: Vec<EditClip>,
     pub texts: Vec<TextItem>,
@@ -506,10 +814,12 @@ pub struct Timeline {
     pub hook: Vec<HookMoment>,
     /// Videos and pictures on top of the video; the last is uppermost.
     pub layers: Vec<Layer>,
+    /// Parts of the picture blurred.
+    pub blurs: Vec<BlurBox>,
 }
 
-/// Edit's media and timeline. Like everything opened, it lasts only while
-/// Cliptera runs.
+/// Edit's media and timeline. It lasts only while Cliptera runs, unless it is
+/// saved as a project.
 #[derive(Debug, Clone, PartialEq, Default)]
 pub struct EditProject {
     pub assets: Vec<Asset>,
@@ -537,6 +847,223 @@ impl EditProject {
 
     pub fn layer(&self, id: Id) -> Option<&Layer> {
         self.timeline.layers.iter().find(|l| l.id == id)
+    }
+
+    /// Whether `layer` shows at timeline time `t`: a part of the video only
+    /// over the clips of its file.
+    pub fn shows(&self, layer: &Layer, t: f64) -> bool {
+        layer.shows_at(t)
+            && (layer.part.is_none()
+                || self
+                    .timeline
+                    .locate(t)
+                    .is_some_and(|(at, _)| self.timeline.clips[at].asset == layer.asset))
+    }
+
+    /// Where to look at a text, blur or something on top of the video from
+    /// `t`: the start of when it shows. `None` if it shows at `t` already, or
+    /// never does.
+    pub fn moment_of(&self, id: Id, t: f64) -> Option<f64> {
+        let total = self.timeline.length();
+        // The end of the video shows its last moment.
+        let t = t.min(total - LAST_MOMENT);
+        let (start, end) = if let Some(text) = self.text(id) {
+            (text.start, text.end)
+        } else if let Some(blur) = self.blur(id) {
+            (blur.start, blur.end)
+        } else {
+            let layer = self.layer(id)?;
+            if self.shows(layer, t) {
+                return None;
+            }
+            match layer.part {
+                None => (layer.start, layer.end),
+                // Only over its own file.
+                Some(_) => self
+                    .clips_under(layer)
+                    .map(|(clip, start)| {
+                        let end = (start + clip.length()).min(layer.end);
+                        (start.max(layer.start), end)
+                    })
+                    .next()?,
+            }
+        };
+        if (start <= t && t < end) || start >= total {
+            return None;
+        }
+        // A little into it, where it surely shows.
+        Some(start + 0.01f64.min((end.min(total) - start) / 2.0))
+    }
+
+    /// The parts of the video shown without their background at `t`.
+    pub fn cut_out_at(&self, t: f64) -> Vec<StudioCrop> {
+        let layers = self.timeline.layers.iter();
+        let shown = layers.filter(|layer| self.shows(layer, t));
+        let parts = shown.filter_map(|layer| layer.part);
+        parts
+            .filter(|part| part.cut_out)
+            .map(|part| part.crop)
+            .collect()
+    }
+
+    /// Whether any part of the video is shown without its background.
+    pub fn cuts_out(&self) -> bool {
+        let mut parts = self.timeline.layers.iter().filter_map(|layer| layer.part);
+        parts.any(|part| part.cut_out)
+    }
+
+    /// The size of a clip's picture, turned as it is shown.
+    fn picture_size(&self, clip: &EditClip) -> Option<(u32, u32)> {
+        Some(clip.upright_size(self.asset(clip.asset)?.size?))
+    }
+
+    /// The clips `layer` shows over, with where each starts.
+    fn clips_under<'a>(&'a self, layer: &'a Layer) -> impl Iterator<Item = (&'a EditClip, f64)> {
+        let clips = self.timeline.clips.iter().zip(self.timeline.starts());
+        clips.filter(move |(clip, start)| {
+            let end = start + clip.length();
+            clip.asset == layer.asset && layer.start < end - 1e-6 && *start < layer.end - 1e-6
+        })
+    }
+
+    /// The size of what `layer` shows: a part's in the video's own pixels.
+    pub fn layer_size(&self, layer: &Layer) -> Option<(u32, u32)> {
+        let size = self.asset(layer.asset)?.size?;
+        let Some(part) = layer.part else {
+            return Some(size);
+        };
+        let shown = self.clips_under(layer).next();
+        let (w, h) = shown.map_or(size, |(clip, _)| clip.upright_size(size));
+        let (_, _, w, h) = part.crop.pixels(w, h);
+        Some((w.max(2), h.max(2)))
+    }
+
+    /// Puts the part `crop` of the clip at `at` on top of the video, for as
+    /// long as that clip's file plays there. Its id.
+    pub fn cut_part(&mut self, crop: StudioCrop, at: f64) -> Option<Id> {
+        let (index, _) = self.timeline.locate(at)?;
+        let clips = &self.timeline.clips;
+        let asset = clips[index].asset;
+        self.picture_size(&clips[index])?;
+        let same = |clip: &&EditClip| clip.asset == asset;
+        let before = clips[..index].iter().rev().take_while(same).count();
+        let after = clips[index..].iter().take_while(same).count();
+        let starts = self.timeline.starts();
+        let start = starts[index - before];
+        let length: f64 = clips[index - before..index + after]
+            .iter()
+            .map(EditClip::length)
+            .sum();
+        let id = self.new_id();
+        let mut layer = Layer {
+            id,
+            asset,
+            part: Some(Part::new(crop)),
+            start,
+            end: start + length,
+            from: 0.0,
+            x: 0.5,
+            y: 0.5,
+            size: VIDEO_SIZE,
+            volume: 0.0,
+            opacity: 1.0,
+        };
+        let size = self.layer_size(&layer)?;
+        layer.size = layer.size.min(self.fitting(size)).max(LAYER_SIZE.0);
+        self.timeline.layers.push(layer);
+        Some(id)
+    }
+
+    /// The width, as a share of the canvas's, at which a picture of this size
+    /// nearly fills its height.
+    fn fitting(&self, (w, h): (u32, u32)) -> f64 {
+        let (wide, tall) = self.canvas();
+        0.9 * f64::from(tall) * f64::from(w) / (f64::from(wide) * f64::from(h.max(1)))
+    }
+
+    /// The part of the video `layer` is, by itself: a video of its own size
+    /// for as long as it is shown, with nothing else on it. `None` if it is
+    /// none, or never shown.
+    pub fn alone(&self, layer: Id) -> Option<(Self, Part)> {
+        let layer = self.layer(layer)?;
+        let part = layer.part?;
+        let mut clips = Vec::new();
+        for (clip, start) in self.clips_under(layer) {
+            let mut clip = clip.clone();
+            let (from, to) = (layer.start - start, start + clip.length() - layer.end);
+            // A fade belongs to an edge that is still there.
+            if from > 1e-6 {
+                clip.start += from * clip.speed;
+                clip.fade_in = 0.0;
+            }
+            if to > 1e-6 {
+                clip.end -= to * clip.speed;
+                clip.fade_out = 0.0;
+            }
+            if clip.length() >= MIN_LENGTH {
+                clips.push(clip);
+            }
+        }
+        if clips.is_empty() {
+            return None;
+        }
+        let timeline = Timeline {
+            clips,
+            ..Timeline::default()
+        };
+        let project = Self {
+            assets: self.assets.clone(),
+            timeline,
+            next_id: self.next_id,
+        };
+        Some((project, part))
+    }
+
+    /// The sheet the preview draws while clip `index` plays, if it needs one:
+    /// where a part of the video is on top of it, or (`whole`) its whole
+    /// picture is asked for.
+    pub fn sheet(&self, index: usize, large: bool, whole: bool) -> Option<Sheet> {
+        let clip = self.timeline.clips.get(index)?;
+        let picture = self.picture_size(clip)?;
+        let mut layers = self.timeline.layers.iter();
+        let parts = layers.any(|layer| {
+            layer.part.is_some()
+                && self
+                    .clips_under(layer)
+                    .any(|(under, _)| under.id == clip.id)
+        });
+        if !parts && !whole {
+            return None;
+        }
+        // Where the canvas shows the whole picture it is drawn larger: parts
+        // of it are seen enlarged.
+        let sheet = Sheet::new(self.preview_canvas(true), picture);
+        Some(match sheet.size == sheet.canvas {
+            true => sheet,
+            false => Sheet::new(self.preview_canvas(large), picture),
+        })
+    }
+
+    /// The preview's filters for clip `index`, with the sheet they draw.
+    pub fn preview_filter(
+        &self,
+        index: usize,
+        large: bool,
+        whole: bool,
+    ) -> Option<(String, Option<Sheet>)> {
+        let clip = self.timeline.clips.get(index)?;
+        let fit = self.timeline.fit;
+        let sheet = self.sheet(index, large, whole);
+        let canvas = sheet.map_or(self.preview_canvas(large), |sheet| sheet.canvas);
+        let mut filter = match &sheet {
+            Some(sheet) => sheet.filter(clip, fit),
+            None => clip.picture(canvas, fit, "", false),
+        };
+        let picture = self.picture_size(clip);
+        if picture.is_some_and(|picture| enlarges(picture, canvas, fit)) {
+            filter.insert_str(0, ENLARGING);
+        }
+        Some((filter, sheet))
     }
 
     /// The whole asset as a new clip at the end. `None` if it has no picture.
@@ -622,6 +1149,16 @@ impl EditProject {
             self.timeline.layers.push(copy);
             return Some(id);
         }
+        if let Some(blur) = self.blur(id) {
+            let mut copy = blur.clone();
+            copy.id = self.new_id();
+            copy.x += PASTE_STEP;
+            copy.y += PASTE_STEP;
+            copy.settle();
+            let id = copy.id;
+            self.timeline.blurs.push(copy);
+            return Some(id);
+        }
         let mut copy = self.text(id)?.clone();
         copy.id = self.new_id();
         copy.y = (copy.y + 0.1).min(0.95);
@@ -636,7 +1173,6 @@ impl EditProject {
     /// to show.
     pub fn add_layer(&mut self, asset: Id, at: f64) -> Option<Id> {
         let total = self.timeline.length();
-        let (wide, tall) = self.canvas();
         let asset = self.asset(asset).filter(|a| a.has_video())?;
         if total < MIN_LENGTH || (asset.kind == AssetKind::Video && asset.duration < MIN_LENGTH) {
             return None;
@@ -650,13 +1186,17 @@ impl EditProject {
         if total - start < wanted.min(1.0) {
             start = (total - wanted.min(total)).max(0.0);
         }
-        let end = (start + wanted).min(total).max(start + MIN_LENGTH);
+        // A video no further than its file goes.
+        let (start, end) = self.on_frames(start, wanted);
+        let end = match asset.kind {
+            AssetKind::Video => end.min(start + asset.duration),
+            _ => end,
+        };
         // A video as a picture in the picture, a picture a little smaller;
         // either fits in the height.
-        let (aw, ah) = asset.size.unwrap_or((16, 9));
-        let fits = 0.9 * f64::from(tall) * f64::from(aw) / (f64::from(wide) * f64::from(ah.max(1)));
+        let fits = self.fitting(asset.size.unwrap_or((16, 9)));
         let size: f64 = match asset.kind {
-            AssetKind::Video => 0.4,
+            AssetKind::Video => VIDEO_SIZE,
             _ => 0.3,
         };
         let (asset, has_audio) = (asset.id, asset.has_audio);
@@ -664,6 +1204,7 @@ impl EditProject {
         self.timeline.layers.push(Layer {
             id,
             asset,
+            part: None,
             start,
             end,
             from: 0.0,
@@ -680,13 +1221,18 @@ impl EditProject {
     /// otherwise. A video trimmed at its start starts later in its file, and
     /// never runs past the file's end.
     pub fn time_layer(&mut self, id: Id, start: f64, end: f64) -> bool {
-        let Some(asset) = self
-            .layer(id)
-            .and_then(|l| self.asset(l.asset))
-            .map(|a| (a.kind, a.duration))
-        else {
+        // A part of the video shows what plays under it: like a picture, it
+        // has no time of its own.
+        let Some(asset) = self.layer(id).and_then(|l| {
+            let asset = self.asset(l.asset)?;
+            Some(match l.part {
+                Some(_) => (AssetKind::Image, 0.0),
+                None => (asset.kind, asset.duration),
+            })
+        }) else {
             return false;
         };
+        let latest = self.timeline.within(start);
         let Some(layer) = self.timeline.layers.iter_mut().find(|l| l.id == id) else {
             return false;
         };
@@ -694,12 +1240,15 @@ impl EditProject {
         let (mut start, mut end) = (start.max(0.0), end);
         let slid = ((start - layer.start) - (end - layer.end)).abs() < 1e-6;
         if slid {
+            start = latest;
             end = start + layer.length();
         } else {
             let mut from = layer.from + (start - layer.start);
-            if asset.0 == AssetKind::Video && from < 0.0 {
-                start -= from;
-                from = 0.0;
+            if asset.0 == AssetKind::Video {
+                // From within its file, with something left to see.
+                let within = from.clamp(0.0, (asset.1 - MIN_LENGTH).max(0.0));
+                start += within - from;
+                from = within;
             }
             if asset.0 == AssetKind::Gif && asset.1 > 0.0 {
                 from = from.rem_euclid(asset.1);
@@ -755,20 +1304,16 @@ impl EditProject {
     /// A new text at `at`, in `color`.
     pub fn add_text(&mut self, at: f64, color: u32) -> Id {
         let id = self.new_id();
-        let start = at.max(0.0);
-        let mut end = start + TEXT_LENGTH;
-        let total = self.timeline.length();
         // Text beyond the last clip would never be shown.
-        if total > 0.0 && end > total {
-            end = total.max(start + MIN_LENGTH);
-        }
+        let (start, end) = self.on_frames(at, TEXT_LENGTH);
+        // Empty, to be typed in on the picture.
         self.timeline.texts.push(TextItem {
             id,
-            text: "Your text".into(),
+            text: String::new(),
             start,
             end,
             x: 0.5,
-            y: 0.8,
+            y: 0.5,
             size: 0.09,
             color,
             style: TextStyle::Outline,
@@ -776,13 +1321,129 @@ impl EditProject {
         id
     }
 
+    /// A new blur in the middle of the picture from `at`, for a few seconds
+    /// within the video.
+    pub fn add_blur(&mut self, at: f64) -> Id {
+        let id = self.new_id();
+        let (start, end) = self.on_frames(at, BLUR_LENGTH);
+        // Square on the picture.
+        let (w, h) = self.canvas();
+        let height = 0.3;
+        let width = (height * f64::from(h) / f64::from(w.max(1))).clamp(BLUR_SIDE, 1.0);
+        self.timeline.blurs.push(BlurBox {
+            id,
+            start,
+            end,
+            x: 0.5,
+            y: 0.5,
+            width,
+            height,
+            strength: 0.5,
+        });
+        id
+    }
+
+    pub fn blur(&self, id: Id) -> Option<&BlurBox> {
+        self.timeline.blurs.iter().find(|b| b.id == id)
+    }
+
+    /// What is copied of a text, a blur or something on top of the video,
+    /// to be pasted again.
+    pub fn copy(&self, id: Id) -> Option<Copied> {
+        if let Some(clip) = self.clip(id) {
+            return Some(Copied::Clip(clip.clone()));
+        }
+        if let Some(text) = self.text(id) {
+            return Some(Copied::Text(text.clone()));
+        }
+        if let Some(blur) = self.blur(id) {
+            return Some(Copied::Blur(blur.clone()));
+        }
+        self.layer(id).cloned().map(Copied::Layer)
+    }
+
+    /// Pastes a copy as long as the one copied, of the same size and look,
+    /// from `at`: centred on `place`, or beside where it was. Its id; `None`
+    /// if its file is gone or there is no video.
+    pub fn paste(&mut self, copied: &Copied, at: f64, place: Option<(f64, f64)>) -> Option<Id> {
+        // A clip goes in after the one at `at`, or at the end.
+        if let Copied::Clip(clip) = copied {
+            self.asset(clip.asset)?;
+            let id = self.new_id();
+            let index = match self.timeline.locate(at) {
+                Some((index, _)) => index + 1,
+                None => self.timeline.clips.len(),
+            };
+            let clip = EditClip { id, ..clip.clone() };
+            self.timeline.clips.insert(index, clip);
+            return Some(id);
+        }
+        let total = self.timeline.length();
+        if total < MIN_LENGTH {
+            return None;
+        }
+        let id = self.new_id();
+        // Within the video, as long as it was if there is room.
+        let (from, to) = copied.span();
+        let length = (to - from).max(MIN_LENGTH);
+        let start = at.clamp(0.0, (total - MIN_LENGTH).max(0.0));
+        let (start, mut end) = self.on_frames(start, length);
+        let (x, y) = copied.centre();
+        let (x, y) = match place {
+            Some((px, py)) if px.is_finite() && py.is_finite() => (px, py),
+            _ => (x + PASTE_STEP, y + PASTE_STEP),
+        };
+        let (x, y) = (x.clamp(0.0, 1.0), y.clamp(0.0, 1.0));
+        match copied {
+            Copied::Text(text) => self.timeline.texts.push(TextItem {
+                id,
+                start,
+                end,
+                x,
+                y,
+                ..text.clone()
+            }),
+            Copied::Blur(blur) => {
+                let mut blur = BlurBox {
+                    id,
+                    start,
+                    end,
+                    x,
+                    y,
+                    ..blur.clone()
+                };
+                blur.settle();
+                self.timeline.blurs.push(blur);
+            }
+            Copied::Clip(_) => return None,
+            Copied::Layer(layer) => {
+                let asset = self.asset(layer.asset)?;
+                // A video goes on from where the copy started in its file,
+                // no further than the file goes.
+                if asset.kind == AssetKind::Video && layer.part.is_none() {
+                    end = end.min(start + (asset.duration - layer.from).max(MIN_LENGTH));
+                }
+                self.timeline.layers.push(Layer {
+                    id,
+                    start,
+                    end,
+                    x,
+                    y,
+                    ..layer.clone()
+                });
+            }
+        }
+        Some(id)
+    }
+
     /// Picks the part of the video between `from` and `to` (timeline
     /// seconds) for the hook: a moment for each clip it crosses, less what
     /// the hook already has, each waiting under its part to be moved to the
     /// start. Their ids, none if there is nothing new.
     pub fn add_to_hook(&mut self, from: f64, to: f64) -> Vec<Id> {
-        let timeline = &self.timeline;
-        let (from, to) = (from.max(0.0), to.min(timeline.length()));
+        let (frames, timeline) = (self.frames(), &self.timeline);
+        let from = frames.nearest(from).max(0.0);
+        let to = frames.nearest(to).min(timeline.length());
         let mut parts = Vec::new();
         for (clip, start) in timeline.clips.iter().zip(timeline.starts()) {
             let (a, b) = (from.max(start), to.min(start + clip.length()));
@@ -870,15 +1531,24 @@ impl EditProject {
             entrances.push((n == 0 && moments > 0).then(|| entrance(clip)));
             clips.push(clip.clone());
         }
+        // Each shows in the frames the preview shows it in: from the first
+        // at its start or after it to the last before its end.
+        let frames = self.frames();
+        let first = frames.nearest(hook);
+        let shown = |t: f64| first + frames.next(t);
         let mut texts = timeline.texts.clone();
         for text in &mut texts {
-            text.start += hook;
-            text.end += hook;
+            (text.start, text.end) = (shown(text.start), shown(text.end));
         }
         let mut layers = timeline.layers.clone();
         for layer in &mut layers {
-            layer.start += hook;
-            layer.end += hook;
+            // Its own time goes on as it did.
+            layer.from += frames.next(layer.start) - layer.start;
+            (layer.start, layer.end) = (shown(layer.start), shown(layer.end));
+        }
+        let mut blurs = timeline.blurs.clone();
+        for blur in &mut blurs {
+            (blur.start, blur.end) = (shown(blur.start), shown(blur.end));
         }
         Exported {
             clips,
@@ -886,6 +1556,7 @@ impl EditProject {
             moments,
             texts,
             layers,
+            blurs,
             music_start: hook,
         }
     }
@@ -898,7 +1569,7 @@ impl EditProject {
     /// A smaller canvas of the same shape, for the preview: a larger one
     /// when it fills the screen.
     pub fn preview_canvas(&self, large: bool) -> (u32, u32) {
-        self.sized(if large { 720 } else { 360 }, true)
+        self.sized(if large { SHEET_PICTURE.0 } else { 360 }, true)
     }
 
     fn sized(&self, short: u32, enlarge: bool) -> (u32, u32) {
@@ -983,6 +1654,16 @@ impl Timeline {
         self.clips.iter().map(EditClip::length).sum()
     }
 
+    /// `start`, no later than where something shown from then on is still
+    /// seen: past the end it could be neither seen nor taken hold of.
+    pub fn within(&self, start: f64) -> f64 {
+        let last = self.length() - MIN_LENGTH;
+        match last > 0.0 {
+            true => start.clamp(0.0, last),
+            false => start.max(0.0),
+        }
+    }
+
     /// The part of the timeline one of the hook's moments was taken from.
     pub fn moment_span(&self, moment: &HookMoment) -> Option<(f64, f64)> {
         let index = self.clips.iter().position(|c| c.id == moment.clip)?;
@@ -1035,19 +1716,18 @@ impl Timeline {
         };
         let before = self.hook.clone();
         let mut moment = self.hook.remove(index);
-        let length = self.moment_length(&moment);
         let others: Vec<(usize, f64)> = (0..self.hook.len())
             .filter(|&i| self.hook[i].placed)
             .map(|i| (i, self.moment_length(&self.hook[i])))
             .collect();
         let intro: f64 = others.iter().map(|(_, l)| l).sum();
         if at.max(0.0) <= intro + reach {
-            // Before the first whose middle is after the dropped one's.
-            let middle = at.max(0.0) + length / 2.0;
+            // Before the first that it was dropped on the first half of.
+            let at = at.max(0.0);
             let mut start = 0.0;
             let mut put = self.hook.len();
             for (i, l) in others {
-                if start + l / 2.0 >= middle {
+                if start + l / 2.0 > at {
                     put = i;
                     break;
                 }
@@ -1153,6 +1833,23 @@ impl Timeline {
     pub fn layer_rows(&self) -> Vec<usize> {
         rows(self.layers.iter().map(|l| (l.start, l.end)))
     }
+
+    /// Row on the hook's track for each of its moments: the first for the
+    /// intro and what is picked after it, a second for what is picked under
+    /// it.
+    pub fn moment_rows(&self) -> Vec<usize> {
+        let intro = self.hook_length();
+        let under = |moment: &HookMoment| {
+            let from = self.moment_span(moment).map_or(intro, |(from, _)| from);
+            !moment.placed && from < intro - 1e-6
+        };
+        self.hook.iter().map(|m| usize::from(under(m))).collect()
+    }
+
+    /// Row for each blur, likewise.
+    pub fn blur_rows(&self) -> Vec<usize> {
+        rows(self.blurs.iter().map(|b| (b.start, b.end)))
+    }
 }
 
 /// Rows for spans of time, so that none covers another.
@@ -1177,18 +1874,29 @@ fn rows(spans: impl Iterator<Item = (f64, f64)>) -> Vec<usize> {
     rows
 }
 
-/// Typed text as it is kept: one line, no control characters.
+/// Typed text as it is kept: a few lines, no other control characters.
 pub fn clean_text(text: &str) -> String {
+    let mut lines = 1;
     text.chars()
-        .filter(|c| !c.is_control())
+        .filter(|c| {
+            if *c == '\n' {
+                lines += 1;
+                return lines <= MAX_TEXT_LINES;
+            }
+            !c.is_control()
+        })
         .take(MAX_TEXT_CHARS)
         .collect()
 }
 
-/// The texts shown within `from..to`, as a document starting at `from`.
-/// `None` when there are none.
-/// The ASS document of the texts shown between `from` and `to`, or `None`.
-/// Text with Arabic letters is set in the Arabic font of `fonts`, other
+/// A text's lines as ASS draws them: never override tags or new events.
+fn ass_lines(text: &str) -> String {
+    let lines: Vec<String> = text.trim().lines().map(clean).collect();
+    lines.join("\\N")
+}
+
+/// The texts shown between `from` and `to`, as an ASS document that starts at
+/// `from`. `None` when there are none. Text with Arabic letters is set in the Arabic font of `fonts`, other
 /// text in the English one; FFmpeg must be given both.
 pub fn texts_ass(
     texts: &[TextItem],
@@ -1200,7 +1908,7 @@ pub fn texts_ass(
     let mut events = String::new();
     for text in texts {
         let (start, end) = (text.start.max(from) - from, text.end.min(to) - from);
-        let shown = clean(&text.text);
+        let shown = ass_lines(&text.text);
         if end - start < 0.01 || shown.is_empty() {
             continue;
         }
@@ -1216,9 +1924,15 @@ pub fn texts_ass(
             TextStyle::Box => letters * PADDING,
             TextStyle::Plain => 0.0,
         };
+        // A box's room is the "shadow" of its style, which is one box round
+        // all the lines.
+        let edge = match text.style {
+            TextStyle::Box => format!("\\bord0\\shad{border:.1}\\4c"),
+            _ => format!("\\bord{border:.1}\\3c"),
+        };
         events.push_str(&format!(
-            "Dialogue: 0,{},{},{style},,0,0,0,,{{\\an5\\pos({:.1},{:.1})\\fn{}\\fs{:.1}\\bord{border:.1}\
-             \\c{}\\3c{}}}{shown}\n",
+            "Dialogue: 0,{},{},{style},,0,0,0,,{{\\an5\\pos({:.1},{:.1})\\fn{}\\fs{:.1}\
+             \\c{}{edge}{}}}{shown}\n",
             stamp(start),
             stamp(end),
             text.x * f64::from(w),
@@ -1242,7 +1956,7 @@ pub fn texts_ass(
         )
     };
     Some(format!(
-        "[Script Info]\nScriptType: v4.00+\nPlayResX: {w}\nPlayResY: {h}\nWrapStyle: 0\n\
+        "[Script Info]\nScriptType: v4.00+\nPlayResX: {w}\nPlayResY: {h}\nWrapStyle: 1\n\
          ScaledBorderAndShadow: yes\n\n[V4+ Styles]\n\
          Format: Name, Fontname, Fontsize, PrimaryColour, SecondaryColour, OutlineColour, \
          BackColour, Bold, Italic, Underline, StrikeOut, ScaleX, ScaleY, Spacing, Angle, \
@@ -1250,7 +1964,9 @@ pub fn texts_ass(
          {}{}{}\n[Events]\n\
          Format: Layer, Start, End, Style, Name, MarginL, MarginR, MarginV, Effect, Text\n{events}",
         style("Outline", 1),
-        style("Box", 3),
+        // One box round all the lines, as the preview draws it: 3 would draw
+        // one round each line.
+        style("Box", 4),
         style("Plain", 1),
     ))
 }
@@ -1294,6 +2010,120 @@ pub(crate) mod tests {
         let a = p.append(1).unwrap();
         let b = p.append(2).unwrap();
         (p, a, b)
+    }
+
+    fn webcam() -> StudioCrop {
+        StudioCrop::new(0.75, 0.0, 0.25, 0.25)
+    }
+
+    #[test]
+    fn a_short_clip_is_never_sped_up_until_nothing_is_left_of_it() {
+        let (mut p, a, _) = project();
+        p.trim(a, 0.0, -9.8);
+        let clip = &mut p.timeline.clips[0];
+        clip.set_speed(4.0);
+        assert!((clip.speed - 2.0).abs() < 1e-9, "{clip:?}");
+        assert!((clip.length() - MIN_LENGTH).abs() < 1e-9);
+        clip.set_speed(0.01);
+        assert_eq!(clip.speed, SPEED.0);
+        clip.end = 10.0;
+        clip.set_speed(9.0);
+        assert_eq!(clip.speed, SPEED.1);
+    }
+
+    #[test]
+    fn a_video_on_top_goes_no_further_than_its_file() {
+        let (mut p, _, _) = project();
+        p.assets.push(Asset {
+            duration: 3.01,
+            ..asset(3, 3.01, (640, 360))
+        });
+        let id = p.add_layer(3, 1.0).unwrap();
+        // Started past its own end, there would be nothing to see.
+        p.time_layer(id, 9.0, 15.0);
+        let layer = p.layer(id).unwrap().clone();
+        assert!((layer.from - 2.91).abs() < 1e-9, "{layer:?}");
+        assert!((layer.length() - MIN_LENGTH).abs() < 1e-9);
+        p.time_layer(id, 0.0, 12.0);
+        let copied = Copied::Layer(p.layer(id).unwrap().clone());
+        let copy = p.paste(&copied, 5.0, None).unwrap();
+        for layer in [p.layer(id).unwrap(), p.layer(copy).unwrap()] {
+            assert!(layer.from >= 0.0, "{layer:?}");
+            assert!(layer.from + layer.length() <= 3.01 + 1e-9, "{layer:?}");
+        }
+    }
+
+    #[test]
+    fn a_part_of_the_video_follows_its_file() {
+        let (mut p, _, _) = project();
+        let id = p.cut_part(webcam(), 3.0).unwrap();
+        let layer = p.layer(id).unwrap().clone();
+        // For as long as its file plays there, not over the other one.
+        assert_eq!((layer.start, layer.end), (0.0, 10.0));
+        assert_eq!(p.layer_size(&layer), Some((480, 270)));
+        // A cut in between changes nothing, and a new part spans both halves.
+        p.split(4.0).unwrap();
+        let again = p.cut_part(webcam(), 6.0).unwrap();
+        assert_eq!(p.layer(again).unwrap().end, 10.0);
+        // Pulled over the next video it isn't shown there.
+        assert!(p.time_layer(id, 0.0, 14.0));
+        let layer = p.layer(id).unwrap();
+        assert_eq!(layer.end, 14.0, "it has no length of its own");
+        assert!(p.shows(layer, 9.0) && !p.shows(layer, 11.0));
+        assert!(p.cut_out_at(9.0).is_empty() && !p.cuts_out());
+        p.timeline.layers[0].part.as_mut().unwrap().cut_out = true;
+        assert_eq!(p.cut_out_at(9.0), [webcam()]);
+        assert!(p.cut_out_at(11.0).is_empty() && p.cuts_out());
+        // It goes with its file.
+        p.remove_assets(|id| id == 1);
+        assert!(p.timeline.layers.is_empty());
+        assert_eq!(EditProject::default().cut_part(webcam(), 0.0), None);
+    }
+
+    #[test]
+    fn a_part_by_itself_is_cut_to_where_it_shows() {
+        let (mut p, a, b) = project();
+        let clip = &mut p.timeline.clips[0];
+        (clip.speed, clip.fade_in, clip.fade_out) = (2.0, 1.0, 1.0);
+        p.add_text(0.0, 0);
+        let id = p.cut_part(webcam(), 1.0).unwrap();
+        // The video's 10 s take 5 here; another file comes after them.
+        assert!(p.time_layer(id, 1.0, 8.0));
+        let (alone, part) = p.alone(id).unwrap();
+        assert_eq!(part.crop, webcam());
+        let timeline = &alone.timeline;
+        assert_eq!(timeline.clips.len(), 1);
+        let clip = &timeline.clips[0];
+        assert_eq!((clip.id, clip.start, clip.end), (a, 2.0, 10.0));
+        assert_eq!((clip.fade_in, clip.fade_out), (0.0, 1.0));
+        assert!(timeline.texts.is_empty() && timeline.layers.is_empty());
+        // Only over the other file: there is nothing of it.
+        assert!(p.time_layer(id, 6.0, 8.0));
+        assert!(p.alone(id).is_none());
+        assert!(p.alone(b).is_none(), "not a layer");
+    }
+
+    #[test]
+    fn the_preview_draws_the_whole_picture_where_a_part_is_shown() {
+        let (mut p, _, _) = project();
+        assert_eq!(p.sheet(0, false, false), None);
+        assert!(p.sheet(0, false, true).is_some(), "to draw a box on");
+        p.cut_part(webcam(), 0.0).unwrap();
+        assert_eq!(p.sheet(1, false, false), None, "another file");
+        // The canvas is the whole picture already, only larger.
+        let sheet = p.sheet(0, false, false).unwrap();
+        assert_eq!((sheet.size, sheet.canvas), ((960, 540), (960, 540)));
+        assert_eq!(sheet.picture, (0, 0, 960, 540));
+        // Upright, it is drawn beside the canvas, where the gameplay is cut.
+        p.timeline.aspect = Aspect::Tall;
+        p.timeline.fit = Fit::Fill;
+        let sheet = p.sheet(0, false, false).unwrap();
+        assert_eq!(sheet.canvas, (360, 640));
+        assert_eq!(sheet.picture, (360, 0, 960, 540));
+        assert_eq!(sheet.size, (1320, 640));
+        let (filter, drawn) = p.preview_filter(0, false, false).unwrap();
+        assert_eq!(drawn, Some(sheet));
+        assert!(filter.contains("overlay=360:0"), "{filter}");
     }
 
     #[test]
@@ -1373,7 +2203,7 @@ pub(crate) mod tests {
         p.timeline.aspect = Aspect::Portrait;
         assert_eq!(p.canvas(), (720, 900));
         assert_eq!(p.preview_canvas(false), (360, 450));
-        assert_eq!(p.preview_canvas(true), (720, 900));
+        assert_eq!(p.preview_canvas(true), (540, 676));
         p.timeline.aspect = Aspect::Original;
         p.timeline.clips[0].rotation = 1;
         assert_eq!(p.canvas(), (720, 1280));
@@ -1411,9 +2241,10 @@ pub(crate) mod tests {
             doc.contains("Dialogue: 0,0:00:00.00,0:00:02.00,Outline"),
             "{doc}"
         );
-        assert!(doc.ends_with("}p1hiNDialogue: x\n"), "{doc}");
+        // Its second line is a line, never an event of its own.
+        assert!(doc.ends_with("}p1hiN\\NDialogue: x\n"), "{doc}");
         assert_eq!(doc.matches("\nDialogue: ").count(), 1);
-        assert!(doc.contains("\\pos(540.0,1536.0)"));
+        assert!(doc.contains("\\pos(540.0,960.0)"));
         assert_eq!(
             texts_ass(&p.timeline.texts, (7.0, 9.0), (1080, 1920), fonts),
             None
@@ -1431,6 +2262,7 @@ pub(crate) mod tests {
         let (mut p, ..) = project();
         p.add_text(0.0, 0xFFE52C);
         p.add_text(0.0, 0x111111);
+        p.timeline.texts[0].text = "Go".into();
         p.timeline.texts[1].text = "يلا نبدأ".into();
         p.timeline.texts[1].style = TextStyle::Box;
         let fonts = Fonts {
@@ -1442,16 +2274,157 @@ pub(crate) mod tests {
         // 0.09 × 1080 × 0.62 = 60.3 px letters: Anton's line is 1.733 of
         // its 0.859 tall letters, Cairo's 1.883 of 0.703.
         assert!(
-            events[0].contains("\\fnAnton\\fs121.6\\bord6.0\\c&H2CE5FF&\\3c&H000000&"),
+            events[0].contains("\\fnAnton\\fs121.6\\c&H2CE5FF&\\bord6.0\\3c&H000000&"),
             "{doc}"
         );
         assert!(
-            events[1].contains("\\fnCairo ExtraBold\\fs161.4\\bord15.1"),
+            events[1].contains("\\fnCairo ExtraBold\\fs161.4\\c"),
             "{doc}"
         );
-        // Dark text has a light outline or box.
-        assert!(events[1].contains("\\c&H111111&\\3c&HFFFFFF&"), "{doc}");
+        // Dark text has a light outline or box, its room a box's "shadow".
+        assert!(
+            events[1].contains("\\c&H111111&\\bord0\\shad15.1\\4c&HFFFFFF&"),
+            "{doc}"
+        );
         assert!(doc.contains("Style: Outline,Anton,48,"), "{doc}");
+    }
+
+    #[test]
+    fn a_box_of_several_lines_is_one_box() {
+        let (mut p, ..) = project();
+        p.add_text(0.0, 0xFFFFFF);
+        p.timeline.texts[0].text = "one\nand two".into();
+        p.timeline.texts[0].style = TextStyle::Box;
+        let doc = texts_ass(
+            &p.timeline.texts,
+            (0.0, 3.0),
+            (1920, 1080),
+            Fonts::default(),
+        );
+        let doc = doc.unwrap();
+        // One event with both lines, in the style that is one box.
+        assert_eq!(doc.matches("\nDialogue: ").count(), 1);
+        assert!(doc.contains("}one\\Nand two\n"), "{doc}");
+        let style = doc.lines().find(|l| l.starts_with("Style: Box,")).unwrap();
+        assert_eq!(style.split(',').nth(15), Some("4"), "{style}");
+    }
+
+    #[test]
+    fn a_filter_that_converts_hd_colours_comes_back_to_them() {
+        let (mut p, ..) = project();
+        let clip = &mut p.timeline.clips[0];
+        clip.brightness = 0.5;
+        for filter in Filter::ALL {
+            clip.filter = filter;
+            let (old, hd) = (clip.look(false), clip.look(true));
+            assert_eq!(filter.converts(), old != hd, "{filter:?}");
+            assert!(!old.contains("bt709"), "{old}");
+            if filter.converts() {
+                let back = hd.find("out_color_matrix=bt709").unwrap();
+                // What comes after works on the video's planes again.
+                assert!(back < hd.find(",eq=").unwrap(), "{hd}");
+            }
+        }
+    }
+
+    #[test]
+    fn filling_keeps_the_middle_and_only_enlarging_has_its_own_scaler() {
+        let (mut p, ..) = project();
+        p.timeline.aspect = Aspect::Tall;
+        p.timeline.fit = Fit::Fill;
+        let (filter, _) = p.preview_filter(0, false, false).unwrap();
+        // 1920×1080 on 360×640: made smaller, cut from a multiple of four.
+        assert!(!filter.contains("sws_flags"), "{filter}");
+        assert!(
+            filter.contains("w='360+4*round((max(360/iw,640/ih)*iw-360)/4)'"),
+            "{filter}"
+        );
+        // The export's is worked out the same way, with no scaler named.
+        let export = p.timeline.clips[0].picture((1080, 1920), Fit::Fill, "0", false);
+        assert!(export.contains("w='1080+4*round((max(1080/iw,1920/ih)*iw-1080)/4)'"));
+        p.assets[0].size = Some((640, 360));
+        let (filter, _) = p.preview_filter(0, false, false).unwrap();
+        assert!(filter.starts_with(ENLARGING), "{filter}");
+        // Bars show all of it: nothing is made larger.
+        p.timeline.fit = Fit::Bars;
+        let (filter, _) = p.preview_filter(0, false, false).unwrap();
+        assert!(!filter.contains("sws_flags"), "{filter}");
+    }
+
+    #[test]
+    fn what_is_selected_is_looked_at_where_it_shows() {
+        let (mut p, ..) = project();
+        let text = p.add_text(4.0, 0);
+        let blur = p.add_blur(4.0);
+        for id in [text, blur] {
+            assert_eq!(p.moment_of(id, 4.0), None, "it shows there");
+            assert_eq!(p.moment_of(id, 6.9), None);
+            assert_eq!(p.moment_of(id, 1.0), Some(4.01));
+            assert_eq!(p.moment_of(id, 12.0), Some(4.01));
+        }
+        // At the very end the last picture is shown, and what is on it.
+        let last = p.add_text(15.0, 0);
+        assert_eq!(p.moment_of(last, 16.0), None);
+        // A part of the second video shows only over it.
+        let part = p.cut_part(webcam(), 12.0).unwrap();
+        assert!(p.time_layer(part, 2.0, 15.0));
+        assert_eq!(p.moment_of(part, 12.0), None);
+        assert_eq!(p.moment_of(part, 3.0), Some(10.01));
+        // Never shown: past the end of the video.
+        p.timeline.clips.pop();
+        assert_eq!(p.moment_of(last, 3.0), None);
+        assert_eq!(p.moment_of(part, 3.0), None);
+        assert_eq!(p.moment_of(99, 3.0), None);
+    }
+
+    #[test]
+    fn a_text_is_typed_in_a_few_lines() {
+        assert_eq!(clean_text("a\r\nb\tc"), "a\nbc");
+        let many = clean_text(&"x\n".repeat(20));
+        assert_eq!(many.lines().count(), 8);
+        let long = clean_text(&"y".repeat(1000));
+        assert_eq!(long.chars().count(), 400);
+        assert_eq!(ass_lines("  \n one {x}\n\n two \n"), "one x\\N\\Ntwo");
+    }
+
+    #[test]
+    fn a_blur_stays_on_the_picture_and_spreads_with_its_strength() {
+        let (mut p, ..) = project();
+        let id = p.add_blur(2.0);
+        let blur = p.blur(id).unwrap().clone();
+        assert_eq!((blur.start, blur.end), (2.0, 7.0));
+        // Square on the 16:9 picture.
+        let (_, _, w, h) = blur.frame((1920, 1080)).unwrap();
+        assert!(w.abs_diff(h) <= 2, "{w}x{h}");
+        let mut moved = BlurBox {
+            x: -1.0,
+            y: 0.98,
+            width: 0.0,
+            height: 3.0,
+            ..blur.clone()
+        };
+        moved.settle();
+        assert_eq!(
+            (moved.x, moved.y, moved.width, moved.height),
+            (BLUR_SIDE / 2.0, 0.5, BLUR_SIDE, 1.0)
+        );
+        // Even and inside, even at an edge of an odd picture.
+        let edge = BlurBox {
+            x: 0.95,
+            y: 0.5,
+            width: 0.2,
+            height: 0.5,
+            ..blur.clone()
+        };
+        assert_eq!(edge.frame((1001, 1001)), Some((850, 250, 150, 502)));
+        assert!(blur.spread(1080.0) > 6.0 && blur.spread(1080.0) < 54.0);
+        assert!(blur_spread(1.0, 1080.0) > blur_spread(0.0, 1080.0) * 5.0);
+        // After the hook, like the texts.
+        p.add_to_hook(0.0, 1.0);
+        p.timeline.hook.iter_mut().for_each(|m| m.placed = true);
+        let hook = p.timeline.hook_length();
+        assert!(hook > 0.0);
+        assert_eq!(p.exported().blurs[0].start, 2.0 + hook);
     }
 
     #[test]
@@ -1688,6 +2661,12 @@ pub(crate) mod tests {
         assert_eq!((l.start, l.end, l.from), (3.0, 11.0, 0.0));
         assert!((l.file_time(4.5, &p.assets[2]) - 1.5).abs() < 1e-9);
         assert!(!p.time_layer(id, 3.0, 11.0), "nothing changed");
+        // Never slid out of the video.
+        let total = p.timeline.length();
+        assert!(p.time_layer(id, 99.0, 107.0));
+        let l = p.layer(id).unwrap();
+        assert!(l.start < total && l.length() > 7.9, "{l:?}");
+        assert!(p.time_layer(id, 3.0, 11.0));
 
         // A GIF repeats; a still picture lasts as long as wanted.
         p.assets.push(picture(4, AssetKind::Gif, 2.0, (480, 270)));

@@ -16,6 +16,7 @@ name="cliptera-${version}-linux-${arch}"
 package="$staging/$name"
 install -Dm755 "$binary" "$package/bin/cliptera"
 install -Dm644 packaging/cliptera.desktop "$package/share/applications/cliptera.desktop"
+install -Dm644 packaging/cliptera.xml "$package/share/mime/packages/cliptera.xml"
 install -Dm644 assets/icon.svg "$package/share/icons/hicolor/scalable/apps/cliptera.svg"
 install -m644 LICENSE README.md "$package/"
 # The fonts of texts and subtitles are built into the program, and so are
@@ -52,8 +53,10 @@ Section: video
 Priority: optional
 Depends: libc6 (>= 2.39), libgcc-s1, libstdc++6, libfontconfig1, libfreetype6, libxkbcommon0, libxkbcommon-x11-0, libwayland-client0
 Recommends: xdg-desktop-portal, zenity, pkexec
-Description: Native video clipping and live stream recording
- Clip local or online videos, record streams and compose vertical clips.
+Description: Clip, download, record and edit videos and live streams
+ Saves any part of a file, an online video or a live stream, downloads media
+ and records streams. Makes vertical clips with the webcam on top, cuts and
+ subtitles from speech, and edits videos on a timeline.
 EOF
     dpkg-deb --root-owner-group --build "$deb" "$destination/cliptera_${version}_${debarch}.deb"
 fi

@@ -1,7 +1,7 @@
 # Fonts
 
-Cliptera draws the texts of Edit and the subtitles of Convey with these
-fonts, popular on reels and clips. Each is built into the program, for the
+Cliptera draws the texts of Edit and the subtitles of Cuts & Subtitles
+with these fonts, popular on reels and clips. Each is built into the program, for the
 window's preview and for FFmpeg (libass), which draws them on the video.
 
 | File | Family | For | License |

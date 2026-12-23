@@ -9,12 +9,14 @@ use cliptera::{
     infrastructure::{
         job_process, output,
         process::ProcessSpec,
-        ytdlp::{export_cached, record, Shape},
+        tool_locator::PathLocator,
+        ytdlp::{export_cached, record, Shape, YtDlp},
     },
     services::{
         background::{Background, ServiceEvent},
         operation::{CachedCut, Operation, OperationControl},
         source::SourceEvent,
+        tools::ExecutableLocator,
     },
 };
 use std::{
@@ -155,10 +157,12 @@ fn studio_draws_every_webcam_where_it_is_placed_with_its_corners() {
             Cam {
                 crop: StudioCrop::new(0.0, 0.0, 0.25, 0.25),
                 place: Place::new(0.1, 0.05, 0.4, 0.125),
+                cut_out: false,
             },
             Cam {
                 crop: StudioCrop::new(0.75, 0.0, 0.25, 0.25),
                 place: Place::new(0.5, 0.6, 0.4, 0.125),
+                cut_out: false,
             },
         ],
         gameplay: Place::new(0.0, 0.25, 1.0, 0.5),
@@ -515,25 +519,99 @@ fn broken_cache_never_publishes_and_cleans_job_directory() {
     assert_eq!(std::fs::read_dir(dir.path()).unwrap().count(), 1);
 }
 
+/// yt-dlp as Cliptera finds it.
+fn yt_dlp() -> Option<PathBuf> {
+    PathLocator::from_env().locate("yt-dlp", None)
+}
+fn yt_dlp_available() -> bool {
+    let found = yt_dlp().is_some_and(|tool| {
+        let mut command = YtDlp::new(tool).version_command().to_command();
+        command.output().is_ok_and(|o| o.status.success())
+    });
+    assert!(
+        found || std::env::var_os("CLIPTERA_REQUIRE_YT_DLP").is_none(),
+        "yt-dlp required"
+    );
+    found
+}
+
+/// Windows has yt-dlp write in an encoding of its own, which lacks most of the
+/// world's letters; elsewhere it is given that one here.
+#[test]
+fn a_download_is_found_whatever_letters_its_name_has() {
+    use cliptera::{
+        domain::{TimeRange, VideoQuality},
+        infrastructure::ytdlp::section::Way,
+        services::source::{OnlineClipRequest, OnlineOperationKind, OnlineTransferRequest},
+    };
+    if !h264_tools_available() || !yt_dlp_available() {
+        return;
+    }
+    let dir = tempfile::tempdir().unwrap();
+    let server = FixtureServer::new(&fixture(dir.path()));
+    let tool = if cfg!(unix) {
+        let tool = dir.path().join("yt-dlp");
+        let script = "#!/bin/sh\nPYTHONIOENCODING=cp1252 exec yt-dlp \"$@\"\n";
+        std::fs::write(&tool, script).unwrap();
+        #[cfg(unix)]
+        {
+            use std::os::unix::fs::PermissionsExt;
+            std::fs::set_permissions(&tool, std::fs::Permissions::from_mode(0o755)).unwrap();
+        }
+        tool
+    } else {
+        yt_dlp().unwrap()
+    };
+    let folder = dir.path().join("Jos\u{e9} \u{635}\u{648}\u{631}");
+    let rt = runtime();
+    let (bg, _events) = Background::new(rt.handle().clone());
+    let (_stop, control) = OperationControl::new(Operation::Transfer(4), bg.sink());
+    let run = |spec| {
+        let job = job_process::run(&spec, &control, None, false, Duration::from_secs(60));
+        let lines = rt.block_on(job).unwrap();
+        lines.iter().any(|line| {
+            let path = Path::new(line);
+            path.starts_with(&folder) && path.is_file()
+        })
+    };
+    let download = OnlineTransferRequest {
+        kind: OnlineOperationKind::Download,
+        output_dir: folder.clone(),
+        name: String::new(),
+        quality: VideoQuality::Best,
+        audio_only: false,
+        vertical: false,
+        ffmpeg: None,
+        ffprobe: "ffprobe".into(),
+    };
+    let tool = YtDlp::new(tool);
+    assert!(run(tool.transfer_command(&server.url, &download)));
+    let clip = OnlineClipRequest {
+        studio: None,
+        output: folder.join("\u{645}\u{642}\u{637}\u{639}.mp4"),
+        range: TimeRange::new(Timecode::from_millis(200), Timecode::from_millis(700)).unwrap(),
+        quality: VideoQuality::Best,
+        ffmpeg: None,
+        ffprobe: "ffprobe".into(),
+    };
+    assert!(run(tool.clip_command(
+        &server.url,
+        &clip,
+        &Way::processor()
+    )));
+}
+
 #[test]
 fn downloader_reports_progress_and_extracts_a_vod_range() {
     use cliptera::{
         domain::{TimeRange, VideoQuality},
-        infrastructure::ytdlp::YtDlp,
+        infrastructure::ytdlp::section::Way,
         services::source::{OnlineClipRequest, OnlineOperationKind, OnlineTransferRequest},
     };
     if !h264_tools_available() {
         return;
     }
-    if !Command::new("yt-dlp")
-        .arg("--version")
-        .output()
-        .is_ok_and(|o| o.status.success())
-    {
-        assert!(
-            std::env::var_os("CLIPTERA_REQUIRE_YT_DLP").is_none(),
-            "yt-dlp required"
-        );
+    if !yt_dlp_available() {
         return;
     }
     use cliptera::services::tools::ExecutableLocator;
@@ -557,7 +635,7 @@ fn downloader_reports_progress_and_extracts_a_vod_range() {
         ffmpeg: Some(ffmpeg.clone()),
         ffprobe: "ffprobe".into(),
     };
-    let downloader = YtDlp::new("yt-dlp".into());
+    let downloader = YtDlp::new(yt_dlp().unwrap());
     let lines = rt
         .block_on(job_process::run(
             &downloader.transfer_command(&url, &request),
@@ -598,7 +676,7 @@ fn downloader_reports_progress_and_extracts_a_vod_range() {
         ffprobe: "ffprobe".into(),
     };
     rt.block_on(job_process::run(
-        &downloader.clip_command(&url, &clip),
+        &downloader.clip_command(&url, &clip, &Way::processor()),
         &control,
         None,
         false,
@@ -615,6 +693,180 @@ fn downloader_reports_progress_and_extracts_a_vod_range() {
         .unwrap();
     assert!(media.has_audio());
     assert!(media.duration.unwrap().as_secs_f64() < 0.8);
+}
+
+/// How bright the frame `at` seconds into a video is, and its size.
+fn frame_at(video: &Path, at: f64) -> (u8, (u32, u32)) {
+    let gray = Command::new("ffmpeg")
+        .args(["-v", "error", "-ss", &at.to_string(), "-i"])
+        .arg(video)
+        .args(["-frames:v", "1", "-vf", "scale=1:1:flags=area,format=gray"])
+        .args(["-f", "rawvideo", "-"])
+        .output()
+        .unwrap()
+        .stdout;
+    let size = Command::new("ffprobe")
+        .args(["-v", "error", "-select_streams", "v:0"])
+        .args(["-show_entries", "stream=width,height", "-of", "csv=p=0"])
+        .arg(video)
+        .output()
+        .unwrap()
+        .stdout;
+    let size = String::from_utf8(size).unwrap();
+    let mut size = size.trim().trim_end_matches(',').split(',');
+    let mut next = || size.next().unwrap().parse().unwrap();
+    (gray[0], (next(), next()))
+}
+
+/// Two seconds whose frames each differ plainly from the ones beside them, with
+/// one keyframe.
+fn stepping(dir: &Path, name: &str, codecs: &[&str]) -> PathBuf {
+    let path = dir.join(name);
+    let made = Command::new("ffmpeg")
+        .args(["-v", "error", "-f", "lavfi", "-i"])
+        .arg("color=black:s=640x360:r=30,format=yuv420p,geq=lum='20+20*mod(N,10)':cb=128:cr=128")
+        .args(["-f", "lavfi", "-i", "sine=frequency=440:sample_rate=48000"])
+        .args(["-t", "2", "-g", "60"])
+        .args(codecs)
+        .arg(&path)
+        .output()
+        .unwrap();
+    assert!(
+        made.status.success(),
+        "{}",
+        String::from_utf8_lossy(&made.stderr)
+    );
+    path
+}
+
+/// The exact frames in every container, in each way this computer has: the
+/// graphics card reading and encoding, only encoding, and the processor.
+#[test]
+fn an_online_clip_is_exact_in_every_way_and_container() {
+    use cliptera::{
+        domain::{TimeRange, VideoQuality},
+        infrastructure::{encoder::Tries, ytdlp::section::Way},
+        services::source::OnlineClipRequest,
+    };
+    if !h264_tools_available() || !yt_dlp_available() {
+        return;
+    }
+    let dir = tempfile::tempdir().unwrap();
+    let mp4 = stepping(
+        dir.path(),
+        "source.mp4",
+        &["-c:v", "libx264", "-c:a", "aac"],
+    );
+    let vp9 = [
+        "-c:v",
+        "libvpx-vp9",
+        "-deadline",
+        "realtime",
+        "-c:a",
+        "libopus",
+    ];
+    let webm = stepping(dir.path(), "source.webm", &vp9);
+    let rt = runtime();
+    let encoder = rt.block_on(Tries::start(Path::new("ffmpeg")));
+    let make = |source: &Path, container: &str| {
+        let (bg, _events) = Background::new(rt.handle().clone());
+        let (_stop, control) = OperationControl::new(Operation::Transfer(7), bg.sink());
+        let server = FixtureServer::new(source);
+        // Its own folder, as every clip has in Cliptera.
+        let work = tempfile::tempdir_in(dir.path()).unwrap();
+        let output = work.path().join(format!("clip.{container}"));
+        let request = OnlineClipRequest {
+            studio: None,
+            output: output.clone(),
+            range: TimeRange::new(Timecode::from_millis(1000), Timecode::from_millis(1600))
+                .unwrap(),
+            quality: VideoQuality::Best,
+            ffmpeg: None,
+            ffprobe: "ffprobe".into(),
+        };
+        for way in Way::all(encoder.encoder(), true, true, &output) {
+            let what = format!("{} as {container}, {way:?}", source.display());
+            let spec = YtDlp::new(yt_dlp().unwrap()).clip_command(&server.url, &request, &way);
+            rt.block_on(job_process::run(
+                &spec,
+                &control,
+                None,
+                false,
+                Duration::from_secs(60),
+            ))
+            .unwrap_or_else(|error| panic!("{what}: {error}"));
+            let media = rt
+                .block_on(output::verify(
+                    Path::new("ffprobe"),
+                    &output,
+                    Some(request.range.duration()),
+                    false,
+                ))
+                .unwrap_or_else(|error| panic!("{what}: {error}"));
+            assert!(media.has_audio(), "{what}");
+            // Frame 30 comes first, and the clip goes on from there.
+            let (first, last) = (frame_at(&output, 0.0).0, frame_at(&output, 0.5).0);
+            // Just before the frame: FFmpeg goes to the next one.
+            let source = |frame: f64| frame_at(source, (frame - 0.1) / 30.0).0;
+            assert!(first.abs_diff(source(30.0)) < 8, "{what}: {first}");
+            assert!(last.abs_diff(source(45.0)) < 8, "{what}: {last}");
+            std::fs::remove_file(&output).unwrap();
+        }
+    };
+    std::thread::scope(|scope| {
+        for container in ["mp4", "mov"] {
+            let make = &make;
+            let mp4 = &mp4;
+            scope.spawn(move || make(mp4, container));
+        }
+        let (make, mp4, webm) = (&make, &mp4, &webm);
+        scope.spawn(move || {
+            make(mp4, "webm");
+            make(webm, "mkv");
+        });
+    });
+    make(&webm, "mp4");
+}
+
+/// A phone's video lies on its side and says how to turn it.
+#[test]
+fn an_online_clip_of_a_phones_video_stands_upright() {
+    use cliptera::{
+        domain::{source::SourceUrl, TimeRange, VideoQuality},
+        infrastructure::ytdlp::YtDlpBackend,
+        services::source::{OnlineClipRequest, OnlineSourceBackend},
+    };
+    if !h264_tools_available() || !yt_dlp_available() {
+        return;
+    }
+    let dir = tempfile::tempdir().unwrap();
+    let lying = stepping(dir.path(), "lying.mp4", &["-c:v", "libx264", "-c:a", "aac"]);
+    let phone = dir.path().join("phone.mp4");
+    let turned = Command::new("ffmpeg")
+        .args(["-v", "error", "-display_rotation", "90", "-i"])
+        .arg(&lying)
+        .args(["-c", "copy"])
+        .arg(&phone)
+        .output()
+        .unwrap();
+    assert!(turned.status.success());
+    let server = FixtureServer::new(&phone);
+    let rt = runtime();
+    let (bg, _events) = Background::new(rt.handle().clone());
+    let (_stop, control) = OperationControl::new(Operation::Transfer(8), bg.sink());
+    let request = OnlineClipRequest {
+        studio: None,
+        output: dir.path().join("upright.mp4"),
+        range: TimeRange::new(Timecode::from_millis(500), Timecode::from_millis(1000)).unwrap(),
+        quality: VideoQuality::Best,
+        ffmpeg: None,
+        ffprobe: "ffprobe".into(),
+    };
+    let url = SourceUrl::parse(&server.url).unwrap();
+    let saved = rt
+        .block_on(YtDlpBackend::default().clip(&yt_dlp().unwrap(), &url, request, control))
+        .unwrap();
+    assert_eq!(frame_at(&saved, 0.0).1, (360, 640));
 }
 
 #[test]
@@ -731,7 +983,7 @@ fn codec_names(path: &Path) -> Vec<String> {
 }
 
 /// Captures a real HTTP stream to Matroska with the recorder's own command,
-/// then runs Stop & Save's finalization: the result must be an MP4 with the
+/// then runs Stop and save's finalization: the result must be an MP4 with the
 /// *original* H.264/AAC streams (remuxed, not re-encoded), close to the source
 /// duration, and must not replace an existing file.
 #[test]
@@ -892,4 +1144,75 @@ fn interrupted_recording_keeps_the_captured_part() {
         .success());
     let kept = finish(&[odd]).unwrap();
     assert_eq!(kept.file_name().unwrap(), "Streamer 1.mkv");
+}
+
+/// One frame in two the webcam is white and masked white, in the others black
+/// and masked black: a mask shown a frame early or late would show black.
+#[test]
+fn a_mask_belongs_to_its_own_frame() {
+    if !tools_available() {
+        return;
+    }
+    let dir = tempfile::tempdir().unwrap();
+    let make = |name: &str, rate: &str, size: &str, filter: &str, format: &str| {
+        let path = dir.path().join(name);
+        let made = Command::new("ffmpeg")
+            .args(["-y", "-v", "error", "-f", "lavfi", "-i"])
+            .arg(format!("color=0x00c000:s={size}:r={rate}:d=3"))
+            .args(["-vf", filter, "-pix_fmt", format, "-c:v", "ffv1"])
+            .arg(&path)
+            .output()
+            .unwrap();
+        assert!(
+            made.status.success(),
+            "{}",
+            String::from_utf8_lossy(&made.stderr)
+        );
+        path
+    };
+    for (rate, number) in [("60", (60, 1)), ("30000/1001", (30000, 1001))] {
+        let blink = |area: &str| {
+            format!(
+                "format=yuv444p,drawbox={area}:color=white:t=fill:enable='eq(mod(n,2),0)',\
+                 drawbox={area}:color=black:t=fill:enable='eq(mod(n,2),1)'"
+            )
+        };
+        let source = make(
+            "source.mkv",
+            rate,
+            "640x360",
+            &blink("0:0:160:90"),
+            "yuv444p",
+        );
+        let mask = make("mask.mkv", rate, "160x90", &blink("0:0:160:90"), "gray");
+        let mut studio = one_cam(StudioCrop::new(0.0, 0.0, 0.25, 0.25));
+        studio.layout.set_cut_out(0, true);
+        let masks = cliptera::domain::studio::Masks {
+            rate: cliptera::domain::media::Rational::new(number.0, number.1).unwrap(),
+            inputs: vec![Some(1)],
+        };
+        let graph = studio.filter_with("0:v", "v", Some(&masks));
+        // The middle of the webcam, one pixel a frame.
+        let (x, y, w, h) = studio.layout.cams[0].place.pixels();
+        let seen = Command::new("ffmpeg")
+            .args(["-v", "error", "-i"])
+            .arg(&source)
+            .arg("-i")
+            .arg(&mask)
+            .arg("-filter_complex")
+            .arg(format!(
+                "{graph};[v]crop=2:2:{}:{},scale=1:1,format=gray[p]",
+                x + w / 2,
+                y + h / 2
+            ))
+            .args(["-map", "[p]", "-f", "rawvideo", "-"])
+            .output()
+            .unwrap();
+        let frames = seen.stdout;
+        assert!(frames.len() >= 80, "{} frames", frames.len());
+        for (n, light) in frames.iter().enumerate() {
+            let expected = if n % 2 == 0 { 200..=255 } else { 60..=140 };
+            assert!(expected.contains(light), "{rate}: frame {n} is {light}");
+        }
+    }
 }

@@ -1,15 +1,18 @@
 // Edit: a small video editor. Media on the left, the preview in the middle,
 // what is selected on the right, the timeline below.
 
-import { Theme } from "../theme.slint";
+import { Theme, Metrics } from "../theme.slint";
 import { Panel } from "../components/panel.slint";
 import { Icon, Icons } from "../components/icons.slint";
 import { Tip } from "../components/tip.slint";
 import { ButtonStyle, IconButton, SyncedField, ToneButton } from "../components/controls.slint";
 import { Command, ToolButton } from "../components/edit-controls.slint";
+import { NoticeCard } from "../components/notice.slint";
 import { EditPreview } from "../components/edit-preview.slint";
 import { EditInspector } from "../components/edit-inspector.slint";
 import { EditTimeline } from "../components/edit-timeline.slint";
+import { EditToolbar } from "../components/edit-toolbar.slint";
+import { ProjectButton } from "../components/edit-project.slint";
 import { EditUi, EditCommand, EditAssetView, EditKind } from "../edit-state.slint";
 import { UiState } from "../state.slint";
 
@@ -27,6 +30,11 @@ component SmallButton inherits Rectangle {
     accessible-role: button;
     accessible-label: label;
     accessible-enabled: enabled;
+    accessible-action-default => {
+        if (root.enabled) {
+            root.clicked();
+        }
+    }
     touch := TouchArea {
         enabled: root.enabled;
         mouse-cursor: pointer;
@@ -43,16 +51,23 @@ component AssetCard inherits Rectangle {
     border-radius: Theme.radius-sm;
     // Over one of its buttons, too.
     property <bool> top-hovered;
-    background: touch.has-hover || add.hovered || remove.hovered || self.top-hovered ? Theme.surface-raised : transparent;
+    background: touch.has-hover || remove.hovered || self.top-hovered ? Theme.surface-raised : transparent;
 
     touch := TouchArea {
-        double-clicked => { EditUi.place(root.asset.id); }
+        double-clicked => {
+            if (root.asset.missing) {
+                EditUi.relink(root.asset.id);
+            } else {
+                EditUi.place(root.asset.id);
+            }
+        }
     }
     HorizontalLayout {
         padding: 4px;
         spacing: 5px;
         Rectangle {
-            width: 64px;
+            // Smaller in a narrow list, for the length to fit beside the buttons.
+            width: root.width < 220px ? 42px : 64px;
             height: 36px;
             border-radius: 4px;
             background: Theme.player-bg;
@@ -77,14 +92,14 @@ component AssetCard inherits Rectangle {
                 background: Theme.mode-edit;
             }
         }
-        // Right-to-left names that are too long grow to the left.
+        // The name has the whole width; what can be done is under it, beside
+        // the length. Right-to-left names that are too long grow to the left.
         names := Rectangle {
             horizontal-stretch: 1;
             min-width: 0px;
-            clip: true;
             Text {
                 x: 0;
-                y: 2px;
+                y: 1px;
                 width: 100%;
                 text: root.asset.name;
                 color: root.asset.missing ? Theme.danger : Theme.text;
@@ -92,45 +107,58 @@ component AssetCard inherits Rectangle {
                 horizontal-alignment: left;
                 overflow: elide;
             }
+            whole := Text {
+                visible: false;
+                text: root.asset.detail;
+                font-size: Theme.font-xs;
+            }
             Text {
                 x: 0;
                 y: 21px;
-                width: 100%;
-                text: root.asset.missing ? @tr("File is gone") : root.asset.detail;
-                color: Theme.text-faint;
+                width: buttons.x - 4px;
+                // Its length, and its size where there is room for all of it.
+                text: root.asset.missing ? @tr("File not found")
+                    : whole.preferred-width <= self.width ? root.asset.detail : root.asset.length;
+                color: root.asset.missing ? Theme.danger : Theme.text-faint;
                 font-size: Theme.font-xs;
                 overflow: elide;
             }
-        }
-        VerticalLayout {
-            alignment: center;
-            remove := SmallButton {
-                icon: Icons.trash;
-                label: @tr("Remove ") + root.asset.name;
-                clicked => { EditUi.remove-asset(root.asset.id); }
-            }
-        }
-        // A video goes on the timeline or on top of it; a picture only on
-        // top, with its +.
-        if !root.asset.audio && !root.asset.still: VerticalLayout {
-            alignment: center;
-            SmallButton {
-                icon: Icons.layers;
-                label: @tr("Put {} on top of the video", root.asset.name);
-                enabled: !root.asset.missing && EditUi.clips.length > 0;
-                changed hovered => { root.top-hovered = self.hovered; }
-                clicked => { EditUi.place-layer(root.asset.id); }
-            }
-        }
-        VerticalLayout {
-            alignment: center;
-            add := SmallButton {
-                icon: root.asset.still ? Icons.layers : Icons.plus;
-                label: root.asset.audio ? @tr("Use {} as music", root.asset.name)
-                    : root.asset.still ? @tr("Put {} on top of the video", root.asset.name)
-                    : @tr("Add {} to the timeline", root.asset.name);
-                enabled: !root.asset.missing && (!root.asset.still || EditUi.clips.length > 0);
-                clicked => { EditUi.place(root.asset.id); }
+            Tooltip { Tip { text: root.asset.name + "  ·  " + root.asset.detail; } }
+            buttons := HorizontalLayout {
+                x: parent.width - self.width;
+                y: 18px;
+                width: self.preferred-width;
+                height: 22px;
+                spacing: root.width < 220px ? 0px : 3px;
+                remove := SmallButton {
+                    icon: Icons.trash;
+                    label: @tr("Remove ") + root.asset.name;
+                    clicked => { EditUi.remove-asset(root.asset.id); }
+                }
+                // A video goes on the timeline or on top of it; a picture
+                // only on top, with its +.
+                if !root.asset.audio && !root.asset.still && !root.asset.missing: SmallButton {
+                    icon: Icons.layers;
+                    label: @tr("Put {} on top of the video", root.asset.name);
+                    enabled: EditUi.clips.length > 0;
+                    changed hovered => { root.top-hovered = self.hovered; }
+                    clicked => { EditUi.place-layer(root.asset.id); }
+                }
+                if root.asset.missing: SmallButton {
+                    icon: Icons.folder;
+                    label: @tr("Find {}", root.asset.name);
+                    changed hovered => { root.top-hovered = self.hovered; }
+                    clicked => { EditUi.relink(root.asset.id); }
+                }
+                if !root.asset.missing: SmallButton {
+                    icon: root.asset.still ? Icons.layers : Icons.plus;
+                    label: root.asset.audio ? @tr("Use {} as music", root.asset.name)
+                        : root.asset.still ? @tr("Put {} on top of the video", root.asset.name)
+                        : @tr("Add {} to the timeline", root.asset.name);
+                    enabled: !root.asset.still || EditUi.clips.length > 0;
+                    changed hovered => { root.top-hovered = self.hovered; }
+                    clicked => { EditUi.place(root.asset.id); }
+                }
             }
         }
     }
@@ -202,79 +230,149 @@ component MediaPanel inherits Panel {
     }
 }
 
+// Dragged up or down, it makes the timeline under it taller or shorter;
+// double-clicked, the timeline is as tall as its tracks again.
+component Divider inherits Rectangle {
+    // The height when the drag started, and the page's room for it.
+    in property <length> current;
+    in property <length> least;
+    in property <length> most;
+    callback resized();
+    property <length> from-height;
+    property <length> from-y;
+    height: 10px;
+    accessible-role: slider;
+    accessible-label: @tr("Timeline height");
+    accessible-value: round(root.current / 1px) + " px";
+    Rectangle {
+        y: (parent.height - self.height) / 2;
+        width: 44px;
+        height: 4px;
+        border-radius: 2px;
+        background: area.pressed ? Theme.mode-edit : area.has-hover ? Theme.text-faint : Theme.border-strong;
+    }
+    area := TouchArea {
+        mouse-cursor: ns-resize;
+        pointer-event(event) => {
+            if (event.kind == PointerEventKind.down && event.button == PointerEventButton.left) {
+                root.from-height = root.current;
+                root.from-y = self.absolute-position.y + self.mouse-y;
+            }
+        }
+        moved => {
+            if (self.pressed) {
+                EditUi.timeline-height = clamp(root.from-height - (self.absolute-position.y + self.mouse-y - root.from-y),
+                    root.least, max(root.least, root.most));
+            }
+        }
+        double-clicked => {
+            EditUi.timeline-height = 0px;
+            root.resized();
+        }
+    }
+    Tooltip { Tip { text: @tr("Drag to resize the timeline; double-click to fit its tracks"); } }
+}
+
 export component EditPage inherits VerticalLayout {
     callback focus-keys();
+
+    // The timeline's height: dragged, or as tall as its tracks, within reason.
+    property <length> least: 112px;
+    property <length> timeline-height: EditUi.timeline-height > 0
+        ? max(self.least, EditUi.timeline-height) : clamp(timeline.tracks-height, self.least, 260px);
 
     padding-left: 16px;
     padding-right: 16px;
     padding-top: 10px;
     padding-bottom: 10px;
-    spacing: 8px;
+    spacing: 0px;
 
-    HorizontalLayout {
-        spacing: 6px;
-        Text {
-            text: @tr("Edit");
-            color: Theme.text;
-            font-size: Theme.font-xl;
-            font-weight: 800;
-            vertical-alignment: center;
-        }
-        Rectangle { width: 6px; }
-        VerticalLayout {
-            alignment: center;
-            HorizontalLayout {
-                Command { icon: Icons.undo; label: @tr("Undo (Ctrl+Z)"); command: undo; enabled: EditUi.can-undo; }
-                Command { icon: Icons.redo; label: @tr("Redo (Ctrl+Shift+Z)"); command: redo; enabled: EditUi.can-redo; }
+    Rectangle {
+        min-width: header.min-width;
+        height: header.preferred-height;
+        header := HorizontalLayout {
+            cache-rendering-hint: true;
+            x: 0px;
+            // Its buttons stay in view where the panels under it need scrolling.
+            width: min(parent.width, max(self.min-width, Metrics.page - 32px));
+            spacing: 6px;
+            padding-bottom: 8px;
+            Text {
+                text: @tr("Edit");
+                color: Theme.text;
+                font-size: Theme.font-xl;
+                font-weight: 800;
+                vertical-alignment: center;
             }
-        }
-        Text {
-            text: EditUi.status;
-            color: EditUi.failed ? Theme.danger : Theme.text-muted;
-            font-size: Theme.font-sm;
-            vertical-alignment: center;
-            horizontal-alignment: right;
-            horizontal-stretch: 1;
-            min-width: 0px;
-            overflow: elide;
-        }
-        if EditUi.saved-path != "": IconButton {
-            icon: Icons.folder;
-            label: @tr("Show in folder");
-            size: 34px;
-            clicked => { UiState.show-in-folder(EditUi.saved-path); }
-        }
-        if !EditUi.exporting: SyncedField {
-            width: 190px;
-            value: EditUi.output-name;
-            placeholder: EditUi.output-placeholder;
-            accessible-role: text-input;
-            accessible-label: @tr("Export name");
-            edited(text) => { EditUi.name-edited(text); }
-            accepted => { root.focus-keys(); }
-        }
-        if !EditUi.exporting: ToneButton {
-            text: @tr("Export");
-            icon: Icons.download;
-            tone: Theme.start;
-            enabled: EditUi.can-export;
-            clicked => { EditUi.do(EditCommand.export); }
-        }
-        if EditUi.exporting: ToneButton {
-            text: @tr("Cancel export");
-            icon: Icons.close;
-            tone: Theme.danger-strong;
-            button-style: ButtonStyle.soft;
-            clicked => { EditUi.do(EditCommand.cancel-export); }
+            Rectangle { width: 6px; }
+            VerticalLayout {
+                alignment: center;
+                HorizontalLayout {
+                    Command { icon: Icons.undo; label: @tr("Undo (Ctrl+Z)"); command: undo; enabled: EditUi.can-undo; }
+                    Command { icon: Icons.redo; label: @tr("Redo (Ctrl+Shift+Z)"); command: redo; enabled: EditUi.can-redo; }
+                }
+            }
+            VerticalLayout {
+                alignment: center;
+                ProjectButton {
+                    most: Metrics.ample ? 280px : Metrics.wide ? 200px : 150px;
+                    focus-keys => { root.focus-keys(); }
+                }
+            }
+            // What was saved or went wrong is said here, not over the preview.
+            if UiState.notice.shown: VerticalLayout {
+                alignment: center;
+                horizontal-stretch: 1;
+                NoticeCard { compact: true; }
+            }
+            if !UiState.notice.shown: Text {
+                text: EditUi.status;
+                color: EditUi.failed ? Theme.danger : Theme.text-muted;
+                font-size: Theme.font-sm;
+                vertical-alignment: center;
+                horizontal-alignment: right;
+                horizontal-stretch: 1;
+                min-width: 0px;
+                overflow: elide;
+            }
+            if EditUi.saved-path != "" && !UiState.notice.shown: IconButton {
+                icon: Icons.folder;
+                label: @tr("Show in folder");
+                size: 34px;
+                clicked => { UiState.show-in-folder(EditUi.saved-path); }
+            }
+            if !EditUi.exporting: SyncedField {
+                width: Metrics.wide ? 190px : 130px;
+                value: EditUi.output-name;
+                placeholder: EditUi.output-placeholder;
+                accessible-role: text-input;
+                accessible-label: @tr("File name");
+                edited(text) => { EditUi.name-edited(text); }
+                accepted => { root.focus-keys(); }
+            }
+            if !EditUi.exporting: ToneButton {
+                text: @tr("Export");
+                icon: Icons.download;
+                tone: Theme.start;
+                enabled: EditUi.can-export;
+                clicked => { EditUi.do(EditCommand.export); }
+            }
+            if EditUi.exporting: ToneButton {
+                text: @tr("Cancel export");
+                icon: Icons.close;
+                tone: Theme.danger-strong;
+                button-style: ButtonStyle.soft;
+                clicked => { EditUi.do(EditCommand.cancel-export); }
+            }
         }
     }
 
-    HorizontalLayout {
+    workspace := HorizontalLayout {
         vertical-stretch: 1;
-        min-height: 200px;
+        min-height: 220px;
         spacing: 8px;
         if EditUi.media-open: MediaPanel {
-            min-width: 206px;
+            min-width: 190px;
             preferred-width: 206px;
             max-width: 290px;
             horizontal-stretch: 1;
@@ -284,63 +382,29 @@ export component EditPage inherits VerticalLayout {
             horizontal-stretch: 4;
             focus-keys => { root.focus-keys(); }
         }
-        if EditUi.inspector-open: EditInspector { width: 214px; }
-    }
-
-    HorizontalLayout {
-        height: 28px;
-        spacing: 2px;
-        Command { icon: Icons.clip; text: @tr("Split"); label: @tr("Split (S)"); command: split; enabled: EditUi.total > 0; }
-        Command { icon: Icons.trash; text: @tr("Delete"); label: @tr("Delete (Del)"); command: delete; enabled: EditUi.kind != EditKind.none; }
-        Command {
-            icon: Icons.copy; text: @tr("Copy"); label: @tr("Duplicate (Ctrl+D)"); command: duplicate;
-            enabled: EditUi.kind == EditKind.clip || EditUi.kind == EditKind.text || EditUi.kind == EditKind.layer;
-        }
-        Command {
-            icon: Icons.left; command: nudge-left;
-            label: EditUi.kind == EditKind.moment ? @tr("Play moment earlier in the hook") : @tr("Move clip earlier");
-            enabled: EditUi.kind == EditKind.clip || EditUi.kind == EditKind.moment;
-        }
-        Command {
-            icon: Icons.right; command: nudge-right;
-            label: EditUi.kind == EditKind.moment ? @tr("Play moment later in the hook") : @tr("Move clip later");
-            enabled: EditUi.kind == EditKind.clip || EditUi.kind == EditKind.moment;
-        }
-        Command { icon: Icons.text; text: @tr("Text"); label: @tr("Add text"); command: add-text; enabled: EditUi.total > 0; }
-        ToolButton {
-            icon: Icons.layers;
-            text: @tr("On top");
-            label: @tr("Put a video, picture or GIF on top of the video");
-            enabled: EditUi.total > 0;
-            clicked => { EditUi.add-layers(); }
-        }
-        ToolButton { icon: Icons.music; text: @tr("Music"); label: @tr("Choose music"); clicked => { EditUi.add-music(); } }
-        // The hook is made in its row under the video; this plays it.
-        ToolButton {
-            icon: EditUi.hook.count > 0 ? Icons.play : Icons.hook;
-            text: EditUi.hook.count > 0 ? @tr("Hook {} s", round(EditUi.hook.length * 10) / 10) : @tr("Hook");
-            label: EditUi.hook.count > 0 ? @tr("Play the hook, {}, then the video", EditUi.hook.summary)
-                : @tr("Hook: drag under the best moments, then drag them to the start of the Hook row");
-            tone: EditUi.hook.long ? Theme.warning : Theme.hook;
-            enabled: EditUi.total > 0;
-            clicked => { EditUi.do(EditCommand.play-hook); }
-        }
-        Rectangle { horizontal-stretch: 1; }
-        ToolButton {
-            icon: Icons.zoom-out;
-            label: @tr("Zoom timeline out");
-            enabled: EditUi.zoom > 1;
-            clicked => { EditUi.set-zoom(EditUi.zoom / 1.5); }
-        }
-        ToolButton {
-            icon: Icons.zoom-in;
-            label: @tr("Zoom timeline in");
-            enabled: EditUi.total > 0 && EditUi.zoom < 24;
-            clicked => { EditUi.set-zoom(EditUi.zoom * 1.5); }
+        if EditUi.inspector-open: EditInspector {
+            width: Metrics.ample ? 252px : 222px;
         }
     }
 
-    EditTimeline {
+    Divider {
+        current: root.timeline-height;
+        least: root.least;
+        // The panels above keep their room.
+        most: root.height - root.padding-top - root.padding-bottom - 44px - 220px - 10px - 44px;
+        resized => { root.focus-keys(); }
+    }
+
+    EditToolbar {
+        cache-rendering-hint: true;
+        roomy: Metrics.ample;
+        focus-keys => { root.focus-keys(); }
+    }
+    Rectangle { height: 6px; }
+
+    timeline := EditTimeline {
+        height: root.timeline-height;
+        narrow: !Metrics.wide;
         focus-keys => { root.focus-keys(); }
     }
 }

@@ -1,4 +1,4 @@
-//! The whole application with an online video: its preview, clips of it, 9:16
+//! The whole application with an online video: its preview, clips of it, Vertical
 //! and downloads. The site is a folder on this computer.
 #![cfg(target_os = "linux")]
 
@@ -13,8 +13,11 @@ use std::time::Duration;
 use cliptera::app::state::{AppMode, DownloadState, RemoteStatus, RenderState};
 use cliptera::app::{Action, AppState};
 use cliptera::domain::{PlaybackStatus, ThemeMode};
+use cliptera::ui::UiState;
 use i_slint_backend_testing::{AccessibleRole, ElementQuery};
 use rig::{facts, video, Rig};
+use slint::platform::{PointerEventButton, WindowEvent};
+use slint::ComponentHandle;
 
 /// A video's only track, in the shape of an Instagram post's manifest when
 /// Instagram sends the post without its sound: picture, and no sound track.
@@ -56,6 +59,62 @@ fn has_sound(path: &Path) -> bool {
     !String::from_utf8_lossy(&output.stdout).trim().is_empty()
 }
 
+/// The Clip Range of an online video that plays: the picture under the
+/// pointer, the preview following a drag, and no old picture after it.
+fn look_along(rig: &Rig) {
+    let end = rig.middle(&rig.find("Clip end", AccessibleRole::Slider));
+    let start = rig.middle(&rig.find("Clip start", AccessibleRole::Slider));
+    let between = |t: f32| slint::LogicalPosition::new(start.x + (end.x - start.x) * t, start.y);
+    let ui = rig.app.window().global::<UiState>();
+    let chosen = rig.app.with_state(|s| s.selection);
+
+    rig.event(WindowEvent::PointerMoved {
+        position: between(0.5),
+    });
+    rig.wait("the picture under the pointer", |s| {
+        s.look.active && s.look.picture.is_some()
+    });
+    assert!(ui.get_look_known());
+    assert_eq!(rig.app.with_state(|s| s.selection), chosen);
+    rig.wait("it to play on", |s| {
+        s.playback.status == PlaybackStatus::Playing
+    });
+
+    // The mark is dragged: the preview goes along, though the video plays.
+    let button = PointerEventButton::Left;
+    rig.event(WindowEvent::PointerPressed {
+        position: between(0.5),
+        button,
+    });
+    for t in [0.55, 0.6, 0.65, 0.7] {
+        rig.event(WindowEvent::PointerMoved {
+            position: between(t),
+        });
+        rig.pump(Duration::from_millis(60));
+    }
+    rig.wait("the preview to follow", |s| s.look.preview.is_some());
+    assert_eq!(ui.get_video_frame().size().width, 320);
+    rig.event(WindowEvent::PointerReleased {
+        position: between(0.7),
+        button,
+    });
+    // At once, before the player is there.
+    let there = rig.app.with_state(|s| s.playback.position).as_secs_f64();
+    assert!((there - 28.0).abs() < 0.2, "{there}");
+    rig.wait("the player's picture", |s| {
+        s.look.going_to.is_none() && s.look.preview.is_none()
+    });
+    assert!(ui.get_video_frame().size().width > 320);
+    rig.wait("it to play on from there", |s| {
+        let now = s.playback.position.as_secs_f64();
+        assert!(now > 27.8, "the mark went back to {now}");
+        s.playback.status == PlaybackStatus::Playing && now > there + 0.3
+    });
+    assert_eq!(rig.app.with_state(|s| s.selection), chosen);
+    rig.event(WindowEvent::PointerExited);
+    assert!(rig.app.with_state(|s| !s.look.active));
+}
+
 #[test]
 #[cfg_attr(
     not(debug_assertions),
@@ -81,10 +140,10 @@ fn an_online_video_is_clipped_made_vertical_and_downloaded() {
     rig.resize(968.0, 1050.0);
 
     // Pasted without a site in front of it, and with one that isn't there.
-    rig.fill("Source URL", "not a link");
-    assert!(!rig.enabled("Validate"));
+    rig.fill("Video link", "not a link");
+    assert!(!rig.enabled("Open link"));
     let missing = format!("{}/watch/nothing.mp4\n", server.address);
-    rig.fill("Source URL", &missing);
+    rig.fill("Video link", &missing);
     rig.wait("the answer", |s| s.preview_error.is_some());
     rig.shot("vod-missing");
     // Once it is there, trying again is enough.
@@ -97,7 +156,7 @@ fn an_online_video_is_clipped_made_vertical_and_downloaded() {
     rig.errors();
 
     rig.fill(
-        "Source URL",
+        "Video link",
         &format!("{}/watch/ranked_night.mp4\n", server.address),
     );
     rig.wait("the video", |s| matches!(s.remote, RemoteStatus::Ready(_)));
@@ -113,9 +172,10 @@ fn an_online_video_is_clipped_made_vertical_and_downloaded() {
         s.playback.status == PlaybackStatus::Playing && s.playback.position.as_secs_f64() > 0.5
     });
     rig.shot("vod-clip");
+    look_along(&rig);
 
     rig.choose(13.5, 17.0);
-    rig.click("Start Clip");
+    rig.click("Save clip");
     // On a page that shows something else it plays on, heard but not seen,
     // and is still playing, further on, when its page is back.
     rig.tab("Edit");
@@ -138,11 +198,11 @@ fn an_online_video_is_clipped_made_vertical_and_downloaded() {
     assert_eq!(facts(&output).1, "60/1", "the frame rate is kept");
     rig.shot("vod-clipped");
 
-    // The same part in 9:16, opened there: each page has its own.
-    rig.tab("9:16");
+    // The same part on Vertical, opened there: each page has its own.
+    rig.tab("Vertical");
     assert!(rig.app.with_state(|s| s.active_source().is_none()));
     rig.fill(
-        "Source URL",
+        "Video link",
         &format!("{}/watch/ranked_night.mp4\n", server.address),
     );
     rig.wait("its length", |s| {
@@ -152,7 +212,7 @@ fn an_online_video_is_clipped_made_vertical_and_downloaded() {
     rig.choose(13.5, 17.0);
     rig.pump(Duration::from_millis(400));
     rig.shot("vod-vertical");
-    rig.click("Save 9:16 Clip");
+    rig.click("Save vertical clip");
     rig.pump(Duration::from_millis(400));
     rig.shot("vod-vertical-saving");
     rig.click("Cancel export");
@@ -160,8 +220,8 @@ fn an_online_video_is_clipped_made_vertical_and_downloaded() {
         rig.app.with_state(|s| s.render_state.clone()),
         RenderState::Cancelled
     );
-    rig.click("Save 9:16 Clip");
-    rig.wait("the 9:16 clip", rendered);
+    rig.click("Save vertical clip");
+    rig.wait("the vertical clip", rendered);
     let state = rig.app.with_state(|s| s.render_state.clone());
     let RenderState::Finished { output } = state else {
         panic!("{state:?}")
@@ -323,7 +383,7 @@ fn an_online_video_is_clipped_made_vertical_and_downloaded() {
     assert!(shown("Saved, but the site sends this video without sound"));
     rig.shot("vod-silent-saved");
     rig.tab("Clip");
-    rig.fill("Source URL", &format!("{reel}\n"));
+    rig.fill("Video link", &format!("{reel}\n"));
     rig.wait("the video", |s| {
         matches!(&s.remote, RemoteStatus::Ready(source) if source.metadata.sound == Some(false))
     });
@@ -337,7 +397,7 @@ fn an_online_video_is_clipped_made_vertical_and_downloaded() {
     rig.app.dispatch(Action::SetVertical(false));
     rig.tab("Clip");
     rig.fill(
-        "Source URL",
+        "Video link",
         &format!("{}/watch/broken.mp4\n", server.address),
     );
     rig.wait("the answer", |s| {

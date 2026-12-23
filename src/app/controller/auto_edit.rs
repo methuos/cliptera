@@ -1,4 +1,4 @@
-//! Convey: cut the quiet parts of the open local video, or cut it by time,
+//! Cuts & Subtitles: cut the quiet parts of the open local video, or cut it by time,
 //! and subtitle it: a song with its lyrics, or what is said.
 
 use super::*;
@@ -55,7 +55,7 @@ impl AppController {
     /// longer applies. One that is still being cut goes on.
     pub(super) fn forget_auto_result(&mut self) {
         let auto = &mut self.state.auto;
-        // Another page's video is not Convey's.
+        // Another page's video is not this page's.
         if auto.task.is_none() && self.state.source_page == AppMode::Auto {
             auto.status.clear();
             auto.failed = false;
@@ -69,14 +69,14 @@ impl AppController {
 
     fn auto_error(&mut self, message: impl Into<String>) -> Update {
         let message = message.into();
-        tracing::warn!("Convey: {message}");
+        tracing::warn!("Cuts & Subtitles: {message}");
         self.state.auto.status = message;
         self.state.auto.failed = true;
         Update::Auto
     }
 
     fn begin(&mut self, task: AutoTask, status: &str) -> Update {
-        tracing::info!("Convey: {status}");
+        tracing::info!("Cuts & Subtitles: {status}");
         self.state.auto.task = Some(task);
         self.state.auto.source = match task {
             AutoTask::Editing | AutoTask::Writing => {
@@ -106,7 +106,7 @@ impl AppController {
         let settings = self.state.settings.auto_edit;
         let by_time = settings.cut == CutMode::ByTime;
         if !media.has_video() {
-            return self.auto_error("Convey needs a video");
+            return self.auto_error("This file has no picture to cut");
         }
         if !media.has_audio() && !(by_time && !settings.wants_subtitles()) {
             return self.auto_error("Pauses and subtitles need a video with sound");
@@ -126,7 +126,7 @@ impl AppController {
         let real = !sung.text.is_empty();
         if real && settings.wants_subtitles() {
             let words = sung.text.split_whitespace().count();
-            tracing::info!("Convey: the subtitles show the {words} words of the lyrics");
+            tracing::info!("Cuts & Subtitles: the subtitles show the {words} words of the lyrics");
         }
         let subtitles = if !settings.wants_subtitles() {
             Subtitles::Off
@@ -286,7 +286,7 @@ impl AppController {
                 let pairs = kept.transcript.words.len() * text.split_whitespace().count();
                 if pairs > LIVE_PAIRS {
                     kept.paste_note =
-                        Some("A long text: it is timed when the video is cut.".into());
+                        vec!["A long text: it is timed when the video is cut.".into()];
                 } else {
                     show_text(kept, &text, artist.as_deref());
                 }
@@ -315,7 +315,7 @@ impl AppController {
             AutoTask::Installing => "Cancelled. What was downloaded is kept for the next time.",
         }
         .into();
-        tracing::warn!("Convey cancelled");
+        tracing::warn!("Cuts & Subtitles cancelled");
         Update::Auto
     }
 
@@ -380,13 +380,13 @@ impl AppController {
         auto.task = None;
         auto.progress = None;
         if auto.failed {
-            tracing::error!("Convey: {}", auto.status);
+            tracing::error!("Cuts & Subtitles: {}", auto.status);
             let status = auto.status.clone();
             if self.state.mode != AppMode::Auto {
-                self.problem("Convey didn't finish", &status);
+                self.problem("Cuts & Subtitles didn't finish", &status);
             }
         } else {
-            tracing::info!("Convey: {}", auto.status);
+            tracing::info!("Cuts & Subtitles: {}", auto.status);
         }
         self.auto_edit.finish();
         self.refresh_speech();
@@ -397,7 +397,6 @@ impl AppController {
     }
 }
 
-/// Whole seconds, at least one: `90`, `1:30`, `1:00:00`.
 fn count(n: usize, one: &str, many: &str) -> String {
     match n {
         1 => format!("1 {one}"),
@@ -427,19 +426,21 @@ fn show_text(kept: &mut KeptTranscript, text: &str, artist: Option<&str>) {
     kept.matched_text = (!text.trim().is_empty()).then(|| text.to_owned());
     if sung.text.is_empty() {
         kept.lines = heard;
-        kept.paste_note = kept.matched_text.as_ref().map(|_| {
+        let note = kept.matched_text.as_ref().map(|_| {
             "Nothing in it is sung: it only has what a lyrics page adds, so the subtitles show what was heard."
                 .to_owned()
         });
+        kept.paste_note = note.into_iter().collect();
         return;
     }
     let real = correction::timed(&correction::words(&heard), &sung.text, kept.span);
     kept.lines = correction::lines(&real.words);
     kept.before_paste = Some(heard);
-    kept.paste_note = Some(describe_timed(&real, &sung.left_out));
+    kept.paste_note = describe_timed(&real, &sung.left_out);
 }
 
-fn describe_timed(real: &correction::Timed, left_out: &[String]) -> String {
+/// How the words were timed, a sentence each.
+fn describe_timed(real: &correction::Timed, left_out: &[String]) -> Vec<String> {
     let all = real.words.len();
     let mut said = vec![format!(
         "The subtitles show your {}, timed by the voice.",
@@ -469,9 +470,10 @@ fn describe_timed(real: &correction::Timed, left_out: &[String]) -> String {
         ));
     }
     said.push("Empty the box to show what was heard instead.".into());
-    said.join(" ")
+    said
 }
 
+/// Whole seconds, at least one: `90`, `1:30`, `1:00:00`.
 fn part_seconds(text: &str) -> Option<u32> {
     let seconds = text.trim().parse::<Timecode>().ok()?.as_secs_f64();
     (seconds >= 1.0 && seconds.fract() == 0.0 && seconds <= 86_400.0).then_some(seconds as u32)

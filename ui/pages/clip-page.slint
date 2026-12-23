@@ -20,8 +20,8 @@ export component ClipPage inherits VerticalLayout {
     SourceHeader {
         vertical-stretch: 0;
         cache-rendering-hint: true;
-        title: @tr("Create New Clip");
-        subtitle: @tr("Watch the source while you mark and create clips — local files, VODs and live streams.");
+        title: @tr("Clip");
+        subtitle: @tr("Save any part of a file, an online video or a live stream.");
     }
     // The file's name sits beside the picture, which takes the height.
     card := ClipCard {
@@ -32,7 +32,6 @@ export component ClipPage inherits VerticalLayout {
     // A live stream's is all of it so far; its end also by so many minutes.
     ClipRange {
         vertical-stretch: 0;
-        cache-rendering-hint: true;
         focus-keys => { root.focus-keys(); }
     }
     if UiState.timeline.live: LiveClipBox {

@@ -1,4 +1,4 @@
-//! Convey with real subtitles, through the whole application: the page,
+//! Cuts & Subtitles with real subtitles, through the whole application: the page,
 //! its progress, cancelling, and the transcript that is kept for the next run.
 //!
 //! Needs speech recognition that is set up (it is never downloaded here) and a
@@ -30,7 +30,7 @@ fn subtitles_are_written_shown_and_kept_for_the_next_run() {
     let Some(rig) = Rig::new(None, |_, _| {}) else {
         return;
     };
-    rig.tab("Convey");
+    rig.tab("Cuts & Subtitles");
     rig.app.dispatch(Action::OpenMedia(source.clone()));
     rig.wait("the video", |s| s.loaded_media().is_some());
     rig.app

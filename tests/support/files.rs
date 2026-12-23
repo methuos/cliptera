@@ -8,8 +8,36 @@ use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::Arc;
 use std::time::Duration;
 
+/// Whether the files are refused, as YouTube sometimes does with links it gave
+/// itself. Their pages aren't.
+#[derive(Default)]
+pub struct Refusal {
+    on: AtomicBool,
+    until_looked_up: AtomicBool,
+}
+
+impl Refusal {
+    pub fn set(&self, on: bool) {
+        self.until_looked_up.store(false, Ordering::SeqCst);
+        self.on.store(on, Ordering::SeqCst);
+    }
+
+    /// From now on, until a page is asked for: the links it has are good.
+    pub fn until_looked_up_again(&self) {
+        self.until_looked_up.store(true, Ordering::SeqCst);
+        self.on.store(true, Ordering::SeqCst);
+    }
+
+    fn looked_up(&self) {
+        if self.until_looked_up.swap(false, Ordering::SeqCst) {
+            self.on.store(false, Ordering::SeqCst);
+        }
+    }
+}
+
 pub struct FileServer {
     pub address: String,
+    pub refuse: Arc<Refusal>,
     stop: Arc<AtomicBool>,
     thread: Option<std::thread::JoinHandle<()>>,
 }
@@ -22,6 +50,8 @@ impl FileServer {
         listener.set_nonblocking(true).unwrap();
         let stop = Arc::new(AtomicBool::new(false));
         let (quit, dir) = (stop.clone(), dir.to_path_buf());
+        let refuse = Arc::new(Refusal::default());
+        let refused = refuse.clone();
         let thread = std::thread::spawn(move || {
             while !quit.load(Ordering::Relaxed) {
                 let Ok((stream, _)) = listener.accept() else {
@@ -33,14 +63,15 @@ impl FileServer {
                 if stream.set_nonblocking(false).is_err() {
                     continue;
                 }
-                let (dir, quit) = (dir.clone(), quit.clone());
+                let (dir, quit, refused) = (dir.clone(), quit.clone(), refused.clone());
                 std::thread::spawn(move || {
-                    let _ = serve(stream, &dir, slow, &quit);
+                    let _ = serve(stream, &dir, slow, &quit, &refused);
                 });
             }
         });
         Self {
             address,
+            refuse,
             stop,
             thread: Some(thread),
         }
@@ -61,6 +92,7 @@ fn serve(
     dir: &Path,
     slow: Option<usize>,
     quit: &AtomicBool,
+    refusal: &Refusal,
 ) -> std::io::Result<()> {
     stream.set_read_timeout(Some(Duration::from_secs(5)))?;
     stream.set_write_timeout(Some(Duration::from_secs(60)))?;
@@ -79,6 +111,7 @@ fn serve(
     let path = path.split('?').next().unwrap_or(path);
     // `/watch/<file>` is a page with the file in it.
     if let Some(file) = path.strip_prefix("watch/") {
+        refusal.looked_up();
         let page = format!(
             "<html><head><title>Preview fixture</title></head>\
              <body><video src=\"/{file}\" controls></video></body></html>"
@@ -93,6 +126,12 @@ fn serve(
             stream.write_all(page.as_bytes())?;
         }
         return Ok(());
+    }
+    if refusal.on.load(Ordering::SeqCst) {
+        return write!(
+            stream,
+            "HTTP/1.1 403 Forbidden\r\nContent-Length: 0\r\nConnection: close\r\n\r\n"
+        );
     }
     let Ok(bytes) = std::fs::read(dir.join(path)) else {
         return write!(

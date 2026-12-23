@@ -26,8 +26,8 @@ pub enum RenderMode {
 impl RenderMode {
     pub fn label(self) -> &'static str {
         match self {
-            RenderMode::StreamCopy => "Fast Copy",
-            RenderMode::Accurate => "Accurate Encode",
+            RenderMode::StreamCopy => "Fast copy",
+            RenderMode::Accurate => "Accurate",
             RenderMode::Auto => "Auto",
         }
     }
@@ -65,17 +65,20 @@ impl Clip {
 /// Container extensions accepted for an output file name.
 pub const OUTPUT_EXTENSIONS: &[&str] = &["mp4", "mkv", "mov", "webm"];
 
-const MAX_OUTPUT_NAME_LEN: usize = 200;
+/// Most drives allow 255 bytes, which is far fewer letters of some scripts.
+/// The rest is for an extension and a number added to it.
+const MAX_OUTPUT_NAME_BYTES: usize = 240;
 
+/// Why a name can't be used, as the window shows it.
 #[derive(Debug, Clone, PartialEq, Eq, Error)]
 pub enum OutputNameError {
-    #[error("the name can't contain \"{0}\"")]
+    #[error("The name can't contain \"{0}\"")]
     InvalidCharacter(char),
     #[error("\"{0}\" isn't a usable file name")]
     Reserved(String),
-    #[error("the name is longer than {MAX_OUTPUT_NAME_LEN} characters")]
+    #[error("The name is too long")]
     TooLong,
-    #[error("unsupported extension \".{0}\" (use mp4, mkv, mov or webm)")]
+    #[error("Unsupported extension \".{0}\" (use mp4, mkv, mov or webm)")]
     UnsupportedExtension(String),
 }
 
@@ -87,7 +90,7 @@ pub fn validate_output_name(name: &str) -> Result<(), OutputNameError> {
     if name.is_empty() {
         return Ok(());
     }
-    if name.chars().count() > MAX_OUTPUT_NAME_LEN {
+    if name.len() > MAX_OUTPUT_NAME_BYTES {
         return Err(OutputNameError::TooLong);
     }
     if let Some(bad) = name.chars().find(|c| {
@@ -95,7 +98,7 @@ pub fn validate_output_name(name: &str) -> Result<(), OutputNameError> {
     }) {
         return Err(OutputNameError::InvalidCharacter(bad));
     }
-    if matches!(name, "." | "..") || name.ends_with('.') {
+    if matches!(name, "." | "..") || name.ends_with('.') || is_device(name) {
         return Err(OutputNameError::Reserved(name.to_owned()));
     }
     if let Some((_, ext)) = name.rsplit_once('.') {
@@ -109,6 +112,17 @@ pub fn validate_output_name(name: &str) -> Result<(), OutputNameError> {
         }
     }
     Ok(())
+}
+
+/// Whether Windows takes `name` for one of its devices, whatever extension it
+/// has: `con.mp4` can be neither made nor copied there.
+fn is_device(name: &str) -> bool {
+    let stem = name.split('.').next().unwrap_or_default().trim_end();
+    let stem = stem.to_ascii_lowercase();
+    match stem.strip_prefix("com").or(stem.strip_prefix("lpt")) {
+        Some(port) => matches!(port.as_bytes(), [b'1'..=b'9']),
+        None => matches!(stem.as_str(), "con" | "prn" | "aux" | "nul"),
+    }
 }
 
 /// `name` with an extension FFmpeg can write. A dot inside a name, as in
@@ -346,10 +360,20 @@ mod tests {
             validate_output_name("clip.avi"),
             Err(OutputNameError::UnsupportedExtension("avi".into()))
         );
-        assert_eq!(
-            validate_output_name(&"x".repeat(201)),
-            Err(OutputNameError::TooLong)
-        );
+        for long in ["x".repeat(241), "ي".repeat(121)] {
+            assert_eq!(validate_output_name(&long), Err(OutputNameError::TooLong));
+        }
+        assert_eq!(validate_output_name(&"ي".repeat(120)), Ok(()));
+        // What Windows keeps for its devices.
+        for device in ["con", "NUL.mp4", "Com1.mkv", "lpt9.a.mp4", "aux .mp4"] {
+            assert_eq!(
+                validate_output_name(device),
+                Err(OutputNameError::Reserved(device.into()))
+            );
+        }
+        for name in ["console.mp4", "com.mp4", "com10", "auxiliary", "my con.mp4"] {
+            assert_eq!(validate_output_name(name), Ok(()), "{name}");
+        }
     }
 
     #[test]

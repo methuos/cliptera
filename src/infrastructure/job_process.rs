@@ -1,8 +1,8 @@
 //! Bounded diagnostics, real progress and graceful FFmpeg stop.
-use super::process::{ProcessGroup, ProcessSpec};
+use super::process::{Lines, ProcessGroup, ProcessSpec};
 use crate::services::operation::OperationControl;
 use std::{collections::VecDeque, process::Stdio, time::Duration};
-use tokio::io::{AsyncBufReadExt, AsyncWriteExt, BufReader};
+use tokio::io::AsyncWriteExt;
 
 pub async fn run(
     spec: &ProcessSpec,
@@ -31,9 +31,9 @@ pub async fn run(
     let mut stop = control.stop.clone();
     let collect = async {
         let stdout_task = async {
-            let mut lines = BufReader::new(stdout).lines();
+            let mut lines = Lines::of(stdout);
             let mut output = VecDeque::new();
-            while let Some(line) = lines.next_line().await.map_err(|e| e.to_string())? {
+            while let Some(line) = lines.next().await.map_err(|e| e.to_string())? {
                 if let Some((text, percent)) = download_progress(&line) {
                     control.report(text, percent);
                 } else if let Some(micros) = line
@@ -59,9 +59,9 @@ pub async fn run(
             Ok::<_, String>(output.into_iter().collect::<Vec<_>>())
         };
         let stderr_task = async {
-            let mut lines = BufReader::new(stderr).lines();
+            let mut lines = Lines::of(stderr);
             let mut errors = VecDeque::new();
-            while let Some(line) = lines.next_line().await.map_err(|e| e.to_string())? {
+            while let Some(line) = lines.next().await.map_err(|e| e.to_string())? {
                 // With --print, yt-dlp reports progress on stderr.
                 if let Some((text, percent)) = download_progress(&line) {
                     control.report(text, percent);

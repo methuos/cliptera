@@ -6,7 +6,9 @@
 
 use std::path::PathBuf;
 
+use super::director::DirectorAction;
 use super::editor::EditAction;
+use super::project::ProjectAction;
 use crate::domain::{
     Arrangement, AutoEditSettings, EditSettings, Place, RenderMode, StudioBox, StudioCrop,
     StudioSettings, SubtitleSettings, ThemeMode, Timecode, VideoQuality,
@@ -47,9 +49,10 @@ pub enum Action {
     OpenDroppedFiles(Vec<PathBuf>),
     /// Background work reported a result.
     Service(ServiceEvent),
-    /// Switch between Clip / Download / Record / 9:16 / Convey / Edit.
+    /// Switch between Clip / Download / Record / Vertical / Cuts & Subtitles /
+    /// Speaker View / Edit.
     SetMode(AppMode),
-    /// The Source URL text changed. Detection is offline and immediate.
+    /// The text of the link field changed. Detection is offline and immediate.
     UrlEdited(String),
     /// Inspect the URL currently in the field with yt-dlp.
     ValidateUrl,
@@ -88,17 +91,25 @@ pub enum Action {
         which: StudioBox,
         place: Place,
     },
+    /// Only the person in webcam `cam` is shown, without their background.
+    SetStudioCutOut {
+        cam: usize,
+        on: bool,
+    },
+    /// The watched video's picture, to see its webcams without their
+    /// background.
+    LookAtPeople(crate::services::cutout::Picture),
     AddStudioCam,
     RemoveStudioCam(usize),
     /// Lays the 9:16 frame out in a ready-made way.
     ArrangeStudio(Arrangement),
     /// The watched video's width over its height, from its pictures.
     SetStudioSourceAspect(f32),
-    /// Settings → 9:16.
+    /// Settings → Vertical.
     SetStudioSettings(StudioSettings),
     /// Settings → Edit.
     SetEditSettings(EditSettings),
-    /// Settings → Convey.
+    /// Settings → Cuts & Subtitles.
     SetSubtitleSettings(SubtitleSettings),
     /// The next longer (`true`) or shorter Studio range.
     StepStudioRange(bool),
@@ -124,6 +135,14 @@ pub enum Action {
     /// Set from a track click or handle drag; a fraction (0..1) of the
     /// active source's duration.
     SeekFraction(f32),
+    /// The pointer is over the Clip Range at this fraction of it, or drags
+    /// its mark or a handle there: a picture of the place is shown.
+    LookAt {
+        fraction: f32,
+        dragging: bool,
+    },
+    /// The pointer left the Clip Range.
+    LookAway,
     /// Handle drag; a fraction (0..1) of the active source's duration.
     SetSelectionStartFraction(f32),
     SetSelectionEndFraction(f32),
@@ -180,6 +199,9 @@ pub enum Action {
     CancelAutoEdit,
     InstallSpeech,
     Edit(EditAction),
+    /// The project Edit's work is saved in.
+    Project(ProjectAction),
+    Director(DirectorAction),
     DismissNotice,
     /// Shows a saved file in the file manager.
     ShowInFolder(PathBuf),
@@ -221,16 +243,22 @@ pub enum Update {
     Mode,
     OutputName,
     Playback,
+    /// Only the picture of where the user looks on the Clip Range.
+    Look,
     /// The clip range selection changed.
     Selection,
     /// The active render changed.
     Render,
-    /// Convey state.
+    /// Cuts & Subtitles state.
     Auto,
     /// Edit: anything but the playhead.
     Edit,
     /// Edit: the playhead or export progress.
     EditPosition,
+    /// Speaker View: anything but the playhead.
+    Director,
+    /// Speaker View: the playhead or how much is rendered.
+    DirectorPosition,
     Notice,
     /// Where an update of Cliptera stands.
     AppUpdate,

@@ -20,7 +20,8 @@ is ready at once.
 Windows ARM64 and 32-bit targets do not yet have automatic provisioning.
 Native GUI/system library requirements still apply. The cross-platform CI
 workflow builds each native application, provisions an empty tools folder,
-runs real media/player tests, and checks reuse without network access. See
+runs real media/player tests, checks reuse without network access, updates an
+older yt-dlp and finishes updates that were cut off. See
 its result for the commit you are using; code coverage is not desktop QA.
 
 ## Sources and integrity
@@ -59,6 +60,18 @@ Package/archive license files are retained in the installed runtime.
   libmpv, about 90 and 30 MB, come out nearly every day: the one installed
   is kept for 30 days before a newer one is looked for, and downloaded only
   if it differs. `--update-tools` looks for everything at once.
+- What is new is downloaded completely before anything installed is touched.
+  Then it is put in place, which takes seconds, and every tool is run. A file
+  `unfinished-update` marks the folder meanwhile. If the computer is switched off
+  in those seconds, the next start finds the mark and runs the tools: if they
+  work, Cliptera opens at once and installs them anew when it closes; if not, it
+  installs them anew first and shows that it does. Where that can't be done, as
+  without internet, tools that still load are used, and it is tried again each
+  time Cliptera closes.
+- After an update, downloaded packages older than a week are deleted: the
+  installed tools don't need them. Until then a setup that was cancelled goes on
+  with them.
+- **Settings → About** says when the tools were last found to be the newest.
 - Cliptera opened while that update runs can't start with the tools until it
   ends: it shows its loading screen at once, saying the media tools are being
   updated, and opens as soon as they are ready.
@@ -75,6 +88,13 @@ Package/archive license files are retained in the installed runtime.
   managed runtime, normal application startup tries existing system tools and
   reports the problem; explicit setup commands fail with an error.
 - Existing custom executable paths in settings continue to take precedence.
+- On Windows, some programs know only file names with the letters of the system's
+  code page, which leaves out those of a user named أحمد. In a folder like that,
+  as in one of a user named José, the package manager can't read back what it
+  wrote. Cliptera then uses a copy of it, `micromamba-utf8.exe`, whose manifest
+  tells Windows that its file names are UTF-8 (Windows 10 version 1903 or newer).
+  conda-forge's `yt-dlp.exe` is not used at all: yt-dlp is started through the
+  Python it comes with.
 
 To install/check tools without opening the UI:
 
@@ -90,7 +110,7 @@ cliptera --update-tools
 
 ## Speech recognition for subtitles
 
-Convey's subtitles are not part of this setup: they are installed only when the
+The subtitles of Cuts & Subtitles are not part of this setup: they are installed only when the
 user presses **Set up subtitles**, into `tools/speech/`. On x86_64 with an
 NVIDIA driver 525 or newer and a card of 3 GB or more (Maxwell or newer on Linux;
 Pascal or newer on Windows, which is what that build is made for), that is
@@ -105,8 +125,32 @@ A short test on the card follows. If the card can't be used for good, the setup
 says so once (`speech/without-card`, until another driver comes) and installs
 the portable build for processors with the small model instead (`speech/env`).
 
+## Taking a webcam's background away
+
+**Remove background** on Vertical and in Edit is not part of this setup either: the first use
+installs it into `tools/cutout/`, about 100 MB. ONNX Runtime 1.32.0 for processors
+comes from conda-forge (`onnxruntime-cpp=1.32.0`) into `cutout/env`. Three models
+come from commits pinned on Hugging Face and a GitHub release, each file checked
+against its SHA-256: Robust Video Matting's MobileNetV3 (GPL-3.0) sees people,
+EdgeTAM (Apache-2.0) sees the shape of anything, and Cutie (MIT) follows the
+streamer found with them from picture to picture. Cliptera loads the library
+itself when someone is first looked for, not when it starts.
+
+## Speaker View's models
+
+Speaker View isn't part of this setup either: **Install now** on its page gets eleven
+files, about 37 MB, into `tools/director/`, each from a pinned commit and checked
+against its SHA-256. The folder's `MODELS.txt` names the source, licence and checksum
+of each. ONNX Runtime is the one of **Remove background**, in `cutout/env`; whichever is
+used first downloads it. See [models and licences](speaker-view.md#models-and-licences).
+
+## Where the tools are
+
 Tools are stored under the per-user Cliptera data folder in `tools/`.
 `CLIPTERA_TOOLS_DIR` selects a different private runtime location, useful in CI.
 For distribution packages or troubleshooting, `CLIPTERA_SYSTEM_TOOLS=1`
 disables automatic provisioning and uses normal PATH/custom settings instead.
+FFmpeg 8 and mpv 0.37 or newer are recommended then, mpv built with that FFmpeg too:
+older FFmpegs can't seek in the pieces in which Twitch sends past broadcasts, so
+those have no right pictures along the Clip range.
 Do not delete or move a managed environment while Cliptera is running.

@@ -1,0 +1,335 @@
+// What Speaker View shows and the callbacks it raises. Rust
+// (src/ui/bridge/director.rs) writes these from DirectorState; times are
+// seconds of the recording.
+
+import { StudioRectView } from "state.slint";
+
+export enum DirectorCommand {
+    add-video, set-up, cancel-set-up, analyze, cancel-analysis, look-again, reset, undo, redo,
+    play, mute, step-back, step-forward, shot-back, shot-forward, split, join, mark-start, mark-end,
+    whole-range, render, cancel-render, another, clear, one-frame, add-key, remove-key, automatic-frame,
+    next-doubt,
+}
+export enum DirectorChoice {
+    shape, short, rate, quality, rhythm, framing, delay, people, speakers, reframe, smooth, even-sound,
+}
+
+// What a number about the analysis means.
+export enum DirectorLevel { unresolved, low, moderate, high }
+
+export struct DirectorOptions {
+    shape: int,
+    short: int,
+    rate: int,
+    quality: int,
+    rhythm: int,
+    framing: int,
+    delay: int,
+    people: int,
+    speakers: bool,
+    reframe: bool,
+    smooth: bool,
+    even-sound: bool,
+}
+
+export struct DirectorCameraView {
+    id: int,
+    number: int,
+    name: string,
+    detail: string,
+    // How it was lined up with the sound.
+    note: string,
+    // It needs the user.
+    asks: bool,
+    good: bool,
+    master: bool,
+    enabled: bool,
+    silent: bool,
+    sounds: [string],
+    track: int,
+    // When it starts, as typed and shown.
+    start: string,
+    missing: bool,
+}
+
+// One thing it can be sure of, more or less.
+export struct DirectorMeasureView {
+    label: string,
+    level: DirectorLevel,
+    word: string,
+    // For whoever wants to know exactly; and the same from 0 to 1.
+    number: string,
+    value: float,
+    // What it means.
+    about: string,
+}
+
+// A line of a list: what, and how much.
+export struct DirectorFactView {
+    label: string,
+    value: string,
+}
+
+// Somebody heard.
+export struct DirectorSpeakerView {
+    id: int,
+    name: string,
+    placeholder: string,
+    tone: color,
+    // How often and how long they speak.
+    detail: string,
+    voice: DirectorLevel,
+    voice-word: string,
+    match: DirectorLevel,
+    match-word: string,
+    // For how much of what they say their face is known, and why not more.
+    face: string,
+    asks: bool,
+    // The numbers behind the words.
+    numbers: string,
+    // In the selected shot.
+    shown: bool,
+}
+
+// Somebody seen whose face goes with no voice.
+export struct DirectorOnlookerView {
+    id: int,
+    name: string,
+    placeholder: string,
+    tone: color,
+    detail: string,
+    numbers: string,
+    shown: bool,
+}
+
+// A face on the camera's picture; shares of it.
+export struct DirectorFaceView {
+    x: float,
+    y: float,
+    width: float,
+    height: float,
+    label: string,
+    tone: color,
+    speaks: bool,
+    // It is surely this person's.
+    known: bool,
+    // Which of the camera's faces, and whose it is among the speakers: 0 is
+    // nobody's.
+    track: int,
+    owner: int,
+}
+
+export struct DirectorPaneView {
+    place: StudioRectView,
+    crop: StudioRectView,
+}
+
+export struct DirectorTurnView {
+    name: string,
+    start: float,
+    length: float,
+    row: int,
+    tone: color,
+}
+
+export struct DirectorShotView {
+    id: int,
+    start: float,
+    length: float,
+    camera: string,
+    who: string,
+    // One person, 1: several, 2: the whole scene.
+    kind: int,
+    tone: color,
+    picture: image,
+    has-picture: bool,
+    selected: bool,
+    glide: bool,
+    first: bool,
+    by-hand: bool,
+    // The recording itself cuts here.
+    own-cut: bool,
+}
+
+// A stretch in which it isn't sure who should be framed.
+export struct DirectorDoubtView {
+    start: float,
+    length: float,
+}
+
+export struct DirectorKeyView {
+    at: float,
+    glide: float,
+}
+
+// The shot the panel beside the previews is about.
+export struct DirectorShotProps {
+    there: bool,
+    id: int,
+    title: string,
+    reason: string,
+    level: DirectorLevel,
+    word: string,
+    number: string,
+    // Seconds.
+    from: float,
+    length: float,
+    // As typed and shown.
+    start: string,
+    end: string,
+    // Length, speakers, crop and how it begins.
+    facts: [DirectorFactView],
+    // What the user should look at; empty if there is nothing.
+    warning: string,
+    camera: int,
+    whole: bool,
+    glide: bool,
+    can-glide: bool,
+    can-join: bool,
+    // The one after it shows the same, so that they may as well be one.
+    same-next: bool,
+    first: bool,
+    // Its picture was chosen by hand.
+    framed: bool,
+    // One picture that can be moved.
+    one-frame: bool,
+    // The playhead is in it.
+    here: bool,
+    on-key: bool,
+}
+
+export struct DirectorStageView {
+    label: string,
+    // Below 0: going on, nobody knows how far.
+    progress: float,
+    begun: bool,
+}
+
+export global DirectorUi {
+    in property <bool> ready;
+    in property <int> download;
+    in property <string> setup;
+    in property <bool> setting-up;
+    in property <float> setup-progress: -1;
+
+    in property <bool> several;
+    in property <[DirectorCameraView]> cameras;
+    in property <[string]> camera-names;
+    in property <bool> reading;
+    in property <DirectorOptions> options;
+    in property <bool> analyzing;
+    in property <bool> analyzed;
+    in property <bool> stale;
+    in property <[DirectorStageView]> stages;
+    // How many there are of each: speakers, people seen, cameras, shots.
+    in property <[DirectorFactView]> counts;
+    in property <[DirectorSpeakerView]> speakers;
+    in property <[DirectorOnlookerView]> onlookers;
+    // Faces seen too briefly to list, in words.
+    in property <string> brief;
+    in property <[DirectorMeasureView]> measures;
+    // How many speakers' faces are known, and what is uncertain.
+    in property <string> matched;
+    in property <DirectorLevel> matched-level;
+    in property <string> uncertain;
+    in property <[DirectorFactView]> shot-facts;
+    in property <string> restless;
+    // What a face can be said to be: nobody's, or a speaker's.
+    in property <[string]> owners;
+    // What is made, and how.
+    in property <[DirectorFactView]> output;
+
+    in property <bool> edits;
+    in property <bool> by-hand;
+    in property <bool> can-edit;
+    in property <bool> can-undo;
+    in property <bool> can-redo;
+    in property <DirectorShotProps> shot;
+
+    in property <image> frame;
+    in property <bool> has-frame;
+    in property <float> frame-aspect: 1.7778;
+    // Small enough to look blurred when it is enlarged.
+    in property <image> backdrop;
+    in property <float> aspect: 0.5625;
+    in property <bool> blurred;
+    in property <[DirectorPaneView]> panes;
+    in property <[DirectorFaceView]> faces;
+    in property <string> preview-text;
+    // Camera, who is shown and how it came there.
+    in property <string> now-camera;
+    in property <string> now-shown;
+    in property <string> now-speaks;
+    in property <string> now-change;
+    // What of the camera's picture is in the video.
+    in property <string> now-crop;
+
+    in property <float> total;
+    in property <float> position;
+    in property <string> clock-text;
+    in property <string> length-text;
+    in property <bool> playing;
+    in property <bool> muted;
+    in property <int> rows: 1;
+    in property <[DirectorTurnView]> turns;
+    in property <[DirectorShotView]> shots;
+    in property <[DirectorKeyView]> keys;
+    in property <[DirectorDoubtView]> doubts;
+    in property <float> range-start;
+    in property <float> range-end;
+    in property <bool> ranged;
+
+    in property <bool> rendering;
+    in property <float> progress;
+    in property <string> progress-text;
+    in property <string> saved-path;
+    in property <string> saved-name;
+    in property <string> output-name;
+    in property <string> output-placeholder;
+    in property <string> output-note;
+    in property <string> status;
+    in property <bool> failed;
+
+    // Kept while other pages are shown.
+    in-out property <bool> setup-open: true;
+    in-out property <bool> results-open: true;
+    in-out property <int> tab;
+    in-out property <float> zoom: 1;
+    // How much of the previews' width the original has.
+    in-out property <float> split: 0.6;
+    in-out property <bool> others-open;
+    in-out property <bool> measures-open: true;
+    in-out property <bool> shots-open;
+    in-out property <bool> more-open;
+
+    callback do(DirectorCommand);
+    callback choose(DirectorChoice, int);
+    callback set-several(bool);
+    callback remove-camera(int);
+    callback enable-camera(int, bool);
+    callback set-master(int);
+    callback set-track(int, int);
+    callback set-start(int, string);
+    callback name-person(int, string);
+    callback allow-edits(bool);
+    callback set-by-hand(bool);
+    callback seek(float);
+    callback select(int);
+    callback show-person(int);
+    callback show-whole();
+    callback show-camera(int);
+    callback set-glide(int, bool);
+    callback move-start(int, float, bool);
+    // The start (or end) of a shot, typed.
+    callback set-time(int, bool, string);
+    // A face of the picture that is seen, and whose it is.
+    callback give-face(int, int);
+    callback move-frame(StudioRectView, bool);
+    callback name-edited(string);
+    callback open-in-edit();
+    // The part of the timeline that is seen.
+    callback view(float, float);
+    pure callback clock(float) -> string;
+    // What a shot is, for the pointer that rests on it.
+    pure callback about-shot(int) -> string;
+}

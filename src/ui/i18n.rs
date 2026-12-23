@@ -5,7 +5,10 @@
 //! A message made with `format!` is found by its template: `{}` in an
 //! entry's English stands for any text, and `{0}`, `{1}`… in its Arabic for
 //! the first, second… of them, themselves translated when the catalogue has
-//! them. What the catalogue doesn't have is shown as it is.
+//! exactly them. `{0!}` is a message of its own, such as the reason in
+//! "Not saved: {}", and may be one with a template too; without the mark a
+//! name that reads like a message stays as it is. What the catalogue doesn't
+//! have is shown as it is.
 
 use std::cell::{Cell, RefCell};
 use std::collections::HashMap;
@@ -132,18 +135,25 @@ impl Catalogue {
         if let Some(arabic) = self.exact.get(text) {
             return arabic.clone();
         }
+        // How much of a step is done stands after it.
+        if let Some((step, share)) = text.rsplit_once(" — ") {
+            if share
+                .strip_suffix('%')
+                .is_some_and(|n| n.parse::<u32>().is_ok())
+            {
+                return format!("{} — {share}", self.translate(step));
+            }
+        }
         for template in &self.templates {
             if let Some(parts) = matches(&template.pieces, text) {
-                let parts: Vec<String> = parts
-                    .iter()
-                    .map(|part| {
-                        self.exact
-                            .get(*part)
-                            .cloned()
-                            .unwrap_or_else(|| (*part).to_owned())
+                return fill(&template.arabic, |index, message| {
+                    let part = *parts.get(index)?;
+                    // Always shorter than `text`, so this ends.
+                    Some(match message {
+                        true => self.translate(part),
+                        false => self.exact.get(part).map_or(part, String::as_str).to_owned(),
                     })
-                    .collect();
-                return fill(&template.arabic, &parts);
+                });
             }
         }
         text.to_owned()
@@ -172,8 +182,9 @@ fn matches<'a>(pieces: &[String], text: &'a str) -> Option<Vec<&'a str>> {
     Some(parts)
 }
 
-/// The Arabic with `{0}`, `{1}`… or, in order, `{}` filled in.
-fn fill(arabic: &str, parts: &[String]) -> String {
+/// The Arabic with `{0}`, `{1!}`… or, in order, `{}` filled in by `part`,
+/// which is told whether it is a message of its own.
+fn fill(arabic: &str, part: impl Fn(usize, bool) -> Option<String>) -> String {
     let mut out = String::with_capacity(arabic.len() + 16);
     let mut next = 0;
     let mut rest = arabic;
@@ -185,14 +196,18 @@ fn fill(arabic: &str, parts: &[String]) -> String {
             return out;
         };
         let inside = &after[..close];
-        let index = if inside.is_empty() {
+        let (index, message) = match inside.strip_suffix('!') {
+            Some(index) => (index, true),
+            None => (inside, false),
+        };
+        let index = if index.is_empty() {
             next += 1;
             Some(next - 1)
         } else {
-            inside.parse::<usize>().ok()
+            index.parse::<usize>().ok()
         };
-        match index.and_then(|i| parts.get(i)) {
-            Some(part) => out.push_str(part),
+        match index.and_then(|index| part(index, message)) {
+            Some(part) => out.push_str(&part),
             None => out.push_str(&rest[open..open + close + 2]),
         }
         rest = &after[close + 1..];
@@ -275,6 +290,9 @@ msgstr "حُفظ {}"
 msgid "Couldn't write to {}: {}"
 msgstr "تعذّرت الكتابة في {}: {}"
 
+msgid "Not saved: {}"
+msgstr "لم يُحفظ: {!}"
+
 msgid "Untranslated"
 msgstr ""
 "#;
@@ -294,6 +312,18 @@ msgstr ""
             "تعذّرت الكتابة في مقاطعي: Permission denied"
         );
         assert_eq!(catalogue.translate("Saved رحمة.mp4"), "حُفظ رحمة.mp4");
+        // A reason is a message of its own; a name that reads like one isn't.
+        assert_eq!(
+            catalogue.translate("Not saved: Couldn't write to a: Ready"),
+            "لم يُحفظ: تعذّرت الكتابة في a: جاهز"
+        );
+        assert_eq!(
+            catalogue.translate("Saved Saved clip.mp4"),
+            "حُفظ Saved clip.mp4"
+        );
+        // So is the step before its share.
+        assert_eq!(catalogue.translate("Ready — 40%"), "جاهز — 40%");
+        assert_eq!(catalogue.translate("Saved a — b"), "حُفظ a — b");
         // Shown as it is: what the catalogue lacks, or has without Arabic.
         assert_eq!(catalogue.translate("Untranslated"), "Untranslated");
         assert_eq!(catalogue.translate("Saved "), "Saved ");
@@ -324,6 +354,16 @@ msgstr ""
             "صندوق داكن · حروف #FFE52C · Anton، Cairo"
         );
         assert_eq!(translate("Saved clip.mp4"), "حُفظ clip.mp4");
+        // Projects: the names in a message stay in their places.
+        assert_eq!(
+            translate("film.cliptera: the project is damaged"),
+            "film.cliptera: المشروع تالف"
+        );
+        assert_eq!(
+            translate("a.mp4 can't be used for b.mp4: it is too short"),
+            "لا يمكن استخدام a.mp4 بدل b.mp4: إنه أقصر من اللازم"
+        );
+        assert_eq!(translate("12 minutes ago"), "قبل 12 دقيقة");
         // A download its site sent without sound.
         assert_eq!(
             translate("Saved, but Instagram sends this video without sound"),
@@ -356,7 +396,7 @@ msgstr ""
     #[test]
     fn work_in_progress_is_told_in_arabic() {
         set(Language::Arabic);
-        // As Edit's export and Convey write them, percent and time left.
+        // As Edit's export and Cuts & Subtitles write them, percent and time left.
         for (english, arabic) in [
             ("Rendering 45%", "جارٍ الإخراج 45%"),
             ("Finishing", "جارٍ الإنهاء"),
@@ -377,6 +417,52 @@ msgstr ""
             assert_eq!(translate(english), arabic);
         }
         set(Language::English);
+    }
+
+    #[test]
+    fn results_and_reasons_are_in_arabic() {
+        // As they are written, what is inside another message included.
+        let said = [
+            "12 words written. Check them, then press Cut pauses.",
+            "Saved a.mp4 · 3 pauses cut, 0:01:00 → 0:00:50",
+            "Saved a.mp4 · 1 pause cut, 0:01:00 → 0:00:50, no words were heard",
+            "Saved a.mp4 · nothing was quiet enough to cut, no words were heard",
+            "Saved a.mp4 · subtitles added",
+            "Saved a_parts · 12 parts",
+            "The subtitles show your 12 words, timed by the voice.",
+            "Only 3 words were heard just as written, so check the times below.",
+            "Clipping — 42%",
+            "Checking speech recognition — 42%",
+            "Downloading · 3.2 · 00:12 left — 42%",
+            "Downloading · 3.2 · total size unavailable",
+            "Connection lost · 42s captured · reconnecting…",
+            "Nothing to clip yet: not enough cached footage before the playhead",
+            "Recording failed: Cannot save /v/a.mp4: No space left on device (os error 28)",
+            "Nothing was recorded. What was recorded is kept in /v and Cliptera tries again when it starts",
+            "no output file was produced: No such file or directory (os error 2)",
+            "Not a valid link: it contains spaces",
+            "a.mp4 could not be added: it has no video or sound",
+            "Export failed: a.mp4 was deleted",
+            "Saved a.mp4 · Nobody was found in a part cut out, so its background stays there",
+            "3 videos saved",
+            "a.cliptera: its folder is no longer there",
+            "Couldn't update: The download failed: the connection was lost",
+            "Subtitles could not be set up: The download failed: the file arrived damaged",
+            "This file isn't supported: it is a still image, not a video.",
+            "The name can't contain \"/\"",
+            "The name is too long",
+        ];
+        set(Language::Arabic);
+        // Names stay; no other English word is left.
+        let english = |text: &str| {
+            let text = ["a.mp4", "a_parts", "a.cliptera", "/v", "Cliptera"]
+                .iter()
+                .fold(translate(text), |text, name| text.replace(name, ""));
+            text.bytes().any(|b| b.is_ascii_alphabetic())
+        };
+        let left: Vec<&str> = said.into_iter().filter(|text| english(text)).collect();
+        set(Language::English);
+        assert!(left.is_empty(), "not in Arabic: {left:#?}");
     }
 
     #[test]
@@ -403,7 +489,7 @@ msgstr ""
             "downloads",
             "a clip",
             "a live clip",
-            "a video in Convey",
+            "a video in Cuts & Subtitles",
             "subtitles",
             "the subtitle setup",
             "an export",
@@ -466,6 +552,154 @@ msgstr ""
         let english: Vec<&String> = said.iter().filter(|s| translate(s) == **s).collect();
         set(Language::English);
         assert!(english.is_empty(), "not in Arabic: {english:#?}");
+    }
+
+    #[test]
+    fn speaker_view_is_in_arabic() {
+        // Every text on the page.
+        let files = [
+            include_str!("../../ui/pages/director-page.slint"),
+            include_str!("../../ui/components/director-setup.slint"),
+            include_str!("../../ui/components/director-preview.slint"),
+            include_str!("../../ui/components/director-results.slint"),
+            include_str!("../../ui/components/director-timeline.slint"),
+        ];
+        let texts = files.iter().flat_map(|f| f.split("@tr(\"").skip(1));
+        let texts = texts.filter_map(|rest| rest.split('"').next());
+        let mut said: Vec<&str> = texts.filter(|text| !text.is_empty()).collect();
+        assert!(said.len() > 100);
+        // Every text of the results, with a number where one is put in.
+        let results = include_str!("bridge/director_results.rs");
+        let filled = |text: &str| {
+            let mut parts = text.split('{');
+            let first = parts.next().unwrap_or_default().to_owned();
+            parts.fold(first, |all, part| {
+                format!("{all}7{}", part.split_once('}').map_or("", |p| p.1))
+            })
+        };
+        let of_results: Vec<String> = results.split('"').skip(1).step_by(2).map(filled).collect();
+        let word = |text: &&String| {
+            let words = text.split(|c: char| !c.is_ascii_alphabetic());
+            words.into_iter().any(|word| word.len() > 3)
+        };
+        said.extend(of_results.iter().filter(word).map(String::as_str));
+        // What its state says.
+        said.extend([
+            "Speaker A",
+            "Camera 2 · left.mp4",
+            "Shot 3, 0:16.0 – 0:24.0",
+            "Speaker A and Speaker B speak at once",
+            "Speaker A starts to speak",
+            "Speaks 24 times, 12:05.3 · 51% of all speech",
+            "Speaks once, 0:05.3 · 3% of all speech",
+            "Not heard speaking",
+            "seen for 0:12.0",
+            "Face detection 0.91 · tracking 1.00",
+            "Voice separation 0.97 · match 0.57",
+            "Their face is known for 62% of what they say",
+            "12 more faces were seen only for a moment",
+            "Faces known for 2 of 3 speakers",
+            "One uncertain part, 0:12.0",
+            "33 uncertain parts, 0:56.7 in all",
+            "4.8 s",
+            "56 of 57 changes",
+            "Maybe Speaker B",
+            "Confidence: High",
+            "In time, by its sound (93% sure)",
+            "Not sure when it starts (12%): set it yourself",
+            "left.mp4: This video is too short.",
+            "left.mp4: This file has no picture. Speaker View needs a video.",
+            "left.mp4 was moved or deleted",
+            "the video is 3.20 s long and not 4.00 s",
+            "Downloading Speaker View (37 MB)",
+            "the Speaker View setup",
+            "an analysis in Speaker View",
+            "a video in Speaker View",
+        ]);
+        set(Language::Arabic);
+        let english: Vec<&&str> = said.iter().filter(|s| translate(s) == ***s).collect();
+        let half = translate("left.mp4: This video is too short.");
+        set(Language::English);
+        assert!(english.is_empty(), "not in Arabic: {english:#?}");
+        assert!(!half.contains("video"), "{half}");
+    }
+
+    /// The texts between quotes in a Slint file, and whether each is
+    /// translated.
+    fn texts(file: &str) -> Vec<(bool, &str)> {
+        let mut found = Vec::new();
+        for line in file.lines() {
+            // Files' names, and drawings.
+            let line = line.trim_start();
+            if ["import ", "export {", "} from", "//", "commands:"]
+                .iter()
+                .any(|start| line.starts_with(start))
+            {
+                continue;
+            }
+            let mut before = "";
+            for (at, part) in line.split('"').enumerate() {
+                if at % 2 == 1 {
+                    if !before.ends_with("@image-url(") {
+                        found.push((before.ends_with("@tr("), part));
+                    }
+                } else if part.contains("//") {
+                    break;
+                }
+                before = part;
+            }
+        }
+        found
+    }
+
+    #[test]
+    fn every_text_of_the_window_is_in_arabic() {
+        // Names, keys and samples, the same in every language.
+        const SAME: [&str; 18] = [
+            "Cliptera",
+            "Cliptera ",
+            "Ctrl",
+            "Esc",
+            "Del",
+            "Shift",
+            "WATCH THIS",
+            "THIS IS HOW IT LOOKS",
+            "MAKE IT VIRAL",
+            "#RRGGBB",
+            "#FFFFFF",
+            "my_clip.mp4",
+            "English",
+            "Go viral",
+            "240 MB",
+            "monospace",
+            " px",
+            "px",
+        ];
+        let mut folders = vec![std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("ui")];
+        let (mut read, mut missing) = (0, Vec::new());
+        set(Language::Arabic);
+        while let Some(folder) = folders.pop() {
+            for entry in std::fs::read_dir(folder).unwrap() {
+                let path = entry.unwrap().path();
+                if path.is_dir() {
+                    folders.push(path);
+                } else if path.extension().is_some_and(|kind| kind == "slint") {
+                    let file = std::fs::read_to_string(&path).unwrap();
+                    for (translated, text) in texts(&file) {
+                        read += 1;
+                        let words = text.split(|c: char| !c.is_ascii_alphabetic());
+                        let says = words.into_iter().any(|word| word.len() > 1);
+                        let left = !translated || translate(text) == text;
+                        if says && left && !SAME.contains(&text) {
+                            missing.push((path.file_name().unwrap().to_owned(), text.to_owned()));
+                        }
+                    }
+                }
+            }
+        }
+        set(Language::English);
+        assert!(read > 500, "only {read} texts read");
+        assert!(missing.is_empty(), "not in Arabic: {missing:#?}");
     }
 
     #[test]

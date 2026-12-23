@@ -35,6 +35,12 @@ export component Segmented inherits Rectangle {
             accessible-role: tab;
             accessible-label: option;
             accessible-item-selected: index == root.selected;
+            accessible-enabled: root.enabled;
+            accessible-action-default => {
+                if (root.enabled) {
+                    root.activated(index);
+                }
+            }
 
             touch := TouchArea {
                 enabled: root.enabled;

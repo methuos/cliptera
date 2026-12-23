@@ -1,6 +1,7 @@
 //! Edit on real tools: ffprobe reads files, FFmpeg takes thumbnails and
 //! renders the timeline.
 
+use std::collections::HashMap;
 use std::path::{Path, PathBuf};
 use std::time::Duration;
 
@@ -8,12 +9,14 @@ use serde::Deserialize;
 use tokio::process::Command;
 
 use super::auto_edit::{execute, filter_path, rendered_seconds};
+use super::cutout::{self, Scene};
 use super::encoder::{Tries, VideoEncoder};
 use super::output::{self, OutputWorkspace};
 use super::process::{self, ProcessSpec};
 use super::session;
 use crate::domain::editor::{
-    texts_ass, Asset, AssetKind, EditClip, EditProject, Entrance, Layer, MIN_LENGTH, MUSIC_FADE,
+    placed, texts_ass, Asset, AssetKind, BlurBox, EditClip, EditProject, Entrance, Layer, Part,
+    MIN_LENGTH, MUSIC_FADE,
 };
 use crate::domain::media::{file_name_lossy, has_image_extension, is_gif, Rational};
 use crate::services::background::BoxFuture;
@@ -51,9 +54,7 @@ impl EditorBackend for Editor {
         request: ExportRequest,
         report: ExportReporter,
     ) -> BoxFuture<Result<PathBuf, String>> {
-        Box::pin(async move {
-            export(&request, &|text, fraction| report.progress(text, fraction)).await
-        })
+        Box::pin(async move { export(&request, &report).await })
     }
 }
 
@@ -277,6 +278,21 @@ struct Piece<'a> {
     frames: u64,
     /// The hook's flash that opens it.
     entrance: Option<Entrance>,
+    /// The parts of its picture put on top of the video, lowest layer first.
+    parts: Vec<PiecePart>,
+    /// Its file says its colours are HD's: see [`EditClip::look`].
+    hd: bool,
+}
+
+/// A part of one piece's picture.
+struct PiecePart {
+    /// Its layer's place among the export's.
+    layer: usize,
+    part: Part,
+    /// The frames of the piece it shows in: from, and up to.
+    frames: (u64, u64),
+    /// Where the person in it is, as a video, once that was found out.
+    mask: Option<PathBuf>,
 }
 
 impl Piece<'_> {
@@ -288,11 +304,129 @@ impl Piece<'_> {
             ((start * rate.as_f64()).round() - 0.1).max(0.0) / rate.as_f64()
         })
     }
+
+    /// What of its file is read: a little more than needed, as the graph cuts
+    /// exactly.
+    fn read(&self) -> (f64, f64) {
+        (self.start(), self.clip.end - self.clip.start + 0.5)
+    }
+
+    /// Filters that make exactly its frames, still as they are in the file. A
+    /// picture that ends early holds its last frame.
+    fn pictures(&self, rate: Rational) -> String {
+        let length = self.frames as f64 / rate.as_f64();
+        format!(
+            "setpts=PTS/{:.6},fps={}:start_time=0,\
+             tpad=stop_mode=clone:stop_duration={length:.6},trim=end_frame={},\
+             setpts=PTS-STARTPTS",
+            self.clip.speed,
+            rate.ratio(),
+            self.frames
+        )
+    }
+
+    fn picture_size(&self) -> (u32, u32) {
+        self.clip
+            .upright_size(self.asset.size.unwrap_or((1920, 1080)))
+    }
+
+    /// Its fades, after other filters: to black, or to nothing.
+    fn fades(&self, rate: Rational, to_nothing: bool) -> String {
+        let length = self.frames as f64 / rate.as_f64();
+        let (fade_in, fade_out) = self.clip.fades();
+        let alpha = if to_nothing { ":alpha=1" } else { "" };
+        let mut fades = String::new();
+        if fade_in > 0.0 {
+            fades.push_str(&format!(",fade=t=in:st=0:d={fade_in:.6}{alpha}"));
+        }
+        if fade_out > 0.0 {
+            let start = length - fade_out;
+            fades.push_str(&format!(",fade=t=out:st={start:.6}:d={fade_out:.6}{alpha}"));
+        }
+        fades
+    }
+
+    /// The chain that makes its sound, `[a{i}]`, as long as its pictures.
+    fn sound(&self, i: usize, rate: Rational) -> String {
+        let length = self.frames as f64 / rate.as_f64();
+        if !self.asset.has_audio {
+            return format!(
+                "anullsrc=r=48000:cl=stereo,atrim=duration={length:.6},\
+                 aformat=sample_fmts=fltp[a{i}];"
+            );
+        }
+        let (fade_in, fade_out) = self.clip.fades();
+        let mut chain = format!(
+            "[{i}:a:0]aresample=async=1:first_pts=0{},volume={:.3}",
+            tempo(self.clip.speed),
+            self.clip.volume
+        );
+        if fade_in > 0.0 {
+            chain.push_str(&format!(",afade=t=in:st=0:d={fade_in:.6}"));
+        }
+        if fade_out > 0.0 {
+            let start = length - fade_out;
+            chain.push_str(&format!(",afade=t=out:st={start:.6}:d={fade_out:.6}"));
+        }
+        chain.push_str(&format!(
+            ",aformat=sample_fmts=fltp:sample_rates=48000:channel_layouts=stereo,\
+             apad=whole_dur={length:.6},atrim=duration={length:.6},\
+             asetpts=PTS-STARTPTS[a{i}];"
+        ));
+        chain
+    }
+
+    /// Finds the person in each part shown without its background. Whether
+    /// anybody was in all of them.
+    async fn cut_out(
+        &mut self,
+        ffmpeg: &Path,
+        rate: Rational,
+        folder: &Path,
+        number: usize,
+        tell: &(impl Fn(Option<f32>) + Clone + Send + 'static),
+    ) -> Result<bool, String> {
+        let mut everywhere = true;
+        for at in 0..self.parts.len() {
+            let PiecePart { part, frames, .. } = self.parts[at];
+            if !part.cut_out {
+                continue;
+            }
+            let (from, to) = frames;
+            let seconds =
+                |frame: u64| self.clip.start + frame as f64 / rate.as_f64() * self.clip.speed;
+            let (w, h) = self.picture_size();
+            let upright = self.clip.upright();
+            let scene = Scene {
+                ffmpeg,
+                input: self.asset.file(),
+                part: Some(self.read()),
+                pictures: format!(
+                    "{},trim=start_frame={from}:end_frame={to},setpts=PTS-STARTPTS,{upright}",
+                    self.pictures(rate)
+                ),
+                picture: format!("{upright},scale={w}:{h}"),
+                resolution: (w, h),
+                moments: cutout::spread(seconds(from), seconds(to) - seconds(from)),
+                rate,
+                frames: Some((to - from) as f64),
+                crop: part.crop,
+            };
+            let path = folder.join(format!("person{number}-{at}.mkv"));
+            if cutout::mask(&scene, &path, tell.clone()).await? {
+                self.parts[at].mask = Some(path);
+            } else {
+                everywhere = false;
+            }
+        }
+        Ok(everywhere)
+    }
 }
 
 /// A layer's share of one part of the export.
 struct PartLayer<'a> {
-    layer: &'a Layer,
+    /// Its place among the export's layers.
+    index: usize,
     asset: &'a Asset,
     /// Where it starts in the part, and how long it shows there.
     offset: f64,
@@ -310,7 +444,9 @@ fn part_layers<'a>(
 ) -> Vec<PartLayer<'a>> {
     layers
         .iter()
-        .filter_map(|layer| {
+        .enumerate()
+        .filter(|(_, layer)| layer.part.is_none())
+        .filter_map(|(index, layer)| {
             let asset = project.asset(layer.asset).filter(|a| a.has_video())?;
             let (a, b) = (layer.start.max(from), layer.end.min(to));
             // Less than a frame shows nothing.
@@ -318,7 +454,7 @@ fn part_layers<'a>(
                 return None;
             }
             Some(PartLayer {
-                layer,
+                index,
                 asset,
                 offset: a - from,
                 length: b - a,
@@ -328,18 +464,40 @@ fn part_layers<'a>(
         .collect()
 }
 
-pub async fn export(
-    request: &ExportRequest,
-    report: &(dyn Fn(String, f32) + Sync),
-) -> Result<PathBuf, String> {
-    let project = &request.project;
+/// Whether a file says that its colours are HD's (BT.709).
+async fn in_hd(ffprobe: &Path, path: &Path) -> bool {
+    let spec = ProcessSpec::new(ffprobe)
+        .args(["-v", "error", "-select_streams", "v:0"])
+        .args(["-show_entries", "stream=color_space"])
+        .args(["-of", "default=nw=1:nk=1"])
+        .arg(path);
+    let said = process::run(&spec, Duration::from_secs(30)).await;
+    said.is_ok_and(|out| out.stdout.trim_ascii() == b"bt709")
+}
+
+pub async fn export(request: &ExportRequest, report: &ExportReporter) -> Result<PathBuf, String> {
+    // Only a part of the video, or all of it.
+    let alone = match request.part {
+        Some(layer) => Some(
+            request
+                .project
+                .alone(layer)
+                .ok_or("This part is never shown: its video isn't under it")?,
+        ),
+        None => None,
+    };
+    let (project, alone) = match &alone {
+        Some((project, part)) => (project, Some(*part)),
+        None => (&request.project, None),
+    };
     let timeline = &project.timeline;
     // The hook's moments, then the video.
     let exported = project.exported();
-    let canvas = project.canvas();
+    let mut canvas = project.canvas();
     let rate = project.frame_rate();
     let fps = rate.as_f64();
     let mut pieces = Vec::new();
+    let mut hd = HashMap::new();
     for (index, (clip, start)) in exported.clips.iter().zip(exported.starts()).enumerate() {
         let asset = project
             .asset(clip.asset)
@@ -350,6 +508,9 @@ pub async fn export(
         {
             return Err(format!("{} was deleted", asset.name));
         }
+        if clip.filter.converts() && !hd.contains_key(&asset.id) {
+            hd.insert(asset.id, in_hd(&request.ffprobe, asset.file()).await);
+        }
         let first = (start * fps).round();
         let last = ((start + clip.length()) * fps).round();
         pieces.push(Piece {
@@ -357,10 +518,50 @@ pub async fn export(
             asset,
             frames: (last - first).max(1.0) as u64,
             entrance: exported.entrances[index],
+            parts: Vec::new(),
+            hd: hd.get(&asset.id).copied().unwrap_or(false),
         });
     }
     if pieces.is_empty() {
         return Err("Put a video on the timeline first".into());
+    }
+    let mut start = 0;
+    for (index, piece) in pieces.iter_mut().enumerate() {
+        let (from, to) = (start, start + piece.frames);
+        start = to;
+        if let Some(part) = alone {
+            piece.parts.push(PiecePart {
+                layer: 0,
+                part,
+                frames: (0, piece.frames),
+                mask: None,
+            });
+            continue;
+        }
+        // Nothing is on top of the hook.
+        if index < exported.moments {
+            continue;
+        }
+        for (number, layer) in exported.layers.iter().enumerate() {
+            let Some(part) = layer.part.filter(|_| layer.asset == piece.clip.asset) else {
+                continue;
+            };
+            let frame = |seconds: f64| (seconds * fps).round().max(0.0) as u64;
+            let (a, b) = (frame(layer.start).max(from), frame(layer.end).min(to));
+            if a < b {
+                piece.parts.push(PiecePart {
+                    layer: number,
+                    part,
+                    frames: (a - from, b - from),
+                    mask: None,
+                });
+            }
+        }
+    }
+    if let (Some(part), Some(first)) = (alone, pieces.first()) {
+        let (w, h) = first.picture_size();
+        let (_, _, w, h) = part.crop.pixels(w, h);
+        canvas = (w.max(2), h.max(2));
     }
     for layer in &exported.layers {
         let asset = project
@@ -386,10 +587,48 @@ pub async fn export(
     let total = length(pieces.iter().map(|p| p.frames).sum());
     let show = |seconds: f64| {
         let fraction = (seconds / total).clamp(0.0, 1.0);
-        report(
+        report.progress(
             format!("Rendering {:.0}%", fraction * 100.0),
             fraction as f32,
         );
+    };
+
+    let people = session::scratch().map_err(|e| e.to_string())?;
+    let count = |piece: &Piece| piece.parts.iter().filter(|p| p.part.cut_out).count();
+    let wanted: usize = pieces.iter().map(count).sum();
+    let (mut done, mut missing) = (0, false);
+    for (number, piece) in pieces.iter_mut().enumerate() {
+        let here = count(piece);
+        if here == 0 {
+            continue;
+        }
+        let (report, before) = (report.clone(), done);
+        let tell = move |share: Option<f32>| {
+            let share = (before as f32 + share.unwrap_or(0.0)) / wanted as f32;
+            let text = format!("Removing the background {:.0}%", share * 100.0);
+            report.progress(text, share);
+        };
+        let everywhere = piece
+            .cut_out(&request.ffmpeg, rate, people.path(), number, &tell)
+            .await?;
+        missing |= !everywhere;
+        done += here;
+    }
+    let found = pieces
+        .iter()
+        .flat_map(|p| &p.parts)
+        .any(|p| p.mask.is_some());
+    if alone.is_some_and(|part| part.cut_out) && !found {
+        return Err("nobody was found in this part. Draw its box round the whole person".into());
+    }
+    if missing && alone.is_none() {
+        report.note("Nobody was found in a part cut out, so its background stays there");
+    }
+    let see_through = alone.is_some_and(|part| part.cut_out && part.see_through);
+    // MP4 can't be see-through.
+    let (container, name) = match see_through {
+        true => ("mov", "edited.mov"),
+        false => ("mkv", "edited.mp4"),
     };
 
     let render = async |encoder: &VideoEncoder| -> Result<PathBuf, String> {
@@ -408,7 +647,10 @@ pub async fn export(
             let frames: u64 = part.iter().map(|p| p.frames).sum();
             let from = length(done);
             let shown = (from, from + length(frames));
-            let texts = texts_ass(&exported.texts, shown, canvas, request.fonts);
+            // They begin and end between two frames: at a frame's own time
+            // the rounding would decide whether it still shows them.
+            let between = (shown.0 + 0.5 / fps, shown.1 + 0.5 / fps);
+            let texts = texts_ass(&exported.texts, between, canvas, request.fonts);
             let texts = match texts {
                 Some(doc) => {
                     let path = scratch.path().join(format!("{n}.ass"));
@@ -425,10 +667,9 @@ pub async fn export(
                 "-nostats",
             ]);
             for piece in part {
+                let (start, length) = piece.read();
                 spec = spec
-                    .args(["-ss", &seconds(piece.start())])
-                    // A little more than needed; the graph cuts exactly.
-                    .args(["-t", &seconds(piece.clip.end - piece.clip.start + 0.5)])
+                    .args(["-ss", &seconds(start), "-t", &seconds(length)])
                     .arg("-i")
                     .arg(piece.asset.file());
             }
@@ -447,14 +688,42 @@ pub async fn export(
                 .arg("-i")
                 .arg(layer.asset.file());
             }
-            let name = format!("part{n}.mkv");
-            let mut filters = graph(project, part, &layers, rate, canvas, texts.as_deref());
-            let video = encoder.finish_graph(&mut filters);
+            for mask in part
+                .iter()
+                .flat_map(|p| &p.parts)
+                .filter_map(|p| p.mask.as_ref())
+            {
+                spec = spec.arg("-i").arg(mask);
+            }
+            let name = format!("part{n}.{container}");
+            let mut filters = match alone {
+                Some(shown) => part_graph(shown, part, rate, canvas),
+                None => {
+                    let on_top = OnTop {
+                        all: &exported.layers,
+                        files: &layers,
+                    };
+                    let blurs = blur_filters(&exported.blurs, between, canvas);
+                    graph(
+                        project,
+                        part,
+                        &on_top,
+                        &blurs,
+                        rate,
+                        canvas,
+                        texts.as_deref(),
+                    )
+                }
+            };
+            let (video, codec) = match see_through {
+                true => ("[v]", SEE_THROUGH.map(String::from).to_vec()),
+                false => (encoder.finish_graph(&mut filters), encoder.codec_args()),
+            };
             let spec = spec
                 .arg("-filter_complex")
                 .arg(filters)
                 .args(["-map", video, "-map", "[a]"])
-                .args(encoder.codec_args())
+                .args(codec)
                 .args(output::keep_rate(Some(rate)))
                 .args(["-c:a", "pcm_s16le"])
                 .arg(work.path(&name));
@@ -473,7 +742,7 @@ pub async fn export(
             done += frames;
         }
 
-        report("Finishing".into(), 1.0);
+        report.progress("Finishing", 1.0);
         tokio::fs::write(work.path("parts.txt"), list)
             .await
             .map_err(|e| e.to_string())?;
@@ -509,12 +778,12 @@ pub async fn export(
             .args(["-filter_complex", &sound])
             .args(["-map", "0:v:0", "-c:v", "copy", "-map", "[a]"])
             .args(["-c:a", "aac", "-b:a", "192k"])
-            .args(["-movflags", "+faststart", "edited.mp4"]);
+            .args(["-movflags", "+faststart", name]);
         let mut command = Command::from(spec.to_command());
         command.current_dir(work.directory.path());
         execute(&mut command, RENDER_TIMEOUT, |_| {}).await?;
 
-        let staged = work.path("edited.mp4");
+        let staged = work.path(name);
         let media = output::verify(&request.ffprobe, &staged, None, false).await?;
         if media.resolution() != Some(canvas) {
             return Err(format!(
@@ -539,12 +808,111 @@ pub async fn export(
     }
 }
 
+/// ProRes 4444, which video editors read with what is see-through in it.
+const SEE_THROUGH: [&str; 8] = [
+    "-c:v",
+    "prores_ks",
+    "-profile:v",
+    "4444",
+    "-pix_fmt",
+    "yuva444p10le",
+    "-vendor",
+    "apl0",
+];
+
+/// Filters that bring the mask in input `mask` to the frames it was made for,
+/// `size` large. Files round their frames' times, which would show one's mask
+/// with the next.
+fn mask_filter(mask: usize, rate: Rational, (w, h): (u32, u32)) -> String {
+    format!(
+        "[{mask}:v:0]settb={}/{},setpts=N,scale={w}:{h}:flags=bicubic,format=gray,setsar=1",
+        rate.denominator, rate.numerator
+    )
+}
+
+/// One part's clips, of which only `shown` is kept, at its own size: on
+/// nothing or on green where its background is taken away.
+fn part_graph(shown: Part, part: &[Piece], rate: Rational, size: (u32, u32)) -> String {
+    let (w, h) = size;
+    let mut graph = String::new();
+    let mut joined = String::new();
+    let mut mask = part.len();
+    for (i, piece) in part.iter().enumerate() {
+        let fades = piece.fades(rate, shown.cut_out);
+        graph.push_str(&format!(
+            "[{i}:v:0]{},{},{},scale={w}:{h}{}",
+            piece.pictures(rate),
+            piece.clip.upright(),
+            shown.crop.crop_filter(),
+            piece.clip.look(piece.hd),
+        ));
+        let found = piece.parts.iter().any(|p| p.mask.is_some());
+        // Black, or the green that editors take away; a plane at a time, so
+        // that the part's colours stay just as they are.
+        let ground = match shown.see_through {
+            true => "lutyuv=y=16:u=128:v=128",
+            false => "lutyuv=y=173:u=42:v=26",
+        };
+        match (shown.cut_out, found) {
+            (false, _) => graph.push_str(&format!("{fades}[v{i}];")),
+            // Nobody in this clip.
+            (true, false) => {
+                let nothing = match shown.see_through {
+                    true => ",format=yuva444p,lutyuv=a=0",
+                    false => "",
+                };
+                graph.push_str(&format!(",format=yuv444p,{ground}{nothing}[v{i}];"));
+            }
+            (true, true) => {
+                let person = mask_filter(mask, rate, size);
+                mask += 1;
+                // Players that don't know of it show the picture as it is:
+                // black where nothing is to be seen, up to the very edge.
+                let (hard, end) = match shown.see_through {
+                    true => (
+                        format!(
+                            ",split=2[soft{i}][rough{i}];\
+                             [rough{i}]lutyuv=y='if(gt(val,0),255,0)'[mask{i}]"
+                        ),
+                        format!("[flat{i}];[flat{i}][soft{i}]alphamerge{fades}"),
+                    ),
+                    false => (format!("[mask{i}]"), String::new()),
+                };
+                let soft_fades = if shown.see_through {
+                    ""
+                } else {
+                    fades.as_str()
+                };
+                graph.push_str(&format!(
+                    ",format=yuv444p,split=2[part{i}][under{i}];\
+                     [under{i}]{ground}[ground{i}];\
+                     {person}{hard};\
+                     [part{i}][mask{i}]alphamerge{soft_fades}[person{i}];\
+                     [ground{i}][person{i}]overlay=format=yuv444{end}[v{i}];"
+                ));
+            }
+        }
+        graph.push_str(&piece.sound(i, rate));
+        joined.push_str(&format!("[v{i}][a{i}]"));
+    }
+    format!("{graph}{joined}concat=n={}:v=1:a=1[v][a]", part.len())
+}
+
+/// What is on top of one part of the export.
+struct OnTop<'a> {
+    /// Every layer of the export, lowest first.
+    all: &'a [Layer],
+    /// Those of other files that show in this part.
+    files: &'a [PartLayer<'a>],
+}
+
 /// Cuts, shapes and joins one part's clips, puts its layers on top, then
 /// draws its texts.
 fn graph(
     project: &EditProject,
     part: &[Piece],
-    layers: &[PartLayer],
+    on_top_of: &OnTop,
+    blurs: &[String],
     rate: Rational,
     canvas: (u32, u32),
     texts: Option<&Path>,
@@ -552,69 +920,62 @@ fn graph(
     let fps = rate.ratio();
     let mut graph = String::new();
     let mut joined = String::new();
-    for (
-        i,
-        Piece {
-            clip,
-            asset,
-            frames,
-            entrance,
-        },
-    ) in part.iter().enumerate()
-    {
-        let length = *frames as f64 / rate.as_f64();
-        let speed = clip.speed;
-        let (fade_in, fade_out) = clip.fades();
-        // A picture that ends early holds its last frame.
-        graph.push_str(&format!(
-            "[{i}:v:0]setpts=PTS/{speed:.6},fps={fps}:start_time=0,\
-             tpad=stop_mode=clone:stop_duration={length:.6},trim=end_frame={frames},\
-             setpts=PTS-STARTPTS,{}",
-            clip.picture(canvas, project.timeline.fit, &i.to_string())
-        ));
-        if fade_in > 0.0 {
-            graph.push_str(&format!(",fade=t=in:st=0:d={fade_in:.6}"));
+    for (i, piece) in part.iter().enumerate() {
+        let clip = piece.clip;
+        let fit = project.timeline.fit;
+        let (pictures, fades) = (piece.pictures(rate), piece.fades(rate, false));
+        let tag = i.to_string();
+        if piece.parts.is_empty() {
+            let picture = clip.picture(canvas, fit, &tag, piece.hd);
+            graph.push_str(&format!("[{i}:v:0]{pictures},{picture}{fades}"));
+        } else {
+            // Its whole picture again for each part of it.
+            let copies: String = (0..piece.parts.len())
+                .map(|k| format!("[whole{i}-{k}]"))
+                .collect();
+            graph.push_str(&format!(
+                "[{i}:v:0]{pictures},{},split={}[onto{i}]{copies};[onto{i}]null{}{}{fades}",
+                clip.upright(),
+                piece.parts.len() + 1,
+                placed(canvas, fit, &tag),
+                clip.look(piece.hd),
+            ));
         }
-        if fade_out > 0.0 {
-            let start = length - fade_out;
-            graph.push_str(&format!(",fade=t=out:st={start:.6}:d={fade_out:.6}"));
-        }
-        if let Some(entrance) = entrance {
+        if let Some(entrance) = &piece.entrance {
             graph.push_str(&entrance_filter(entrance));
         }
         graph.push_str(&format!("[v{i}];"));
-        if asset.has_audio {
-            graph.push_str(&format!(
-                "[{i}:a:0]aresample=async=1:first_pts=0{},volume={:.3}",
-                tempo(speed),
-                clip.volume
-            ));
-            if fade_in > 0.0 {
-                graph.push_str(&format!(",afade=t=in:st=0:d={fade_in:.6}"));
-            }
-            if fade_out > 0.0 {
-                let start = length - fade_out;
-                graph.push_str(&format!(",afade=t=out:st={start:.6}:d={fade_out:.6}"));
-            }
-            graph.push_str(&format!(
-                ",aformat=sample_fmts=fltp:sample_rates=48000:channel_layouts=stereo,\
-                 apad=whole_dur={length:.6},atrim=duration={length:.6},\
-                 asetpts=PTS-STARTPTS[a{i}];"
-            ));
-        } else {
-            graph.push_str(&format!(
-                "anullsrc=r=48000:cl=stereo,atrim=duration={length:.6},\
-                 aformat=sample_fmts=fltp[a{i}];"
-            ));
-        }
+        graph.push_str(&piece.sound(i, rate));
         joined.push_str(&format!("[v{i}][a{i}]"));
     }
     let mut on_top = String::new();
     let mut video = String::from("cv");
+    // The blurs, on the video under everything put on top of it.
+    for (k, blur) in blurs.iter().enumerate() {
+        on_top.push_str(&format!(";[{video}]{blur}[bv{k}]"));
+        video = format!("bv{k}");
+    }
     let mut sounds = Vec::new();
-    for (k, share) in layers.iter().enumerate() {
+    for (index, layer) in on_top_of.all.iter().enumerate() {
+        if layer.part.is_some() {
+            let size = project.layer_size(layer).unwrap_or(canvas);
+            let place = layer.frame(size, canvas);
+            let first_mask = part.len() + on_top_of.files.len();
+            for chain in part_chains(part, index, layer, place, rate, first_mask) {
+                let k = format!("p{}", on_top.len());
+                on_top.push_str(&format!(
+                    ";{chain}[{k}];[{video}][{k}]overlay=x={}:y={}:eof_action=pass[o{k}]",
+                    place.0, place.1
+                ));
+                video = format!("o{k}");
+            }
+            continue;
+        }
+        let mut files = on_top_of.files.iter().enumerate();
+        let Some((k, share)) = files.find(|(_, share)| share.index == index) else {
+            continue;
+        };
         let input = part.len() + k;
-        let layer = share.layer;
         let (x, y, w, h) = layer.frame(share.asset.size.unwrap_or(canvas), canvas);
         let length = share.length;
         on_top.push_str(&format!(
@@ -627,9 +988,11 @@ fn graph(
                 layer.opacity.max(0.0)
             ));
         }
-        // Waits for its time; once over, the video goes on without it.
+        // Waits for its time, on that very frame: unrounded, FFmpeg cuts it to
+        // the one before. Once over, the video goes on without it.
         on_top.push_str(&format!(
-            ",setpts=PTS+{:.6}/TB[l{k}];[{video}][l{k}]overlay=x={x}:y={y}:eof_action=pass[o{k}]",
+            ",setpts=PTS+round({:.6}/TB)[l{k}];\
+             [{video}][l{k}]overlay=x={x}:y={y}:eof_action=pass[o{k}]",
             share.offset
         ));
         video = format!("o{k}");
@@ -662,10 +1025,94 @@ fn graph(
             n + 1
         ),
     };
+    // Joined, the video's times are in microseconds, a little off its frames:
+    // counted in frames again, all that comes on it is on the very frame.
     format!(
-        "{graph}{joined}concat=n={}:v=1:a=1[cv][ca]{on_top}{draw}{sound}",
-        part.len()
+        "{graph}{joined}concat=n={}:v=1:a=1[cj][ca];[cj]settb={}/{}[cv]{on_top}{draw}{sound}",
+        part.len(),
+        rate.denominator,
+        rate.numerator
     )
+}
+
+/// A filter for each blur shown within `from..to` of a `canvas`: it blurs its
+/// part of the picture, with what is around it as the preview does, while it
+/// shows.
+fn blur_filters(blurs: &[BlurBox], (from, to): (f64, f64), canvas: (u32, u32)) -> Vec<String> {
+    let short = f64::from(canvas.0.min(canvas.1));
+    let (cw, ch) = (canvas.0 & !1, canvas.1 & !1);
+    let mut filters = Vec::new();
+    for blur in blurs {
+        let (start, end) = (blur.start.max(from) - from, blur.end.min(to) - from);
+        if end - start < 0.01 {
+            continue;
+        }
+        let Some((x, y, w, h)) = blur.frame(canvas) else {
+            continue;
+        };
+        let sigma = blur.spread(short);
+        let margin = ((sigma * 3.0).ceil() as u32 + 1) & !1;
+        let (mx, my) = (x.saturating_sub(margin), y.saturating_sub(margin));
+        let (mw, mh) = ((x + w + margin).min(cw) - mx, (y + h + margin).min(ch) - my);
+        let k = filters.len();
+        filters.push(format!(
+            "split[bk{k}][bs{k}];[bs{k}]crop={mw}:{mh}:{mx}:{my},gblur=sigma={sigma:.2},\
+             crop={w}:{h}:{}:{}[bb{k}];[bk{k}][bb{k}]overlay=x={x}:y={y}:\
+             enable='between(t,{start:.3},{end:.3})'",
+            x - mx,
+            y - my,
+        ));
+    }
+    filters
+}
+
+/// The chains that make layer `index`, a part of the video, from each piece it
+/// shows in: placed, and in time with that piece. The masks of the pieces'
+/// parts are the inputs from `first_mask` on.
+fn part_chains(
+    part: &[Piece],
+    index: usize,
+    layer: &Layer,
+    (_, _, w, h): (i64, i64, u32, u32),
+    rate: Rational,
+    first_mask: usize,
+) -> Vec<String> {
+    let mut chains = Vec::new();
+    let (mut start, mut mask) = (0, first_mask);
+    for (i, piece) in part.iter().enumerate() {
+        for (k, shown) in piece.parts.iter().enumerate() {
+            let input = mask;
+            mask += usize::from(shown.mask.is_some());
+            if shown.layer != index {
+                continue;
+            }
+            let (from, to) = shown.frames;
+            let person = match shown.mask {
+                Some(_) => format!(
+                    ",format=yuva420p[part{i}-{k}];{}[mask{i}-{k}];\
+                     [part{i}-{k}][mask{i}-{k}]alphamerge",
+                    mask_filter(input, rate, (w, h))
+                ),
+                None => String::new(),
+            };
+            // Counted from the first frame it shows in, as its mask is; then
+            // put where those frames are.
+            let mut chain = format!(
+                "[whole{i}-{k}]trim=start_frame={from}:end_frame={to},setpts=PTS-STARTPTS,\
+                 {},scale={w}:{h}{}{person},setpts=PTS+{from},format=yuva420p{}",
+                shown.part.crop.crop_filter(),
+                piece.clip.look(piece.hd),
+                piece.fades(rate, true),
+            );
+            if layer.opacity < 1.0 {
+                chain.push_str(&format!(",lutyuv=a=val*{:.3}", layer.opacity.max(0.0)));
+            }
+            chain.push_str(&format!(",setpts=PTS+{start}"));
+            chains.push(chain);
+        }
+        start += piece.frames;
+    }
+    chains
 }
 
 /// The hook's flash, from white, at the start of a clip.
@@ -696,7 +1143,13 @@ fn seconds(value: f64) -> String {
 }
 
 fn ffmpeg(program: &Path) -> ProcessSpec {
-    ProcessSpec::new(program).args(["-hide_banner", "-nostdin", "-loglevel", "error", "-y"])
+    ProcessSpec::new(program).in_background().args([
+        "-hide_banner",
+        "-nostdin",
+        "-loglevel",
+        "error",
+        "-y",
+    ])
 }
 
 /// Links to the files on Edit's timeline, in a folder of their own that the
@@ -772,9 +1225,22 @@ mod tests {
                 asset: &project.assets[0],
                 frames: (clip.length() * 30.0).round() as u64,
                 entrance: *entrance,
+                parts: Vec::new(),
+                hd: false,
             })
             .collect();
-        let flash = graph(&project, &pieces, &[], rate, (1920, 1080), None);
+        let flash = graph(
+            &project,
+            &pieces,
+            &OnTop {
+                all: &[],
+                files: &[],
+            },
+            &[],
+            rate,
+            (1920, 1080),
+            None,
+        );
         // The second moment and the video; the first catches the eye at once.
         assert_eq!(
             flash
@@ -786,6 +1252,30 @@ mod tests {
         let first = flash.split("[v0];").next().unwrap();
         assert!(!first.contains("fade"), "{first}");
         assert!(first.contains("[0:v:0]"), "{first}");
+    }
+
+    #[test]
+    fn a_blur_blurs_its_part_with_what_is_around_it_while_it_shows() {
+        let blur = BlurBox {
+            id: 1,
+            start: 4.0,
+            end: 6.0,
+            x: 0.1,
+            y: 0.5,
+            width: 0.2,
+            height: 0.2,
+            strength: 0.0,
+        };
+        // In the part from 5 s to 10 s, it shows for its first second.
+        let filters = blur_filters(std::slice::from_ref(&blur), (5.0, 10.0), (1920, 1080));
+        assert_eq!(
+            filters,
+            [
+                "split[bk0][bs0];[bs0]crop=404:256:0:412,gblur=sigma=6.48,crop=384:216:0:20[bb0];\
+              [bk0][bb0]overlay=x=0:y=432:enable='between(t,0.000,1.000)'"
+            ]
+        );
+        assert!(blur_filters(&[blur], (6.0, 10.0), (1920, 1080)).is_empty());
     }
 
     #[test]

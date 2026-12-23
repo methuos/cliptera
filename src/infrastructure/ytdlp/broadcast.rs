@@ -132,7 +132,7 @@ fn command(tool: &Path, url: &SourceUrl, quality: VideoQuality) -> Option<Proces
         _ => return None,
     }
     Some(
-        ProcessSpec::new(tool)
+        super::program(tool)
             .args([
                 "--ignore-config",
                 "--dump-single-json",
@@ -1085,6 +1085,8 @@ pub async fn watch(id: u64, at: Timecode) -> Result<(PreviewMedia, Anchor), Sour
             whole_playlist: false,
             from_start: true,
             own_clock: true,
+            by_piece: false,
+            small: None,
         },
         Anchor {
             player: time(LEAD),

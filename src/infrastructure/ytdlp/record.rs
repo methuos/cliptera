@@ -1,6 +1,6 @@
 //! Live recording. Packets are copied to disk while the stream plays; when it
 //! drops, recording goes on in another part as soon as the stream is back.
-//! Stop & Save joins the parts without encoding. Captured footage is deleted
+//! Stop and save joins the parts without encoding. Captured footage is deleted
 //! only when the user cancels: after a failure or a crash it stays on disk and
 //! is saved the next time Cliptera starts.
 
@@ -14,7 +14,7 @@ use std::time::{Duration, Instant, SystemTime};
 
 use fs2::FileExt;
 use serde::{Deserialize, Serialize};
-use tokio::io::{AsyncBufReadExt, AsyncWriteExt, BufReader};
+use tokio::io::AsyncWriteExt;
 use tokio::sync::watch;
 
 use super::{classify_error, processing_start, video_options, DEFAULT_TIMEOUT, TRANSFER_TIMEOUT};
@@ -24,7 +24,7 @@ use crate::domain::Media;
 use crate::infrastructure::encoder::VideoEncoder;
 use crate::infrastructure::job_process;
 use crate::infrastructure::output::{self, OutputWorkspace};
-use crate::infrastructure::process::{self, ProcessGroup, ProcessSpec};
+use crate::infrastructure::process::{self, Lines, ProcessError, ProcessGroup, ProcessSpec};
 use crate::services::operation::OperationControl;
 use crate::services::source::{OnlineTransferRequest, SourceError};
 use crate::utils::format;
@@ -146,18 +146,18 @@ struct Input {
 
 enum Unavailable {
     /// There is nothing more to record.
-    Over(String),
-    Unreachable(String),
+    Over(SourceError),
+    Unreachable(SourceError),
 }
 
 async fn resolve(tool: &Path, url: &SourceUrl, format: &str) -> Result<Input, Unavailable> {
     let target = super::tiktok::target(url)
         .await
         .map_err(|error| match error {
-            SourceError::NotLive(_) => Unavailable::Over(error.to_string()),
-            _ => Unavailable::Unreachable(error.to_string()),
+            SourceError::NotLive(_) => Unavailable::Over(error),
+            _ => Unavailable::Unreachable(error),
         })?;
-    let spec = ProcessSpec::new(tool)
+    let spec = super::program(tool)
         .args([
             "--ignore-config",
             "--no-playlist",
@@ -173,31 +173,38 @@ async fn resolve(tool: &Path, url: &SourceUrl, format: &str) -> Result<Input, Un
         .arg(target);
     let result = process::run(&spec, DEFAULT_TIMEOUT)
         .await
-        .map_err(|e| Unavailable::Unreachable(e.to_string()))?;
+        .map_err(|error| {
+            Unavailable::Unreachable(match error {
+                ProcessError::TimedOut { timeout, .. } => SourceError::TimedOut(timeout.as_secs()),
+                other => SourceError::Launch(other.to_string()),
+            })
+        })?;
     if !result.status.success() {
         let error = classify_error(&result.stderr_text(), result.status.code());
         return Err(match error {
             SourceError::NotLive(_)
             | SourceError::Unavailable(_)
             | SourceError::NeedsLogin(_)
-            | SourceError::Unsupported(_) => Unavailable::Over(error.to_string()),
-            _ => Unavailable::Unreachable(error.to_string()),
+            | SourceError::Unsupported(_) => Unavailable::Over(error),
+            _ => Unavailable::Unreachable(error),
         });
     }
     parse_input(&result.stdout)
 }
 
 fn parse_input(json: &[u8]) -> Result<Input, Unavailable> {
-    let unreachable = |reason: &str| Unavailable::Unreachable(reason.to_owned());
+    let invalid = |e: String| Unavailable::Unreachable(SourceError::InvalidOutput(e));
+    let unreachable = |reason: &str| Unavailable::Unreachable(SourceError::Transfer(reason.into()));
     let data: serde_json::Value =
-        serde_json::from_slice(json).map_err(|e| Unavailable::Unreachable(e.to_string()))?;
+        serde_json::from_slice(json).map_err(|e| invalid(e.to_string()))?;
     let ended = data["is_live"].as_bool() == Some(false)
         || matches!(
             data["live_status"].as_str(),
             Some("was_live" | "post_live" | "not_live" | "is_upcoming")
         );
     if ended {
-        return Err(Unavailable::Over("the stream has ended".into()));
+        let ended = SourceError::NotLive("the stream has ended".into());
+        return Err(Unavailable::Over(ended));
     }
     // Video and audio may come apart.
     let part = |video: bool| {
@@ -223,7 +230,7 @@ fn parse_input(json: &[u8]) -> Result<Input, Unavailable> {
         ),
     };
     for url in std::iter::once(url).chain(audio) {
-        let parsed = url::Url::parse(url).map_err(|e| Unavailable::Unreachable(e.to_string()))?;
+        let parsed = url::Url::parse(url).map_err(|e| invalid(e.to_string()))?;
         if !matches!(parsed.scheme(), "http" | "https") {
             return Err(unreachable("Recording requires an HTTP(S) media stream"));
         }
@@ -372,10 +379,10 @@ async fn capture(
     let mut stop = control.stop.clone();
 
     let progress = async {
-        let mut lines = BufReader::new(stdout).lines();
+        let mut lines = Lines::of(stdout);
         let mut first = None;
         let mut bytes = 0;
-        while let Ok(Some(line)) = lines.next_line().await {
+        while let Ok(Some(line)) = lines.next().await {
             let size = line
                 .strip_prefix("total_size=")
                 .and_then(|size| size.trim().parse::<u64>().ok());
@@ -388,9 +395,9 @@ async fn capture(
         (first.map_or(Duration::ZERO, |since| since.elapsed()), bytes)
     };
     let complaints = async {
-        let mut lines = BufReader::new(stderr).lines();
+        let mut lines = Lines::of(stderr);
         let mut last: VecDeque<String> = VecDeque::new();
-        while let Ok(Some(line)) = lines.next_line().await {
+        while let Ok(Some(line)) = lines.next().await {
             tracing::debug!("Recording: {line}");
             if last.len() == 12 {
                 last.pop_front();
@@ -460,7 +467,10 @@ async fn capture_all(
 ) -> Result<(), String> {
     let mut input = match resolve(tool, url, format).await {
         Ok(input) => input,
-        Err(Unavailable::Over(reason) | Unavailable::Unreachable(reason)) => return Err(reason),
+        Err(Unavailable::Over(error) | Unavailable::Unreachable(error)) => {
+            tracing::warn!("The stream can't be recorded: {error}");
+            return Err(error.reason());
+        }
     };
     let mut tally = Tally::default();
     let mut number = 0;

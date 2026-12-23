@@ -1,0 +1,173 @@
+// Edit's right-click menu for the video and the empty timeline: what can be
+// added, pasted or played there. Clips, texts, blurs and what is on top have
+// menus of their own.
+//
+// The menus don't open by themselves: the TouchArea right-clicked calls
+// open() when the button is let go, so what was typed in a field is kept, and
+// what is right-clicked selected, first: the menu is sure to be about it.
+
+import { EditUi, EditCommand, EditChoice, EditKind, EditNumber } from "../edit-state.slint";
+
+export component WorkMenu inherits Rectangle {
+    // Pastes what was copied: where it was right-clicked, on the video.
+    callback paste();
+    public function open(x: length, y: length) {
+        area.show({ x: x, y: y });
+    }
+    area := ContextMenuArea {
+        enabled: false;
+        Menu {
+            MenuItem { title: @tr("Paste"); enabled: EditUi.can-paste; activated => { EditUi.keys-back += 1; root.paste(); } }
+            MenuItem {
+                title: @tr("Split at the playhead");
+                enabled: EditUi.total > 0;
+                activated => { EditUi.keys-back += 1; EditUi.do(EditCommand.split); }
+            }
+            MenuSeparator { }
+            MenuItem { title: @tr("Add text"); enabled: EditUi.total > 0; activated => { EditUi.keys-back += 1; EditUi.do(EditCommand.add-text); } }
+            MenuItem { title: @tr("Add blur"); enabled: EditUi.total > 0; activated => { EditUi.keys-back += 1; EditUi.do(EditCommand.add-blur); } }
+            MenuItem {
+                title: @tr("Put a video, picture or GIF on top…");
+                enabled: EditUi.total > 0;
+                activated => { EditUi.keys-back += 1; EditUi.add-layers(); }
+            }
+            MenuItem {
+                title: @tr("Cut out a part of the video…");
+                enabled: EditUi.total > 0 && !EditUi.picking;
+                activated => { EditUi.keys-back += 1; EditUi.do(EditCommand.pick-part); }
+            }
+            MenuItem {
+                title: EditUi.music.active ? @tr("Change the music…") : @tr("Add music…");
+                activated => { EditUi.keys-back += 1; EditUi.add-music(); }
+            }
+            MenuItem { title: @tr("Add media…"); activated => { EditUi.keys-back += 1; EditUi.add-files(); } }
+            MenuSeparator { }
+            MenuItem {
+                title: EditUi.hook.count > 0 ? @tr("Play the hook ({} s)", round(EditUi.hook.length * 10) / 10)
+                    : @tr("Play the hook");
+                enabled: EditUi.hook.count > 0;
+                activated => { EditUi.keys-back += 1; EditUi.do(EditCommand.play-hook); }
+            }
+        }
+        @children
+    }
+}
+
+// The selected clip's effects: under the toolbar's button, and on their own
+// block of the timeline, where they can be deleted like anything else there.
+export component EffectsMenu inherits Rectangle {
+    in property <bool> block: false;
+    function set(number: EditNumber, value: float) {
+        EditUi.keys-back += 1;
+        EditUi.set-number(number, value);
+    }
+    function run(command: EditCommand) {
+        EditUi.keys-back += 1;
+        EditUi.do(command);
+    }
+    public function open(x: length, y: length) {
+        area.show({ x: x, y: y });
+    }
+    area := ContextMenuArea {
+        enabled: false;
+        Menu {
+            Menu {
+                title: @tr("Speed");
+                for speed in [0.25, 0.5, 0.75, 1, 1.25, 1.5, 2, 3, 4]: MenuItem {
+                    title: speed == 1 ? @tr("Normal") : speed + "×";
+                    checked: abs(EditUi.clip.speed - speed) < 0.001;
+                    activated => { root.set(EditNumber.speed, speed); }
+                }
+            }
+            Menu {
+                title: @tr("Filter");
+                for name[i] in [@tr("None"), @tr("Vivid"), @tr("Warm"), @tr("Cool"), @tr("B&W"), @tr("Vintage")]: MenuItem {
+                    title: name;
+                    checked: EditUi.clip.filter == i;
+                    activated => { EditUi.keys-back += 1; EditUi.set-choice(EditChoice.filter, i); }
+                }
+            }
+            MenuSeparator { }
+            MenuItem {
+                title: @tr("Mute");
+                checked: EditUi.clip.volume == 0;
+                activated => { root.set(EditNumber.volume, EditUi.clip.volume == 0 ? 1 : 0); }
+            }
+            MenuItem {
+                title: @tr("Fade in");
+                checked: EditUi.clip.fade-in > 0;
+                activated => { root.set(EditNumber.fade-in, EditUi.clip.fade-in > 0 ? 0 : 1); }
+            }
+            MenuItem {
+                title: @tr("Fade out");
+                checked: EditUi.clip.fade-out > 0;
+                activated => { root.set(EditNumber.fade-out, EditUi.clip.fade-out > 0 ? 0 : 1); }
+            }
+            MenuItem { title: @tr("Rotate 90°"); activated => { root.run(EditCommand.rotate); } }
+            MenuItem { title: @tr("Mirror"); checked: EditUi.clip.flipped; activated => { root.run(EditCommand.flip); } }
+            MenuSeparator { }
+            if !root.block: MenuItem { title: @tr("Reset clip"); activated => { root.run(EditCommand.reset-clip); } }
+            if root.block: MenuItem { title: @tr("Delete"); activated => { root.run(EditCommand.delete); } }
+        }
+        @children
+    }
+}
+
+// A text, blur, what is on top of the video or a moment of its hook,
+// right-clicked on the video or on its track. What is chosen is done to it,
+// selected.
+export component ItemMenu inherits Rectangle {
+    in property <EditKind> kind;
+    in property <int> id;
+    // When it shows, in timeline seconds.
+    in property <float> start;
+    in property <float> end;
+    // A moment's place in the hook, from 1; 0 while only picked.
+    in property <int> number;
+    property <bool> moment: self.kind == EditKind.moment;
+    property <bool> at-playhead: EditUi.position > root.start + 0.05 && EditUi.position < root.end - 0.05;
+    function run(command: EditCommand) {
+        EditUi.select(root.kind, root.id);
+        EditUi.do(command);
+    }
+    // Selects it, then shows what can be done with it.
+    public function open(x: length, y: length) {
+        EditUi.select(root.kind, root.id);
+        area.show({ x: x, y: y });
+    }
+    area := ContextMenuArea {
+        enabled: false;
+        Menu {
+            if root.moment: MenuItem { title: @tr("Play the hook"); enabled: EditUi.hook.count > 0; activated => { EditUi.keys-back += 1; EditUi.do(EditCommand.play-hook); } }
+            if root.moment: MenuSeparator { }
+            if root.moment: MenuItem { title: @tr("Play it earlier in the hook"); enabled: root.number > 1; activated => { EditUi.keys-back += 1; root.run(EditCommand.nudge-left); } }
+            if root.moment: MenuItem {
+                title: @tr("Play it later in the hook");
+                enabled: root.number > 0 && root.number < EditUi.hook.count;
+                activated => { EditUi.keys-back += 1; root.run(EditCommand.nudge-right); }
+            }
+            if root.moment: MenuSeparator { }
+            if root.moment: MenuItem { title: @tr("Delete"); activated => { EditUi.keys-back += 1; root.run(EditCommand.delete); } }
+            if root.kind == EditKind.text: MenuItem {
+                title: @tr("Edit text");
+                activated => { EditUi.keys-back += 1;
+                    EditUi.select(root.kind, root.id);
+                    EditUi.start-typing(root.id);
+                }
+            }
+            if root.kind == EditKind.text: MenuSeparator { }
+            if !root.moment: MenuItem { title: @tr("Cut"); activated => { EditUi.keys-back += 1; root.run(EditCommand.cut); } }
+            if !root.moment: MenuItem { title: @tr("Copy"); activated => { EditUi.keys-back += 1; root.run(EditCommand.copy); } }
+            if !root.moment: MenuItem { title: @tr("Paste"); enabled: EditUi.can-paste; activated => { EditUi.keys-back += 1; root.run(EditCommand.paste); } }
+            if !root.moment: MenuItem { title: @tr("Duplicate"); activated => { EditUi.keys-back += 1; root.run(EditCommand.duplicate); } }
+            if !root.moment: MenuItem { title: @tr("Delete"); activated => { EditUi.keys-back += 1; root.run(EditCommand.delete); } }
+            if !root.moment: MenuSeparator { }
+            if !root.moment: MenuItem { title: @tr("Start at the playhead"); enabled: root.at-playhead; activated => { EditUi.keys-back += 1; root.run(EditCommand.trim-start); } }
+            if !root.moment: MenuItem { title: @tr("End at the playhead"); enabled: root.at-playhead; activated => { EditUi.keys-back += 1; root.run(EditCommand.trim-end); } }
+            if root.kind == EditKind.layer: MenuSeparator { }
+            if root.kind == EditKind.layer: MenuItem { title: @tr("Put in the middle"); activated => { EditUi.keys-back += 1; root.run(EditCommand.layer-centre); } }
+            if root.kind == EditKind.layer: MenuItem { title: @tr("Fill the picture"); activated => { EditUi.keys-back += 1; root.run(EditCommand.layer-fill); } }
+        }
+        @children
+    }
+}

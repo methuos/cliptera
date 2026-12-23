@@ -3,7 +3,8 @@
 //! menu entry named like the window (`cliptera.desktop`, see
 //! [`crate::ui::APP_ID`]); without one the dock shows "Unknown" and a blank
 //! icon. The .deb installs its own entry. The archive makes one on its first
-//! start and moves it along when the folder moves.
+//! start and moves it along when the folder moves. With it, saved projects
+//! become a file type, so that a double-click on one opens it in Cliptera.
 
 use std::io::{self, Write};
 use std::path::{Path, PathBuf};
@@ -15,6 +16,10 @@ use super::app_update::ARCHIVE_MARK;
 const FILE: &str = "cliptera.desktop";
 /// The entry the .deb installs. Only the program and icon change here.
 const TEMPLATE: &str = include_str!("../../packaging/cliptera.desktop");
+/// Defines the file type of saved projects; the .deb installs it, too.
+const TYPE: &str = include_str!("../../packaging/cliptera.xml");
+/// Its place in the folder of file types.
+const TYPE_FILE: &str = "packages/cliptera.xml";
 /// Marks an entry Cliptera wrote for an unpacked archive and names its
 /// folder. An entry without it, such as one written by hand, is left alone.
 const MARK: &str = "X-Cliptera-Archive";
@@ -50,9 +55,15 @@ pub fn register() {
                 "Removed the menu entry of a Cliptera folder that is gone"
             };
             tracing::info!("{done}: {}", dir.join(FILE).display());
-            refresh(&dir);
+            refresh("update-desktop-database", &dir);
         }
         Err(error) => tracing::warn!("Could not add Cliptera to the applications menu: {error}"),
+    }
+    let types = dirs.data_dir().join("mime");
+    match update_type(&types, &dir) {
+        Ok(true) => refresh("update-mime-database", &types),
+        Ok(false) => {}
+        Err(error) => tracing::warn!("Could not make saved projects a file type: {error}"),
     }
 }
 
@@ -60,11 +71,7 @@ pub fn register() {
 /// `~/.local/share/applications`) for the Cliptera program at `program`.
 pub fn update(dir: &Path, program: &Path) -> io::Result<Outcome> {
     let file = dir.join(FILE);
-    let existing = match std::fs::read_to_string(&file) {
-        Ok(text) => Some(text),
-        Err(error) if error.kind() == io::ErrorKind::NotFound => None,
-        Err(error) => return Err(error),
-    };
+    let existing = read(&file)?;
     let ours = existing.as_deref().is_some_and(written_by_cliptera);
     let works = existing
         .as_deref()
@@ -91,9 +98,43 @@ pub fn update(dir: &Path, program: &Path) -> io::Result<Outcome> {
     if existing.as_deref() == Some(wanted.as_str()) {
         return Ok(Outcome::Unchanged);
     }
+    write(&file, &wanted)?;
+    Ok(Outcome::Written)
+}
+
+/// Defines the file type of saved projects in `types` (the user's
+/// `~/.local/share/mime`) while the entry in `menu`, which opens them, is one
+/// Cliptera wrote, and no longer. Returns whether that changed anything.
+fn update_type(types: &Path, menu: &Path) -> io::Result<bool> {
+    let wanted = read(&menu.join(FILE))?.is_some_and(|entry| written_by_cliptera(&entry));
+    let file = types.join(TYPE_FILE);
+    let defined = read(&file)?.as_deref() == Some(TYPE);
+    if wanted == defined {
+        return Ok(false);
+    }
+    if wanted {
+        write(&file, TYPE)?;
+    } else {
+        std::fs::remove_file(&file)?;
+    }
+    Ok(true)
+}
+
+/// The text of `file`, if there is one.
+fn read(file: &Path) -> io::Result<Option<String>> {
+    match std::fs::read_to_string(file) {
+        Ok(text) => Ok(Some(text)),
+        Err(error) if error.kind() == io::ErrorKind::NotFound => Ok(None),
+        Err(error) => Err(error),
+    }
+}
+
+/// Writes `text` to `file`, whole or not at all, in a folder made for it.
+fn write(file: &Path, text: &str) -> io::Result<()> {
+    let dir = file.parent().unwrap_or(Path::new("."));
     std::fs::create_dir_all(dir)?;
     let mut temporary = tempfile::NamedTempFile::new_in(dir)?;
-    temporary.write_all(wanted.as_bytes())?;
+    temporary.write_all(text.as_bytes())?;
     #[cfg(unix)]
     {
         use std::os::unix::fs::PermissionsExt;
@@ -101,8 +142,8 @@ pub fn update(dir: &Path, program: &Path) -> io::Result<Outcome> {
             .as_file()
             .set_permissions(std::fs::Permissions::from_mode(0o644))?;
     }
-    temporary.persist(&file).map_err(|error| error.error)?;
-    Ok(Outcome::Written)
+    temporary.persist(file).map_err(|error| error.error)?;
+    Ok(())
 }
 
 /// The folder of the unpacked archive that `program` runs from: it is
@@ -238,10 +279,11 @@ fn unescape(value: &str) -> String {
     text
 }
 
-/// Lets "Open with" lists find the entry; the menu notices it by itself.
+/// Has `program` read `dir` again: "Open with" lists find the entry then, and
+/// the desktop knows the file type. The menu notices the entry by itself.
 /// Cliptera doesn't wait for it.
-fn refresh(dir: &Path) {
-    let mut command = Command::new("update-desktop-database");
+fn refresh(program: &str, dir: &Path) {
+    let mut command = Command::new(program);
     command
         .arg(dir)
         .stdin(Stdio::null())
@@ -270,7 +312,7 @@ mod tests {
         (root, program)
     }
 
-    fn read(dir: &Path) -> String {
+    fn entry_in(dir: &Path) -> String {
         std::fs::read_to_string(dir.join(FILE)).unwrap()
     }
 
@@ -294,7 +336,7 @@ mod tests {
         let (root, program) = archive(home.path(), "Cliptera");
 
         assert_eq!(update(&menu, &program).unwrap(), Outcome::Written);
-        let text = read(&menu);
+        let text = entry_in(&menu);
         let has = |line: String| assert!(text.lines().any(|l| l == line), "{line} in\n{text}");
         has(format!("Exec=\"{}\" %U", program.display()));
         has(format!("TryExec={}", program.display()));
@@ -307,9 +349,9 @@ mod tests {
 
         let (moved, program) = archive(home.path(), "Moved");
         assert_eq!(update(&menu, &program).unwrap(), Outcome::Written);
-        assert!(read(&menu).contains(&format!("TryExec={}", program.display())));
-        assert!(!read(&menu).contains(&root.display().to_string()));
-        assert!(read(&menu).contains(&format!("{MARK}={}", moved.display())));
+        assert!(entry_in(&menu).contains(&format!("TryExec={}", program.display())));
+        assert!(!entry_in(&menu).contains(&root.display().to_string()));
+        assert!(entry_in(&menu).contains(&format!("{MARK}={}", moved.display())));
     }
 
     #[test]
@@ -327,12 +369,12 @@ mod tests {
         let (_, program) = archive(home.path(), "Cliptera");
 
         assert_eq!(update(&menu, &program).unwrap(), Outcome::Unchanged);
-        assert_eq!(read(&menu), own);
+        assert_eq!(entry_in(&menu), own);
 
         // Its program deleted, the entry would start nothing.
         std::fs::remove_file(&old_program).unwrap();
         assert_eq!(update(&menu, &program).unwrap(), Outcome::Written);
-        assert!(read(&menu).contains(&format!("TryExec={}", program.display())));
+        assert!(entry_in(&menu).contains(&format!("TryExec={}", program.display())));
     }
 
     #[test]
@@ -354,6 +396,41 @@ mod tests {
         std::fs::remove_file(&program).unwrap();
         assert_eq!(update(&menu, &installed).unwrap(), Outcome::Removed);
         assert!(!menu.join(FILE).exists());
+    }
+
+    #[test]
+    fn saved_projects_are_a_file_type_while_the_entry_is_there() {
+        use crate::domain::project::EXTENSION;
+
+        // The entry opens the type that the definition gives the files.
+        let name = "application/x-cliptera-project";
+        assert!(TYPE.contains(&format!("<mime-type type=\"{name}\">")));
+        assert!(TYPE.contains(&format!("<glob pattern=\"*.{EXTENSION}\"/>")));
+        assert!(TEMPLATE
+            .lines()
+            .any(|line| line.starts_with("MimeType=") && line.contains(&format!("{name};"))));
+
+        let home = tempfile::tempdir().unwrap();
+        let (menu, types) = (home.path().join("applications"), home.path().join("mime"));
+        let file = types.join(TYPE_FILE);
+        // Without an entry nothing would open them.
+        assert!(!update_type(&types, &menu).unwrap() && !types.exists());
+
+        let (_, program) = archive(home.path(), "Cliptera");
+        update(&menu, &program).unwrap();
+        assert!(update_type(&types, &menu).unwrap());
+        assert_eq!(std::fs::read_to_string(&file).unwrap(), TYPE);
+        assert!(!update_type(&types, &menu).unwrap(), "already there");
+        // An earlier Cliptera's is brought up to date.
+        std::fs::write(&file, "<mime-info/>").unwrap();
+        assert!(update_type(&types, &menu).unwrap());
+        assert_eq!(std::fs::read_to_string(&file).unwrap(), TYPE);
+
+        // It goes with the entry; one that isn't Cliptera's stays.
+        std::fs::remove_file(menu.join(FILE)).unwrap();
+        assert!(update_type(&types, &menu).unwrap() && !file.exists());
+        std::fs::write(&file, "<mime-info/>").unwrap();
+        assert!(!update_type(&types, &menu).unwrap() && file.is_file());
     }
 
     #[test]

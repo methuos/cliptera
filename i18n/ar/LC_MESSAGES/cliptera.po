@@ -14,13 +14,10 @@ msgstr "أفلِت لإضافته إلى التحرير"
 msgid "Drop to open this video"
 msgstr "أفلِت لفتح هذا الفيديو"
 
-msgid "Output filename (optional)"
-msgstr "اسم ملف الإخراج (اختياري)"
+msgid "File name (optional)"
+msgstr "اسم الملف (اختياري)"
 
-msgid "Output filename"
-msgstr "اسم ملف الإخراج"
-
-msgid "Clip Range"
+msgid "Clip range"
 msgstr "نطاق المقطع"
 
 msgid "Click to see any moment. Drag the handles, or press I and O, to choose the clip"
@@ -144,8 +141,8 @@ msgstr "قصّ المقطع"
 msgid "a live clip"
 msgstr "حفظ المقطع المباشر"
 
-msgid "a video in Convey"
-msgstr "فيديو Convey"
+msgid "a video in Cuts & Subtitles"
+msgstr "فيديو القص والترجمة"
 
 msgid "subtitles"
 msgstr "كتابة الترجمة"
@@ -204,8 +201,8 @@ msgstr "هذه القائمة"
 msgid "Player"
 msgstr "المشغّل"
 
-msgid "On every page that plays a video, except Edit."
-msgstr "في كل صفحة تعرض فيديو، عدا التحرير."
+msgid "On every page that plays a video, except Speaker View and Edit."
+msgstr "في كل صفحة تشغّل فيديو، عدا عرض المتحدث والتحرير."
 
 msgid "Space"
 msgstr "مسافة"
@@ -222,8 +219,8 @@ msgstr "رجوع أو تقدّم 1 ث"
 msgid "Mute"
 msgstr "كتم الصوت"
 
-msgid "On Clip, and on 9:16 for a video or a file."
-msgstr "في مقطع، وفي 9:16 لفيديو أو ملف."
+msgid "On Clip, and on Vertical for a video or a file."
+msgstr "في المقطع، وفي العمودي لفيديو أو ملف."
 
 msgid "Edit"
 msgstr "تحرير"
@@ -264,11 +261,8 @@ msgstr "جارٍ الإلغاء…"
 msgid "Cancel export"
 msgstr "إلغاء التصدير"
 
-msgid "Start Clip"
-msgstr "بدء القص"
-
-msgid "Stop / Cancel"
-msgstr "إيقاف / إلغاء"
+msgid "Save clip"
+msgstr "حفظ المقطع"
 
 msgid "Downloading…"
 msgstr "جارٍ التنزيل…"
@@ -276,13 +270,13 @@ msgstr "جارٍ التنزيل…"
 msgid "Download"
 msgstr "تنزيل"
 
-msgid "Start Recording"
+msgid "Start recording"
 msgstr "بدء التسجيل"
 
 msgid "Finishing…"
 msgstr "جارٍ الإنهاء…"
 
-msgid "Stop & Save"
+msgid "Stop and save"
 msgstr "إيقاف وحفظ"
 
 msgid "Cancel recording"
@@ -294,11 +288,11 @@ msgstr "متابعة التسجيل"
 msgid "Delete the footage"
 msgstr "حذف اللقطات"
 
-msgid "Building 9:16 clip…"
-msgstr "جارٍ إنشاء مقطع 9:16…"
+msgid "Saving vertical clip…"
+msgstr "جارٍ حفظ المقطع العمودي…"
 
-msgid "Save 9:16 Clip"
-msgstr "حفظ مقطع 9:16"
+msgid "Save vertical clip"
+msgstr "حفظ المقطع العمودي"
 
 msgid "Save with subtitles"
 msgstr "حفظ مع الترجمة"
@@ -315,8 +309,17 @@ msgstr "كتابة الترجمة"
 msgid "Write"
 msgstr "كتابة"
 
+msgid "Save"
+msgstr "حفظ"
+
 msgid "Set up subtitles"
 msgstr "إعداد الترجمة"
+
+msgid "Set up subtitles ({})"
+msgstr "إعداد الترجمة ({})"
+
+msgid "Set up"
+msgstr "إعداد"
 
 msgid "Show in folder"
 msgstr "عرض في المجلد"
@@ -363,11 +366,7 @@ msgstr "ظهور تدريجي"
 msgid "Fade out"
 msgstr "اختفاء تدريجي"
 
-msgid "Rotate"
-msgstr "تدوير"
 
-msgid "Flip"
-msgstr "قلب"
 
 msgid "Delete"
 msgstr "حذف"
@@ -375,8 +374,8 @@ msgstr "حذف"
 msgid "Text"
 msgstr "نص"
 
-msgid "Type here"
-msgstr "اكتب هنا"
+msgid "Type your text"
+msgstr "اكتب نصك"
 
 msgid "Size"
 msgstr "الحجم"
@@ -411,8 +410,6 @@ msgstr "تغيير"
 msgid "Change the fonts"
 msgstr "تغيير الخطوط"
 
-msgid "Drag the text on the video to place it, and on the timeline to time it."
-msgstr "اسحب النص على الفيديو لتحديد مكانه، وعلى الخط الزمني لتحديد توقيته."
 
 msgid "Copy"
 msgstr "نسخ"
@@ -423,14 +420,9 @@ msgstr "تلاشٍ في النهاية"
 msgid "The music repeats until the video ends."
 msgstr "تتكرر الموسيقى حتى نهاية الفيديو."
 
-msgid "Remove music"
-msgstr "إزالة الموسيقى"
 
 msgid "Video"
 msgstr "الفيديو"
-
-msgid "Shape"
-msgstr "الأبعاد"
 
 msgid "Original"
 msgstr "الأصلي"
@@ -516,14 +508,12 @@ msgstr "لحظة مختارة: اسحبها إلى البداية"
 msgid "Drag to the start"
 msgstr "اسحب إلى البداية"
 
-msgid "Start"
-msgstr "البداية"
+msgid "Picked"
+msgstr "مختارة"
 
 msgid "Reading video…"
 msgstr "جارٍ قراءة الفيديو…"
 
-msgid "Add a video, or press + on one above, to start editing"
-msgstr "أضف فيديو، أو اضغط + على أحدها في الأعلى، لتبدأ التحرير"
 
 msgid "Hook: drag under the best moments of the video to pick them"
 msgstr "الهوك: اسحب تحت أفضل لحظات الفيديو لاختيارها"
@@ -558,17 +548,11 @@ msgstr "مقطع"
 msgid "Loading Cliptera"
 msgstr "جارٍ تحميل Cliptera"
 
-msgid "Hide sidebar (Ctrl+B)"
-msgstr "إخفاء الشريط الجانبي (Ctrl+B)"
-
-msgid "Show sidebar (Ctrl+B)"
-msgstr "إظهار الشريط الجانبي (Ctrl+B)"
-
 msgid "Record"
 msgstr "تسجيل"
 
-msgid "Convey"
-msgstr "Convey"
+msgid "Cuts & Subtitles"
+msgstr "القص والترجمة"
 
 msgid " — ready in Edit"
 msgstr " — جاهز في التحرير"
@@ -594,11 +578,14 @@ msgstr "طريقة الإخراج"
 msgid "Auto"
 msgstr "تلقائي"
 
-msgid "Fast Copy"
+msgid "Fast copy"
 msgstr "نسخ سريع"
 
 msgid "Accurate"
 msgstr "دقيق"
+
+msgid "Vertical"
+msgstr "عمودي"
 
 msgid "Vertical (9:16)"
 msgstr "عمودي (9:16)"
@@ -606,11 +593,8 @@ msgstr "عمودي (9:16)"
 msgid "Audio only"
 msgstr "الصوت فقط"
 
-msgid "Close source"
-msgstr "إغلاق المصدر"
-
-msgid "NAVIGATION"
-msgstr "التنقّل"
+msgid "Close video"
+msgstr "إغلاق الفيديو"
 
 msgid "LIVE"
 msgstr "مباشر"
@@ -636,11 +620,8 @@ msgstr "فتح مجددًا"
 msgid "Clear list"
 msgstr "مسح القائمة"
 
-msgid "No video opened"
-msgstr "لم يُفتح فيديو"
-
-msgid "No source loaded"
-msgstr "لا يوجد مصدر"
+msgid "Nothing open yet"
+msgstr "لا شيء مفتوح بعد"
 
 msgid "Open a video that is already on this computer."
 msgstr "افتح فيديو موجودًا على هذا الحاسوب."
@@ -675,17 +656,14 @@ msgstr "الصق رابطًا من YouTube أو Twitch أو Kick…"
 msgid "Paste a video link"
 msgstr "الصق رابط فيديو"
 
-msgid "Source URL"
-msgstr "رابط المصدر"
+msgid "Video link"
+msgstr "رابط الفيديو"
 
-msgid "Paste link and validate"
-msgstr "لصق الرابط والتحقق منه"
+msgid "Paste a link and open it"
+msgstr "لصق رابط وفتحه"
 
-msgid "Validating…"
-msgstr "جارٍ التحقق…"
-
-msgid "Validate"
-msgstr "تحقّق"
+msgid "Open link"
+msgstr "فتح الرابط"
 
 msgid "Open local file"
 msgstr "فتح ملف محلي"
@@ -732,10 +710,10 @@ msgstr "طول كل جزء"
 msgid "Layout"
 msgstr "التخطيط"
 
-msgid "9:16 Blur"
+msgid "9:16 blur"
 msgstr "9:16 ضبابي"
 
-msgid "9:16 Fill"
+msgid "9:16 fill"
 msgstr "9:16 ملء"
 
 msgid "Level audio"
@@ -840,11 +818,8 @@ msgstr "فتح فيديو آخر"
 msgid "Open video"
 msgstr "فتح فيديو"
 
-msgid "Create New Clip"
-msgstr "إنشاء مقطع جديد"
-
-msgid "Watch the source while you mark and create clips — local files, VODs and live streams."
-msgstr "شاهد المصدر وأنت تحدّد المقاطع وتنشئها — ملفات محلية وفيديوهات وبث مباشر."
+msgid "Save any part of a file, an online video or a live stream."
+msgstr "احفظ أي جزء من ملف أو فيديو على الإنترنت أو بث مباشر."
 
 msgid "Go to Record"
 msgstr "الذهاب إلى التسجيل"
@@ -852,7 +827,7 @@ msgstr "الذهاب إلى التسجيل"
 msgid "The open video is already on this computer. Paste a link to download another one."
 msgstr "الفيديو المفتوح موجود على هذا الحاسوب. الصق رابطًا لتنزيل فيديو آخر."
 
-msgid "File is gone"
+msgid "File not found"
 msgstr "الملف غير موجود"
 
 msgid "Remove "
@@ -879,32 +854,11 @@ msgstr "تراجع (Ctrl+Z)"
 msgid "Redo (Ctrl+Shift+Z)"
 msgstr "إعادة (Ctrl+Shift+Z)"
 
-msgid "Export name"
-msgstr "اسم التصدير"
-
 msgid "Split"
 msgstr "تقسيم"
 
 msgid "Split (S)"
 msgstr "تقسيم (S)"
-
-msgid "Delete (Del)"
-msgstr "حذف (Del)"
-
-msgid "Duplicate (Ctrl+D)"
-msgstr "تكرار (Ctrl+D)"
-
-msgid "Play moment earlier in the hook"
-msgstr "تقديم اللحظة في الهوك"
-
-msgid "Move clip earlier"
-msgstr "تقديم المقطع"
-
-msgid "Play moment later in the hook"
-msgstr "تأخير اللحظة في الهوك"
-
-msgid "Move clip later"
-msgstr "تأخير المقطع"
 
 msgid "Add text"
 msgstr "إضافة نص"
@@ -912,37 +866,28 @@ msgstr "إضافة نص"
 msgid "Choose music"
 msgstr "اختيار موسيقى"
 
-msgid "Hook"
-msgstr "الهوك"
-
-msgid "Hook: drag under the best moments, then drag them to the start of the Hook row"
-msgstr "الهوك: اسحب تحت أفضل اللحظات، ثم اسحبها إلى بداية صف الهوك"
-
 msgid "Zoom timeline out"
 msgstr "تصغير الخط الزمني"
 
 msgid "Zoom timeline in"
 msgstr "تكبير الخط الزمني"
 
-msgid "Record Live Stream"
-msgstr "تسجيل بث مباشر"
-
-msgid "Records from now until you stop, reconnects by itself, and saves without re-encoding."
-msgstr "يسجّل من الآن حتى تتوقف، ويعيد الاتصال تلقائيًا، ويحفظ دون إعادة ترميز."
+msgid "Records a live stream from now until you stop, reconnects by itself, and saves without re-encoding."
+msgstr "يسجّل بثًا مباشرًا من الآن حتى تتوقف، ويعيد الاتصال تلقائيًا، ويحفظ دون إعادة ترميز."
 
 msgid "Ready to record"
 msgstr "جاهز للتسجيل"
 
-msgid "This source isn't live"
-msgstr "هذا المصدر ليس بثًا مباشرًا"
+msgid "This isn't a live stream"
+msgstr "هذا ليس بثًا مباشرًا"
 
-msgid "Validate a live stream to record it"
-msgstr "تحقّق من بث مباشر لتسجيله"
+msgid "Open a live stream to record it"
+msgstr "افتح بثًا مباشرًا لتسجيله"
 
 msgid "You can use every other page meanwhile. Closing Cliptera asks first."
 msgstr "يمكنك استخدام باقي الصفحات في أثناء ذلك. إغلاق Cliptera يسألك أولًا."
 
-msgid "Press Start Recording below."
+msgid "Press Start recording below."
 msgstr "اضغط بدء التسجيل في الأسفل."
 
 msgid "Finished videos are saved on the Download page."
@@ -990,11 +935,11 @@ msgstr "خيارات تنطبق على كل الصفحات."
 msgid "Output location"
 msgstr "مكان الإخراج"
 
-msgid "Where clips, downloads and recordings are saved. Without one, next to the source, or in Downloads for online videos."
-msgstr "مكان حفظ المقاطع والتنزيلات والتسجيلات. إن لم يُحدَّد: بجانب المصدر، أو في التنزيلات لفيديوهات الإنترنت."
+msgid "Where clips, downloads and recordings are saved. Without one, next to the file, or in Downloads for online videos."
+msgstr "مكان حفظ المقاطع والتنزيلات والتسجيلات. إن لم يُحدَّد: بجانب الملف، أو في التنزيلات لفيديوهات الإنترنت."
 
-msgid "Source / Downloads"
-msgstr "المصدر / التنزيلات"
+msgid "Next to the file, or Downloads"
+msgstr "بجانب الملف، أو في التنزيلات"
 
 msgid "Choose output folder"
 msgstr "اختيار مجلد الإخراج"
@@ -1056,8 +1001,8 @@ msgstr "زمرّدي"
 msgid "Jade into deep green"
 msgstr "يشمي إلى الأخضر العميق"
 
-msgid "How the webcams look on every 9:16 clip."
-msgstr "مظهر الكاميرات في كل مقطع 9:16."
+msgid "How the webcams look on every vertical clip."
+msgstr "مظهر الكاميرات في كل مقطع عمودي."
 
 msgid "Sharp corners keep the whole picture; rounded ones soften each webcam's box over the gameplay."
 msgstr "الزوايا الحادة تحفظ الصورة كاملة؛ والمستديرة تُنعّم إطار كل كاميرا فوق اللعب."
@@ -1074,11 +1019,11 @@ msgstr "زوايا ناعمة"
 msgid "Square corners"
 msgstr "زوايا مربعة"
 
-msgid "Add webcams, and move and resize them and the gameplay, on the 9:16 page."
-msgstr "أضف الكاميرات وحرّكها وغيّر حجمها هي واللعب في صفحة 9:16."
+msgid "Add webcams, and move and resize them and the gameplay, on the Vertical page."
+msgstr "أضف الكاميرات وحرّكها وغيّر حجمها هي واللعب في صفحة العمودي."
 
-msgid "Open 9:16"
-msgstr "فتح 9:16"
+msgid "Open Vertical"
+msgstr "فتح العمودي"
 
 msgid "How the texts you add in Edit look. Text with Arabic letters takes the Arabic font, other text the English one."
 msgstr "مظهر النصوص التي تضيفها في التحرير. النص ذو الحروف العربية يأخذ الخط العربي، وغيره الخط الإنجليزي."
@@ -1107,8 +1052,8 @@ msgstr "لون نص مخصص"
 msgid "Add texts on the Edit page, then change each one's colour and style there."
 msgstr "أضف النصوص في صفحة التحرير، ثم غيّر لون كل منها ونمطه هناك."
 
-msgid "How Convey's subtitles look on every video it makes: what is behind them, their colour and their fonts."
-msgstr "مظهر ترجمة Convey في كل فيديو ينتجه: خلفيتها ولونها وخطوطها."
+msgid "How the subtitles look on every video you make on Cuts & Subtitles: what is behind them, their colour and their fonts."
+msgstr "مظهر الترجمة في كل فيديو تنشئه في القص والترجمة: خلفيتها ولونها وخطوطها."
 
 msgid "Background"
 msgstr "الخلفية"
@@ -1149,11 +1094,11 @@ msgstr "للأسطر الإنجليزية، وأي سطر بلا حروف عرب
 msgid "For lines with Arabic letters, English words in them included."
 msgstr "للأسطر ذات الحروف العربية، بما فيها من كلمات إنجليزية."
 
-msgid "Choose Song or Podcast subtitles, and their style, for each video on the Convey page."
-msgstr "اختر ترجمة الأغنية أو البودكاست، ونمطها، لكل فيديو في صفحة Convey."
+msgid "Choose Song or Podcast subtitles, and their style, for each video on the Cuts & Subtitles page."
+msgstr "اختر ترجمة الأغنية أو البودكاست، ونمطها، لكل فيديو في صفحة القص والترجمة."
 
-msgid "Open Convey"
-msgstr "فتح Convey"
+msgid "Open Cuts & Subtitles"
+msgstr "فتح القص والترجمة"
 
 msgid ". Free software under the GNU GPL 3.0 or later."
 msgstr ". برنامج حر بموجب رخصة GNU GPL 3.0 أو أحدث."
@@ -1166,6 +1111,21 @@ msgstr "يفتح نموذج الملاحظات على GitHub. ليس لديك ح
 
 msgid "Updates"
 msgstr "التحديثات"
+
+msgid "Media tools"
+msgstr "أدوات الوسائط"
+
+msgid "They update by themselves after you close Cliptera."
+msgstr "تُحدَّث وحدها بعد إغلاق Cliptera."
+
+msgid "Up to date, checked today. They update by themselves after you close Cliptera."
+msgstr "مُحدَّثة، وجرى التحقق منها اليوم. تُحدَّث وحدها بعد إغلاق Cliptera."
+
+msgid "Up to date, checked yesterday. They update by themselves after you close Cliptera."
+msgstr "مُحدَّثة، وجرى التحقق منها أمس. تُحدَّث وحدها بعد إغلاق Cliptera."
+
+msgid "Last checked {}. They update by themselves after you close Cliptera."
+msgstr "جرى التحقق منها آخر مرة {0!}. تُحدَّث وحدها بعد إغلاق Cliptera."
 
 msgid "Cliptera looks for a newer version when it starts, at most once a day."
 msgstr "يبحث Cliptera عن إصدار أحدث عند تشغيله، مرة في اليوم على الأكثر."
@@ -1197,11 +1157,11 @@ msgstr "الكاميرا "
 msgid "Remove webcam "
 msgstr "إزالة الكاميرا "
 
-msgid "Validate a live stream or open a video"
-msgstr "تحقّق من بث مباشر أو افتح فيديو"
+msgid "Open a live stream or a video"
+msgstr "افتح بثًا مباشرًا أو فيديو"
 
-msgid "The 9:16 frame"
-msgstr "إطار 9:16"
+msgid "The vertical frame"
+msgstr "الإطار العمودي"
 
 msgid "GAMEPLAY"
 msgstr "اللعب"
@@ -1245,8 +1205,8 @@ msgstr "رتّب المقطع"
 msgid "Overlay"
 msgstr "فوق الصورة"
 
-msgid "9:16 settings"
-msgstr "إعدادات 9:16"
+msgid "Vertical settings"
+msgstr "إعدادات العمودي"
 
 msgid "Setting up Cliptera"
 msgstr "جارٍ إعداد Cliptera"
@@ -1263,8 +1223,8 @@ msgstr "تعذّر تثبيت الأدوات التي تشغّل الفيديو�
 msgid "Continue without"
 msgstr "المتابعة بدونها"
 
-msgid "Platform: Waiting for URL..."
-msgstr "المنصة: بانتظار الرابط..."
+msgid "Waiting for a link"
+msgstr "بانتظار رابط"
 
 msgid "Preview not available yet"
 msgstr "المعاينة غير متاحة بعد"
@@ -1274,12 +1234,6 @@ msgstr "اللغة"
 
 msgid "The language of the whole window. Subtitles and texts keep their own."
 msgstr "لغة النافذة كلها. تبقى الترجمة والنصوص بلغتها."
-
-msgid "Hook {} s"
-msgstr "الهوك {} ث"
-
-msgid "Play the hook, {}, then the video"
-msgstr "تشغيل الهوك، {}، ثم الفيديو"
 
 msgid "Use {} as music"
 msgstr "استخدام {} كموسيقى"
@@ -1334,8 +1288,8 @@ msgstr "التشغيل غير متاح"
 msgid "Saving selected packets…"
 msgstr "جارٍ حفظ الجزء المحدد…"
 
-msgid "The 9:16 clip wasn't saved"
-msgstr "لم يُحفظ مقطع 9:16"
+msgid "The vertical clip wasn't saved"
+msgstr "لم يُحفظ المقطع العمودي"
 
 msgid "Starting…"
 msgstr "جارٍ البدء…"
@@ -1359,7 +1313,7 @@ msgid "Type how many minutes to clip, for example 1 or 2.5"
 msgstr "اكتب عدد الدقائق المراد قصها، مثل 1 أو 2.5"
 
 msgid "Nothing to clip yet: {}"
-msgstr "لا شيء للقص بعد: {}"
+msgstr "لا شيء للقص بعد: {!}"
 
 msgid "Loading {}…"
 msgstr "جارٍ تحميل {}…"
@@ -1410,13 +1364,13 @@ msgid "The site keeps the broadcast only up to {}"
 msgstr "يحتفظ الموقع بالبث حتى {} فقط"
 
 msgid "A piece of the broadcast couldn't be had: {}"
-msgstr "تعذّر الحصول على قطعة من البث: {}"
+msgstr "تعذّر الحصول على قطعة من البث: {!}"
 
 msgid "Saving a clip needs FFmpeg and ffprobe"
 msgstr "حفظ المقطع يحتاج FFmpeg و ffprobe"
 
 msgid "The clip couldn't be saved: {}"
-msgstr "تعذّر حفظ المقطع: {}"
+msgstr "تعذّر حفظ المقطع: {!}"
 
 msgid "Only {} of the stream was kept, so that was saved instead of {}"
 msgstr "لم يُحفظ من البث سوى {0}، فحُفظ ذلك بدلًا من {1}"
@@ -1439,9 +1393,6 @@ msgstr "جارٍ بدء التنزيل"
 msgid "Starting recording"
 msgstr "جارٍ بدء التسجيل"
 
-msgid "Preparing source…"
-msgstr "جارٍ تجهيز المصدر…"
-
 msgid "Connecting to live stream…"
 msgstr "جارٍ الاتصال بالبث المباشر…"
 
@@ -1463,8 +1414,8 @@ msgstr "ترميز الصوت: {}"
 msgid "Open a video from this computer first"
 msgstr "افتح فيديو من هذا الحاسوب أولًا"
 
-msgid "Convey needs a video"
-msgstr "يحتاج Convey إلى فيديو"
+msgid "This file has no picture to cut"
+msgstr "لا صورة في هذا الملف لقصّها"
 
 msgid "Pauses and subtitles need a video with sound"
 msgstr "الفواصل والترجمة تحتاج إلى فيديو فيه صوت"
@@ -1500,31 +1451,22 @@ msgid "Subtitles are ready"
 msgstr "الترجمة جاهزة"
 
 msgid "Subtitles could not be set up: {}"
-msgstr "تعذّر إعداد الترجمة: {}"
+msgstr "تعذّر إعداد الترجمة: {!}"
 
-msgid "Convey didn't finish"
-msgstr "لم يكتمل Convey"
+msgid "Cuts & Subtitles didn't finish"
+msgstr "لم يكتمل القص والترجمة"
 
 msgid "Nothing in it is sung: it only has what a lyrics page adds, so the subtitles show what was heard."
 msgstr "لا شيء فيه يُغنّى: فيه فقط ما تضيفه صفحات الكلمات، لذا تعرض الترجمة ما سُمع."
 
 msgid "The subtitles show your {}, timed by the voice."
-msgstr "تعرض الترجمة {}، موقّتة مع الصوت."
-
-msgid "Only {} heard just as written, so check the times below."
-msgstr "سُمع {} فقط كما كُتب، فراجع التوقيتات في الأسفل."
+msgstr "تعرض الترجمة كلماتك ({!})، موقّتة مع الصوت."
 
 msgid "Much of it wasn't heard in this video and sits at its start or end: paste only what this video says."
 msgstr "لم يُسمع كثير منه في هذا الفيديو فوُضع في بدايته أو نهايته: الصق فقط ما يقوله هذا الفيديو."
 
-msgid "Left out what the lyrics page added: {}{}."
-msgstr "حُذف ما أضافته صفحة الكلمات: {}{}."
-
 msgid "Empty the box to show what was heard instead."
 msgstr "أفرغ المربع لعرض ما سُمع بدلًا منه."
-
-msgid "Saved {} · {}{}"
-msgstr "حُفظ {} · {}{}"
 
 msgid "Move the playhead inside a clip to split it"
 msgstr "ضع مؤشر التشغيل داخل مقطع لتقسيمه"
@@ -1566,7 +1508,7 @@ msgid "The export failed"
 msgstr "فشل التصدير"
 
 msgid "Export failed: {}"
-msgstr "فشل التصدير: {}"
+msgstr "فشل التصدير: {!}"
 
 msgid "Cliptera {} installs when Cliptera closes"
 msgstr "يُثبَّت Cliptera {} عند إغلاق Cliptera"
@@ -1592,8 +1534,8 @@ msgstr "جارٍ كتابة المقطع"
 msgid "Writing the edited video"
 msgstr "جارٍ كتابة الفيديو المحرَّر"
 
-msgid "Online media transfer in progress"
-msgstr "جارٍ نقل الوسائط من الإنترنت"
+msgid "1 download in progress"
+msgstr "تنزيل واحد جارٍ"
 
 msgid "Saving recording"
 msgstr "جارٍ حفظ التسجيل"
@@ -1610,11 +1552,8 @@ msgstr "أداة مطلوبة أو أكثر غير متاحة"
 msgid "Checking dependencies"
 msgstr "جارٍ فحص الأدوات المطلوبة"
 
-msgid "System is ready to clip"
-msgstr "النظام جاهز للقص"
-
-msgid "Accurate Encode"
-msgstr "ترميز دقيق"
+msgid "Everything is ready"
+msgstr "كل شيء جاهز"
 
 msgid "Unknown platform"
 msgstr "منصة غير معروفة"
@@ -1647,10 +1586,10 @@ msgid "Cliptera wasn't allowed to install it: {}"
 msgstr "لم يُسمح لـ Cliptera بتثبيته: {}"
 
 msgid "Couldn't write to {}: {}"
-msgstr "تعذّرت الكتابة في {}: {}"
+msgstr "تعذّرت الكتابة في {}: {!}"
 
 msgid "It couldn't be unpacked: {}"
-msgstr "تعذّر فك ضغطه: {}"
+msgstr "تعذّر فك ضغطه: {!}"
 
 msgid "It isn't an archive of Cliptera."
 msgstr "ليس أرشيفًا لـ Cliptera."
@@ -1659,7 +1598,7 @@ msgid "The archive has no Cliptera in it."
 msgstr "لا يحتوي الأرشيف على Cliptera."
 
 msgid "Couldn't replace {}: {}"
-msgstr "تعذّر استبدال {}: {}"
+msgstr "تعذّر استبدال {}: {!}"
 
 msgid "Listening to the audio"
 msgstr "جارٍ الاستماع إلى الصوت"
@@ -1671,13 +1610,13 @@ msgid "Cutting part {} of {}"
 msgstr "جارٍ قص الجزء {0} من {1}"
 
 msgid "Part {} of {}: {}"
-msgstr "الجزء {0} من {1}: {2}"
+msgstr "الجزء {0} من {1}: {2!}"
 
 msgid "Output needs a folder name"
 msgstr "الإخراج يحتاج اسم مجلد"
 
 msgid "Cannot create output folder: {}"
-msgstr "تعذّر إنشاء مجلد الإخراج: {}"
+msgstr "تعذّر إنشاء مجلد الإخراج: {!}"
 
 msgid "Too many folders with this name"
 msgstr "مجلدات كثيرة جدًا بهذا الاسم"
@@ -1727,8 +1666,8 @@ msgstr "فشل الترميز على {0}، فيتولاه المعالج: {1}"
 msgid "The graphics card is not used for encoding until Cliptera starts again"
 msgstr "لن تُستخدم بطاقة الرسوميات للترميز حتى يُعاد تشغيل Cliptera"
 
-msgid "The clip is {} s shorter than selected: the source has no more there."
-msgstr "المقطع أقصر بـ {} ث مما حُدّد: لا مزيد في المصدر هناك."
+msgid "The clip is {} s shorter than selected: the video has no more there."
+msgstr "المقطع أقصر بـ {} ث مما حُدّد: لا مزيد في الفيديو هناك."
 
 msgid "Recording · {}s captured"
 msgstr "تسجيل · التُقط {} ث"
@@ -1761,7 +1700,7 @@ msgid "Download failed SHA-256 verification"
 msgstr "فشل التحقق من التنزيل (SHA-256)"
 
 msgid "The download failed: {}"
-msgstr "فشل التنزيل: {}"
+msgstr "فشل التنزيل: {!}"
 
 msgid "No installer for this platform"
 msgstr "لا يوجد مثبّت لهذا النظام"
@@ -1791,13 +1730,13 @@ msgid "Only {} GB free in {}: online videos are kept in memory, a few minutes of
 msgstr "المساحة الحرة {0} غيغابايت فقط في {1}: تُحفظ فيديوهات الإنترنت في الذاكرة، بضع دقائق منها"
 
 msgid "Cannot write to output folder: {}"
-msgstr "تعذّرت الكتابة في مجلد الإخراج: {}"
+msgstr "تعذّرت الكتابة في مجلد الإخراج: {!}"
 
 msgid "Output needs a file name"
 msgstr "الإخراج يحتاج اسم ملف"
 
 msgid "Cannot save {}: {}"
-msgstr "تعذّر حفظ {}: {}"
+msgstr "تعذّر حفظ {}: {!}"
 
 msgid "Too many files with this name; choose a different output name"
 msgstr "ملفات كثيرة جدًا بهذا الاسم؛ اختر اسم إخراج آخر"
@@ -1881,7 +1820,7 @@ msgid "Processing video…"
 msgstr "جارٍ معالجة الفيديو…"
 
 msgid "Cannot record here: {}"
-msgstr "تعذّر التسجيل هنا: {}"
+msgstr "تعذّر التسجيل هنا: {!}"
 
 msgid "The unfinished recording stays in {} and is saved when Cliptera starts again"
 msgstr "يبقى التسجيل غير المكتمل في {} ويُحفظ عند تشغيل Cliptera مجددًا"
@@ -1941,16 +1880,16 @@ msgid "The file doesn't contain any video or audio."
 msgstr "الملف لا يحتوي على فيديو أو صوت."
 
 msgid "This file isn't supported: {}."
-msgstr "هذا الملف غير مدعوم: {}."
+msgstr "هذا الملف غير مدعوم: {!}."
 
-msgid "Unable to inspect this source"
-msgstr "تعذّر فحص هذا المصدر"
+msgid "This link couldn't be opened"
+msgstr "تعذّر فتح هذا الرابط"
 
 msgid "That isn't a usable link: {}."
 msgstr "هذا ليس رابطًا صالحًا: {}."
 
-msgid "Inspecting the source took too long. Check your connection and try again."
-msgstr "استغرق فحص المصدر وقتًا طويلًا. تحقّق من اتصالك وحاول مجددًا."
+msgid "Checking the link took too long. Check your connection and try again."
+msgstr "استغرق التحقق من الرابط وقتًا طويلًا. تحقّق من اتصالك وحاول مجددًا."
 
 msgid "This link is a {}. Paste a link to a single video."
 msgstr "هذا الرابط {}. الصق رابط فيديو واحد."
@@ -1970,8 +1909,8 @@ msgstr "تعذّر الوصول إلى الموقع. تحقّق من اتصال�
 msgid "The download or recording could not be completed."
 msgstr "تعذّر إكمال التنزيل أو التسجيل."
 
-msgid "yt-dlp is required to inspect online video sources."
-msgstr "يلزم yt-dlp لفحص مصادر الفيديو على الإنترنت."
+msgid "yt-dlp is needed to open links."
+msgstr "يلزم yt-dlp لفتح الروابط."
 
 msgid "yt-dlp couldn't be started."
 msgstr "تعذّر تشغيل yt-dlp."
@@ -1982,8 +1921,8 @@ msgstr "هذا الرابط غير مدعوم. الصق رابط فيديو وا
 msgid "Nothing can be played at this link. The video may be private, removed or region-locked."
 msgstr "لا شيء يمكن تشغيله في هذا الرابط. قد يكون الفيديو خاصًا أو محذوفًا أو محجوبًا في منطقتك."
 
-msgid "yt-dlp couldn't read this source."
-msgstr "تعذّر على yt-dlp قراءة هذا المصدر."
+msgid "yt-dlp couldn't read this link."
+msgstr "تعذّر على yt-dlp قراءة هذا الرابط."
 
 msgid "yt-dlp returned information Cliptera couldn't understand."
 msgstr "أعاد yt-dlp معلومات لم يستطع Cliptera فهمها."
@@ -1995,7 +1934,7 @@ msgid "Exports {}×{} at {} fps"
 msgstr "يُصدَّر {}×{} بمعدل {} إطار/ث"
 
 msgid "No preview: {}"
-msgstr "لا معاينة: {}"
+msgstr "لا معاينة: {!}"
 
 msgid "Add a video to start editing"
 msgstr "أضف فيديو لتبدأ التحرير"
@@ -2006,7 +1945,7 @@ msgstr "صندوق داكن"
 msgid "Light box"
 msgstr "صندوق فاتح"
 
-# How subtitles look, on Convey: "Dark box · Anton, Cairo", the fonts'
+# How subtitles look, on Cuts & Subtitles: "Dark box · Anton, Cairo", the fonts'
 # names as they are.
 msgid "{} · {}, {}"
 msgstr "{0} · {1}، {2}"
@@ -2023,35 +1962,26 @@ msgstr "خُزّن {} ث فقط حتى الآن؛ الحفظ الآن يأخذ �
 msgid "Saves the last {} when you press Save"
 msgstr "يحفظ آخر {} عند الضغط على حفظ"
 
-msgid "Not a valid URL: {}"
-msgstr "ليس رابطًا صالحًا: {}"
+msgid "Not a valid link: {}"
+msgstr "ليس رابطًا صالحًا: {!}"
 
 msgid "Only http and https links are supported (got {}:)"
 msgstr "تُدعم روابط http وhttps فقط (وليس {}:)"
 
-msgid "Inspecting source with yt-dlp…"
-msgstr "جارٍ فحص المصدر بـ yt-dlp…"
+msgid "Couldn't open it: {}"
+msgstr "تعذّر فتحه: {!}"
 
-msgid "Inspecting {} source with yt-dlp…"
-msgstr "جارٍ فحص مصدر {} بـ yt-dlp…"
+msgid "Unknown site ({}) · press Open link to try it"
+msgstr "موقع غير معروف ({}) · اضغط فتح الرابط لتجربته"
 
-msgid "Source validated"
-msgstr "تم التحقق من المصدر"
+msgid "{} · yt-dlp is needed to open it"
+msgstr "{} · يلزم yt-dlp لفتحه"
 
-msgid "Validation failed: {}"
-msgstr "فشل التحقق: {}"
+msgid "{} · press Open link"
+msgstr "{} · اضغط فتح الرابط"
 
-msgid "Unrecognised site ({}) · Validate to check whether yt-dlp supports it"
-msgstr "موقع غير معروف ({}) · تحقّق لمعرفة ما إذا كان yt-dlp يدعمه"
-
-msgid "{} detected · yt-dlp is required to validate it"
-msgstr "اكتُشف {} · يلزم yt-dlp للتحقق منه"
-
-msgid "{} detected · press Validate to inspect it"
-msgstr "اكتُشف {} · اضغط تحقّق لفحصه"
-
-msgid "{} · Source validated"
-msgstr "{} · تم التحقق من المصدر"
+msgid "{} · Ready"
+msgstr "{} · جاهز"
 
 msgid "Recording {}"
 msgstr "جارٍ تسجيل {}"
@@ -2060,7 +1990,7 @@ msgid "Recording saved: {}"
 msgstr "حُفظ التسجيل: {}"
 
 msgid "Recording failed: {}"
-msgstr "فشل التسجيل: {}"
+msgstr "فشل التسجيل: {!}"
 
 msgid "Makes 1 part: the whole video."
 msgstr "يُنتج جزءًا واحدًا: الفيديو كاملًا."
@@ -2081,7 +2011,7 @@ msgid "Check automatic subtitles before posting."
 msgstr "راجع الترجمة التلقائية قبل النشر."
 
 msgid "Saved {} · {}"
-msgstr "حُفظ {} · {}"
+msgstr "حُفظ {} · {!}"
 
 msgid "Not saved"
 msgstr "لم يُحفظ"
@@ -2095,8 +2025,8 @@ msgstr "اختر جزءًا من البث، أو اكتب عدد الدقائق 
 msgid "Drag the range to choose what to clip, or press I and O while it plays"
 msgstr "اسحب النطاق لاختيار ما تقصّه، أو اضغط I و O أثناء التشغيل"
 
-msgid "Choose the part to save, then press Save 9:16 Clip"
-msgstr "اختر الجزء المراد حفظه، ثم اضغط حفظ مقطع 9:16"
+msgid "Choose the part to save, then press Save vertical clip"
+msgstr "اختر الجزء المراد حفظه، ثم اضغط حفظ المقطع العمودي"
 
 msgid "Webcams keep their shape; the gameplay fills its box"
 msgstr "تحتفظ الكاميرات بأبعادها؛ ويملأ اللعب إطاره"
@@ -2153,7 +2083,7 @@ msgid "The update didn't work"
 msgstr "لم ينجح التحديث"
 
 msgid "Couldn't update: {}"
-msgstr "تعذّر التحديث: {}"
+msgstr "تعذّر التحديث: {!}"
 
 msgid "Later: it installs when Cliptera closes"
 msgstr "لاحقًا: يُثبَّت عند إغلاق Cliptera"
@@ -2179,14 +2109,11 @@ msgstr "جارٍ تحميل الفيديو…"
 msgid "Reading media information…"
 msgstr "جارٍ قراءة معلومات الوسائط…"
 
-msgid "Inspecting online source…"
-msgstr "جارٍ فحص مصدر الإنترنت…"
-
 msgid "Channel: {}"
 msgstr "القناة: {}"
 
-msgid "Load a source to select a clip"
-msgstr "حمّل مصدرًا لتحديد مقطع"
+msgid "Open a video to choose a clip"
+msgstr "افتح فيديو لاختيار مقطع"
 
 msgid "Selected {} → {}"
 msgstr "المحدد {} ← {}"
@@ -2197,11 +2124,37 @@ msgstr "اسحب المقبضين أو اضغط I وO لاختيار المقط�
 msgid "Waiting for the live playback clock…"
 msgstr "بانتظار ساعة التشغيل المباشر…"
 
-msgid "The source didn't report a seekable duration"
-msgstr "لم يُبلغ المصدر عن مدة قابلة للتنقل"
+# The file dialogs
 
 msgid "Video files"
 msgstr "ملفات الفيديو"
+
+msgid "Videos and pictures"
+msgstr "فيديوهات وصور"
+
+msgid "Videos, pictures and sound"
+msgstr "فيديوهات وصور وصوت"
+
+msgid "Pictures and GIFs"
+msgstr "صور وصور GIF"
+
+msgid "Cliptera projects"
+msgstr "مشاريع Cliptera"
+
+msgid "Open a file to edit"
+msgstr "فتح ملف لتحريره"
+
+msgid "Put on top of the video"
+msgstr "وضع فوق الفيديو"
+
+msgid "Open a podcast"
+msgstr "فتح بودكاست"
+
+msgid "Add cameras"
+msgstr "إضافة كاميرات"
+
+msgid "Save project as"
+msgstr "حفظ المشروع باسم"
 
 msgid "All files"
 msgstr "كل الملفات"
@@ -2400,8 +2353,8 @@ msgstr "بلا صوت"
 msgid "On top: "
 msgstr "فوق الفيديو: "
 
-msgid "Size of "
-msgstr "حجم "
+msgid "Resize "
+msgstr "تغيير حجم "
 
 msgid "Start on top"
 msgstr "بداية ما فوق الفيديو"
@@ -2415,8 +2368,6 @@ msgstr "العتامة"
 msgid "Centre"
 msgstr "توسيط"
 
-msgid "Drag it on the video to place it and its corner to resize it; on the timeline, drag it to time it."
-msgstr "اسحبه على الفيديو لتحديد مكانه، واسحب زاويته لتغيير حجمه؛ واسحبه على الخط الزمني لتحديد توقيته."
 
 msgid "Hide the video's settings"
 msgstr "إخفاء إعدادات الفيديو"
@@ -2427,9 +2378,6 @@ msgstr "إظهار إعدادات الفيديو"
 msgid "Put a video on the timeline to choose its shape and quality."
 msgstr "ضع فيديو على الخط الزمني لتختار أبعاده وجودته."
 
-msgid "Select a clip, text or what is on top of the video to change it."
-msgstr "اختر مقطعًا أو نصًا أو ما فوق الفيديو لتغييره."
-
 msgid "Put {} on top of the video"
 msgstr "ضع {} فوق الفيديو"
 
@@ -2438,12 +2386,6 @@ msgstr "إضافة وسائط"
 
 msgid "Add videos, pictures or GIFs"
 msgstr "إضافة فيديوهات أو صور أو صور GIF"
-
-msgid "On top"
-msgstr "فوق الفيديو"
-
-msgid "Put a video, picture or GIF on top of the video"
-msgstr "ضع فيديو أو صورة أو صورة GIF فوق الفيديو"
 
 msgid "Picture  {}"
 msgstr "صورة  {}"
@@ -2456,3 +2398,1991 @@ msgstr "لا توجد فيه صورة توضع فوق الفيديو"
 
 msgid "A file on top of the video is not in the project"
 msgstr "أحد الملفات فوق الفيديو ليس في المشروع"
+
+msgid "Remove background"
+msgstr "إزالة الخلفية"
+
+msgid "No background"
+msgstr "بلا خلفية"
+
+msgid "Remove the background of webcam "
+msgstr "إزالة خلفية الكاميرا "
+
+msgid "Downloading background removal (100 MB)"
+msgstr "تنزيل أداة إزالة الخلفية (100 ميغابايت)"
+
+msgid "Downloading background removal (100 MB) — {}"
+msgstr "تنزيل أداة إزالة الخلفية (100 ميغابايت) — {}"
+
+msgid "Removing the background"
+msgstr "إزالة الخلفية جارية"
+
+msgid "Background removal couldn't be set up"
+msgstr "تعذّر إعداد إزالة الخلفية"
+
+msgid "Background removal is still being set up. Save the clip when it is done."
+msgstr "ما زال إعداد إزالة الخلفية جاريًا. احفظ المقطع عند انتهائه."
+
+msgid "Background removal is already being set up in another Cliptera window"
+msgstr "إزالة الخلفية قيد الإعداد في نافذة Cliptera أخرى"
+
+msgid "Background removal is missing after the installation"
+msgstr "أداة إزالة الخلفية غير موجودة بعد التثبيت"
+
+msgid "Background removal isn't set up. Switch it off and on again on the webcam."
+msgstr "إزالة الخلفية غير مُعدّة. أوقفها ثم شغّلها من جديد على الكاميرا."
+
+msgid "Nobody was found in webcam {}, so its background stays"
+msgstr "لم يُعثر على أحد في الكاميرا {}، لذلك بقيت خلفيتها"
+
+msgid "Nobody is seen in webcam {} now. Draw its box round the streamer"
+msgstr "لا يظهر أحد في الكاميرا {} الآن. ارسم إطارها حول صاحب البث"
+
+msgid "the background removal setup"
+msgstr "إعداد إزالة الخلفية"
+
+msgid "Open file"
+msgstr "فتح ملف"
+
+msgid "Open a file to start editing"
+msgstr "افتح ملفًا لبدء التحرير"
+
+msgid "Cut out"
+msgstr "قصّ جزء"
+
+msgid "Drag the box or its corners, or draw a new one"
+msgstr "اسحب الإطار أو زواياه، أو ارسم إطارًا جديدًا"
+
+msgid "Draw a box round the part to cut out"
+msgstr "ارسم إطارًا حول الجزء الذي تريد قصّه"
+
+msgid "Done with the box"
+msgstr "انتهيت من الإطار"
+
+msgid "Cancel cutting out"
+msgstr "إلغاء القصّ"
+
+msgid "The video's whole picture"
+msgstr "صورة الفيديو كاملة"
+
+msgid "Change its box"
+msgstr "تغيير إطاره"
+
+msgid "Save it see-through"
+msgstr "حفظه بخلفية شفافة"
+
+msgid "Save only this part"
+msgstr "حفظ هذا الجزء فقط"
+
+msgid "Saved as a video of its own (MP4)."
+msgstr "يُحفظ فيديو مستقلًا (MP4)."
+
+msgid "Saved with nothing behind the person (MOV), for video editors."
+msgstr "يُحفظ بلا شيء خلف الشخص (MOV)، لبرامج تحرير الفيديو."
+
+msgid "Saved with green behind the person (MP4)."
+msgstr "يُحفظ بلون أخضر خلف الشخص (MP4)."
+
+msgid "Part of {}"
+msgstr "جزء من {}"
+
+msgid "Nobody is seen in this part now. Draw its box round the whole person"
+msgstr "لا يظهر أحد في هذا الجزء الآن. ارسم إطاره حول الشخص كاملًا"
+
+msgid "Cutting out a part needs the preview"
+msgstr "قصّ جزء يحتاج إلى المعاينة"
+
+msgid "This part is never shown: its video isn't under it"
+msgstr "هذا الجزء لا يظهر أبدًا: الفيديو الخاص به ليس تحته"
+
+msgid "Cut out: drag it on the video to place it"
+msgstr "قُصّ الجزء: اسحبه على الفيديو لوضعه في مكانه"
+
+msgid "This video has no picture to cut a part from"
+msgstr "لا توجد في هذا الفيديو صورة يُقصّ منها جزء"
+
+msgid "Background removal is still being set up. Save when it is done."
+msgstr "ما زال إعداد إزالة الخلفية جاريًا. احفظ عند انتهائه."
+
+msgid "Background removal isn't set up. Switch it off and on again on the part."
+msgstr "إزالة الخلفية غير مُعدّة. أوقفها ثم شغّلها من جديد على الجزء."
+
+msgid "Removing the background {}"
+msgstr "إزالة الخلفية جارية {}"
+
+msgid "nobody was found in this part. Draw its box round the whole person"
+msgstr "لم يُعثر على أحد في هذا الجزء. ارسم إطاره حول الشخص كاملًا"
+
+msgid "Nobody was found in a part cut out, so its background stays there"
+msgstr "لم يُعثر على أحد في جزء مقصوص، لذلك بقيت خلفيته هناك"
+
+# Speaker View
+
+msgid "Speaker View"
+msgstr "عرض المتحدث"
+
+msgid "Drop to add to Speaker View"
+msgstr "أفلِت لإضافته إلى عرض المتحدث"
+
+msgid "Turns a podcast into a short video that follows who speaks."
+msgstr "يحوّل البودكاست إلى فيديو قصير يتبع من يتحدث."
+
+msgid "Who decides the shots"
+msgstr "من يقرر اللقطات"
+
+msgid "Automatic"
+msgstr "تلقائي"
+
+msgid "Manual"
+msgstr "يدوي"
+
+msgid "Close this recording"
+msgstr "أغلق هذا التسجيل"
+
+msgid "RECORDING"
+msgstr "التسجيل"
+
+msgid "How many cameras filmed"
+msgstr "كم كاميرا صوّرت"
+
+msgid "One camera"
+msgstr "كاميرا واحدة"
+
+msgid "Several cameras"
+msgstr "عدة كاميرات"
+
+msgid "Add camera"
+msgstr "أضف كاميرا"
+
+msgid "Starts at"
+msgstr "تبدأ عند"
+
+msgid "When camera {} starts, in seconds"
+msgstr "متى تبدأ الكاميرا {}، بالثواني"
+
+msgid "s of the sound"
+msgstr "ث من الصوت"
+
+msgid "Show"
+msgstr "إظهار"
+
+msgid "Show camera {}"
+msgstr "إظهار الكاميرا {}"
+
+msgid "Use its sound"
+msgstr "استخدم صوتها"
+
+msgid "Use the sound of camera {}"
+msgstr "استخدم صوت الكاميرا {}"
+
+msgid "Sound track of camera {}"
+msgstr "المسار الصوتي للكاميرا {}"
+
+msgid "Speaker detection"
+msgstr "اكتشاف المتحدث"
+
+msgid "The picture follows who speaks"
+msgstr "الصورة تتبع من يتحدث"
+
+msgid "Auto reframing"
+msgstr "تأطير تلقائي"
+
+msgid "People are framed, and kept in the frame"
+msgstr "يوضع الأشخاص في الإطار ويبقون فيه"
+
+msgid "Smart transitions"
+msgstr "انتقالات ذكية"
+
+msgid "Glides instead of cutting where little changes"
+msgstr "تنزلق بدل القطع عندما يكون التغيير بسيطًا"
+
+msgid "Aspect ratio"
+msgstr "أبعاد الصورة"
+
+msgid "Rhythm"
+msgstr "الإيقاع"
+
+msgid "Calm"
+msgstr "هادئ"
+
+msgid "Natural"
+msgstr "طبيعي"
+
+msgid "Lively"
+msgstr "حيوي"
+
+msgid "Framing"
+msgstr "التأطير"
+
+msgid "Near"
+msgstr "قريب"
+
+msgid "Medium"
+msgstr "متوسط"
+
+msgid "Far"
+msgstr "بعيد"
+
+msgid "Speakers"
+msgstr "المتحدثون"
+
+msgid "How many people speak"
+msgstr "كم شخصًا يتحدث"
+
+msgid "Change after"
+msgstr "التغيير بعد"
+
+msgid "How long someone speaks before they are shown"
+msgstr "كم يتحدث الشخص قبل أن يظهر"
+
+msgid "Cancel setup"
+msgstr "إلغاء الإعداد"
+
+msgid "Cancel analysis"
+msgstr "إلغاء التحليل"
+
+msgid "The first analysis downloads {} MB once. Nothing of yours is uploaded."
+msgstr "التحليل الأول ينزّل {} ميغابايت مرة واحدة. لا يُرفع شيء من ملفاتك."
+
+msgid "Something changed since the analysis. Analyse again to take it into account."
+msgstr "تغيّر شيء منذ التحليل. حلّل من جديد ليؤخذ في الحسبان."
+
+msgid "Analyse again"
+msgstr "حلّل من جديد"
+
+msgid "Analyse video"
+msgstr "حلّل الفيديو"
+
+msgid "{} speaks"
+msgstr "{} يتحدث"
+
+msgid "The frame of the result"
+msgstr "إطار النتيجة"
+
+msgid "Size of the frame"
+msgstr "حجم الإطار"
+
+msgid "Result"
+msgstr "النتيجة"
+
+msgid "Hide setup"
+msgstr "إخفاء الإعداد"
+
+msgid "Show setup"
+msgstr "إظهار الإعداد"
+
+msgid "Shot before (Shift+Left)"
+msgstr "اللقطة السابقة (Shift+Left)"
+
+msgid "Next shot (Shift+Right)"
+msgstr "اللقطة التالية (Shift+Right)"
+
+msgid "Unmute (M)"
+msgstr "تشغيل الصوت (M)"
+
+msgid "Mute (M)"
+msgstr "كتم الصوت (M)"
+
+msgid "Hide results"
+msgstr "إخفاء النتائج"
+
+msgid "Show results"
+msgstr "إظهار النتائج"
+
+msgid "Name of {}"
+msgstr "اسم {}"
+
+msgid "Voice"
+msgstr "الصوت"
+
+msgid "Face"
+msgstr "الوجه"
+
+msgid "Match"
+msgstr "التطابق"
+
+msgid "Results appear here when the analysis is done."
+msgstr "تظهر النتائج هنا عند انتهاء التحليل."
+
+msgid "Add a podcast and analyse it: who speaks, and what is shown of them, appears here."
+msgstr "أضف بودكاست وحلّله: يظهر هنا من يتحدث وما يُعرض منهم."
+
+msgid "Cameras in time"
+msgstr "تزامن الكاميرات"
+
+msgid "MODELS"
+msgstr "النماذج"
+
+msgid "Installed. They run on this computer, without the internet."
+msgstr "مثبّتة. تعمل على هذا الحاسوب دون إنترنت."
+
+msgid "Not installed yet: {} MB"
+msgstr "غير مثبّتة بعد: {} ميغابايت"
+
+msgid "Install now"
+msgstr "ثبّت الآن"
+
+msgid "Click a shot on the timeline to see why it was chosen, and to change it."
+msgstr "انقر لقطة في الخط الزمني لترى سبب اختيارها ولتغييرها."
+
+msgid "Shots appear here once the video was analysed."
+msgstr "تظهر اللقطات هنا بعد تحليل الفيديو."
+
+msgid "How sure"
+msgstr "درجة التأكد"
+
+msgid "Allow manual edits"
+msgstr "السماح بالتعديل اليدوي"
+
+msgid "SHOWS"
+msgstr "تعرض"
+
+msgid "Whole scene"
+msgstr "المشهد كاملًا"
+
+msgid "Camera"
+msgstr "الكاميرا"
+
+msgid "Camera of this shot"
+msgstr "كاميرا هذه اللقطة"
+
+msgid "Glide into this shot"
+msgstr "انزلاق إلى هذه اللقطة"
+
+msgid "Only from the same camera, without a cut in between"
+msgstr "فقط من الكاميرا نفسها ودون قطع بينهما"
+
+msgid "FRAME"
+msgstr "الإطار"
+
+msgid "Put the playhead in this shot to change its frame."
+msgstr "ضع مؤشر التشغيل في هذه اللقطة لتغيير إطارها."
+
+msgid "Drag the white frame on the original picture. Drag its corner to come closer."
+msgstr "اسحب الإطار الأبيض على الصورة الأصلية. اسحب زاويته للاقتراب."
+
+msgid "This shot shows several pictures at once."
+msgstr "هذه اللقطة تعرض عدة صور معًا."
+
+msgid "Use one frame"
+msgstr "استخدم إطارًا واحدًا"
+
+msgid "Remove this move"
+msgstr "أزل هذه الحركة"
+
+msgid "Move from here on"
+msgstr "تحرّك من هنا"
+
+msgid "Remove the frame's move at the playhead"
+msgstr "أزل حركة الإطار عند مؤشر التشغيل"
+
+msgid "The frame moves from the playhead on"
+msgstr "يتحرك الإطار بدءًا من مؤشر التشغيل"
+
+msgid "Automatic frame"
+msgstr "إطار تلقائي"
+
+msgid "Resolution"
+msgstr "الدقة"
+
+msgid "Frame rate"
+msgstr "معدل الإطارات"
+
+msgid "As filmed"
+msgstr "كما صُوّر"
+
+msgid "Best"
+msgstr "الأفضل"
+
+msgid "Smaller file"
+msgstr "ملف أصغر"
+
+msgid "Even out the loudness"
+msgstr "توحيد علوّ الصوت"
+
+msgid "As loud as videos online usually are"
+msgstr "بعلوّ صوت الفيديوهات المعتاد على الإنترنت"
+
+msgid "Encode on the graphics card"
+msgstr "الترميز على بطاقة الرسوميات"
+
+msgid "For every export. Where it can't, the processor does it"
+msgstr "لكل تصدير. وإن تعذّر ذلك يتولاه المعالج"
+
+msgid "File name"
+msgstr "اسم الملف"
+
+msgid "Open in Edit"
+msgstr "افتح في التحرير"
+
+msgid "Make another version"
+msgstr "أنشئ نسخة أخرى"
+
+msgid "What this side shows"
+msgstr "ما يعرضه هذا الجانب"
+
+msgid "Results"
+msgstr "النتائج"
+
+msgid "Shot"
+msgstr "اللقطة"
+
+msgid "Editing"
+msgstr "جارٍ التعديل"
+
+msgid "Edit timeline"
+msgstr "عدّل الخط الزمني"
+
+msgid "Stop changing shots by hand"
+msgstr "أوقف تغيير اللقطات يدويًا"
+
+msgid "Merge"
+msgstr "دمج"
+
+msgid "Merge with the next shot"
+msgstr "دمج مع اللقطة التالية"
+
+msgid "The video starts here (I)"
+msgstr "يبدأ الفيديو هنا (I)"
+
+msgid "The video ends here (O)"
+msgstr "ينتهي الفيديو هنا (O)"
+
+msgid "Everything"
+msgstr "الكل"
+
+msgid "Export the whole recording"
+msgstr "صدّر التسجيل كاملًا"
+
+msgid "Look again"
+msgstr "انظر ثانية"
+
+msgid "Analyse the selected shot, or the marked part, again"
+msgstr "حلّل اللقطة المحددة أو الجزء المعلَّم من جديد"
+
+msgid "Bring back the automatic shots"
+msgstr "استعادة اللقطات التلقائية"
+
+msgid "Cameras"
+msgstr "الكاميرات"
+
+msgid "Changes"
+msgstr "التغييرات"
+
+msgid "Where {} starts"
+msgstr "حيث تبدأ لقطة {}"
+
+msgid "Cut to {}"
+msgstr "قطع إلى {}"
+
+msgid "Glide to {}"
+msgstr "انزلاق إلى {}"
+
+msgid "Add a podcast to see its timeline"
+msgstr "أضف بودكاست لترى خطه الزمني"
+
+# What Rust writes for Speaker View
+
+msgid "Speaker {}"
+msgstr "المتحدث {}"
+
+msgid "Face {}"
+msgstr "الوجه {}"
+
+msgid "Camera {}"
+msgstr "الكاميرا {}"
+
+msgid "Camera {} · {}"
+msgstr "الكاميرا {} · {}"
+
+msgid "Shot {}, {} – {}"
+msgstr "اللقطة {}، {} – {}"
+
+msgid "Open a podcast to start"
+msgstr "افتح بودكاست للبدء"
+
+msgid "Nobody speaks"
+msgstr "لا أحد يتحدث"
+
+msgid "{} speak at once"
+msgstr "{} يتحدثون معًا"
+
+msgid "Several speak at once, or answer each other quickly"
+msgstr "عدة أشخاص يتحدثون معًا أو يردّون على بعضهم بسرعة"
+
+msgid "Nobody speaks, so the picture stays calm"
+msgstr "لا أحد يتحدث، لذلك تبقى الصورة هادئة"
+
+msgid "Chosen by you"
+msgstr "من اختيارك"
+
+msgid "Speaks {} times, {} in all · seen {}%"
+msgstr "تحدّث {} مرة، {} إجمالًا · ظهر {}%"
+
+msgid "Speaks {} times, {} in all · never seen"
+msgstr "تحدّث {} مرة، {} إجمالًا · لم يظهر"
+
+msgid "Not heard speaking · seen {}%"
+msgstr "لم يُسمع متحدثًا · ظهر {}%"
+
+msgid "{} speakers"
+msgstr "{} متحدثين"
+
+msgid "{} cameras"
+msgstr "{} كاميرات"
+
+msgid "{} shots"
+msgstr "{} لقطة"
+
+msgid "Lined up when it is analysed"
+msgstr "تُزامَن عند التحليل"
+
+msgid "Its sound and its time are used"
+msgstr "يُستخدم صوتها ووقتها"
+
+msgid "In time, by its timecode"
+msgstr "متزامنة بحسب رمزها الزمني"
+
+msgid "In time, by its sound ({}% sure)"
+msgstr "متزامنة بحسب صوتها (بتأكد {}%)"
+
+msgid "In time, as you set it"
+msgstr "متزامنة كما ضبطتها"
+
+msgid "Not sure when it starts ({}%): set it yourself"
+msgstr "ليس مؤكدًا متى تبدأ ({}%): اضبطها بنفسك"
+
+msgid "It has no sound to go by: set when it starts"
+msgstr "لا صوت لها للاعتماد عليه: اضبط متى تبدأ"
+
+msgid "Taking the sound out"
+msgstr "استخراج الصوت"
+
+msgid "Lining up the cameras"
+msgstr "مزامنة الكاميرات"
+
+msgid "Telling voices apart"
+msgstr "تمييز الأصوات"
+
+msgid "Finding faces, and who of them speaks"
+msgstr "إيجاد الوجوه ومن يتحدث منهم"
+
+msgid "Deciding the shots"
+msgstr "تقرير اللقطات"
+
+msgid "Remove the other cameras first"
+msgstr "أزل الكاميرات الأخرى أولًا"
+
+msgid "At least one camera has to be shown"
+msgstr "يجب إظهار كاميرا واحدة على الأقل"
+
+msgid "Setup cancelled"
+msgstr "أُلغي الإعداد"
+
+msgid "Analysis cancelled"
+msgstr "أُلغي التحليل"
+
+msgid "All shots were decided again"
+msgstr "تقررت كل اللقطات من جديد"
+
+msgid "That would leave nothing to export"
+msgstr "لن يبقى بذلك شيء للتصدير"
+
+msgid "Cancelled. Nothing was saved"
+msgstr "أُلغي. لم يُحفظ شيء"
+
+msgid "Only videos can be added here"
+msgstr "يمكن إضافة الفيديوهات فقط هنا"
+
+msgid "This video is already there"
+msgstr "هذا الفيديو موجود بالفعل"
+
+msgid "No more than 16 cameras can be added"
+msgstr "لا يمكن إضافة أكثر من 16 كاميرا"
+
+msgid "Then this camera would never record together with the sound"
+msgstr "عندها لن تتزامن هذه الكاميرا مع الصوت أبدًا"
+
+msgid "Starting the download"
+msgstr "بدء التنزيل"
+
+msgid "Add a video first"
+msgstr "أضف فيديو أولًا"
+
+msgid "One moment: the files are still being read"
+msgstr "لحظة: ما زالت الملفات تُقرأ"
+
+msgid "Analyse the video first"
+msgstr "حلّل الفيديو أولًا"
+
+msgid "Select a shot, or set where the video starts and ends"
+msgstr "حدّد لقطة، أو اضبط بداية الفيديو ونهايته"
+
+msgid "Speaker View is ready"
+msgstr "عرض المتحدث جاهز"
+
+msgid "Speaker View could not be set up"
+msgstr "تعذّر إعداد عرض المتحدث"
+
+msgid "This recording was analysed before: its shots are back"
+msgstr "حُلّل هذا التسجيل من قبل: عادت لقطاته"
+
+msgid "This part was looked at again"
+msgstr "فُحص هذا الجزء من جديد"
+
+msgid "The Speaker View video wasn't saved"
+msgstr "لم يُحفظ فيديو عرض المتحدث"
+
+msgid "The analysis did not finish"
+msgstr "لم يكتمل التحليل"
+
+msgid "The shots are decided"
+msgstr "تقررت اللقطات"
+
+msgid "{} shots wait in Speaker View"
+msgstr "{} لقطة بانتظارك في عرض المتحدث"
+
+msgid "A camera could not be lined up by its sound. Set when it starts, then analyse again"
+msgstr "تعذّرت مزامنة كاميرا بصوتها. اضبط متى تبدأ ثم حلّل من جديد"
+
+msgid "No speech was heard, so the whole scene is shown"
+msgstr "لم يُسمع كلام، لذلك يُعرض المشهد كاملًا"
+
+msgid "Your own shots were kept. Reset decides them again"
+msgstr "بقيت لقطاتك كما هي. إعادة الضبط تقررها من جديد"
+
+msgid "{} was moved or deleted"
+msgstr "نُقل {} أو حُذف"
+
+msgid "the Speaker View setup"
+msgstr "إعداد عرض المتحدث"
+
+msgid "an analysis in Speaker View"
+msgstr "التحليل في عرض المتحدث"
+
+msgid "a video in Speaker View"
+msgstr "فيديو عرض المتحدث"
+
+msgid "hearing the voices stopped unexpectedly"
+msgstr "توقف سماع الأصوات على نحو غير متوقع"
+
+msgid "the faces in {}: {}"
+msgstr "الوجوه في {}: {}"
+
+msgid "the model of voices is missing"
+msgstr "نموذج الأصوات مفقود"
+
+msgid "the pictures of {} can't be read"
+msgstr "تتعذر قراءة صور {}"
+
+msgid "the sound of {} can't be read"
+msgstr "تتعذر قراءة صوت {}"
+
+msgid "There is no video"
+msgstr "لا يوجد فيديو"
+
+msgid "There is no such video"
+msgstr "لا يوجد هذا الفيديو"
+
+msgid "The video with the sound has none. Choose another one as the master sound."
+msgstr "الفيديو المختار للصوت بلا صوت. اختر صوت فيديو آخر."
+
+msgid "the voices: {}"
+msgstr "الأصوات: {}"
+
+msgid "There is nothing to make a video from"
+msgstr "لا يوجد ما يُصنع منه فيديو"
+
+msgid "Rendering a shot"
+msgstr "إخراج لقطة"
+
+msgid "the video has no sound"
+msgstr "الفيديو بلا صوت"
+
+msgid "the video is {} s long and not {} s"
+msgstr "طول الفيديو {} ث وليس {} ث"
+
+msgid "the video is not {}×{}"
+msgstr "أبعاد الفيديو ليست {}×{}"
+
+msgid "The video would replace one it is made from. Choose another name."
+msgstr "سيحل الفيديو محل ملف صُنع منه. اختر اسمًا آخر."
+
+msgid "Speaker View is already being set up in another Cliptera window"
+msgstr "يجري إعداد عرض المتحدث بالفعل في نافذة Cliptera أخرى"
+
+msgid "Speaker View is missing after the installation"
+msgstr "عرض المتحدث مفقود بعد التثبيت"
+
+msgid "Downloading Speaker View ({} MB)"
+msgstr "تنزيل عرض المتحدث ({} ميغابايت)"
+
+msgid "Speaker View isn't installed yet. Press Install now first."
+msgstr "عرض المتحدث غير مثبّت بعد. اضغط «ثبّت الآن» أولًا."
+
+msgid "This sound track can't be read: {}"
+msgstr "تتعذر قراءة هذا المسار الصوتي: {}"
+
+msgid "This file has no picture. Speaker View needs a video."
+msgstr "لا صورة في هذا الملف. يحتاج عرض المتحدث إلى فيديو."
+
+msgid "{}: This file has no picture. Speaker View needs a video."
+msgstr "{0}: لا صورة في هذا الملف. يحتاج عرض المتحدث إلى فيديو."
+
+msgid "The size of the picture is unknown."
+msgstr "أبعاد الصورة غير معروفة."
+
+msgid "{}: The size of the picture is unknown."
+msgstr "{0}: أبعاد الصورة غير معروفة."
+
+msgid "The length of this video is unknown."
+msgstr "طول هذا الفيديو غير معروف."
+
+msgid "{}: The length of this video is unknown."
+msgstr "{0}: طول هذا الفيديو غير معروف."
+
+msgid "This video is too short."
+msgstr "هذا الفيديو قصير جدًا."
+
+msgid "{}: This video is too short."
+msgstr "{0}: هذا الفيديو قصير جدًا."
+
+msgid "The frame rate is unknown."
+msgstr "معدل الإطارات غير معروف."
+
+msgid "{}: The frame rate is unknown."
+msgstr "{0}: معدل الإطارات غير معروف."
+
+msgid "Space, the arrows, M, Ctrl+Z and Ctrl+E work as they do elsewhere."
+msgstr "تعمل المسافة والأسهم وM وCtrl+Z وCtrl+E كما في بقية الصفحات."
+
+msgid "Shot before or after"
+msgstr "اللقطة السابقة أو التالية"
+
+msgid "Start or end the video here"
+msgstr "ابدأ الفيديو هنا أو أنهه"
+
+msgid "Speaks once, {} in all · seen {}%"
+msgstr "تحدّث مرة واحدة، {} إجمالًا · ظهر {}%"
+
+msgid "Speaks once, {} in all · never seen"
+msgstr "تحدّث مرة واحدة، {} إجمالًا · لم يظهر"
+
+# Speaker View: who is heard, who is seen, and how sure that is
+msgid "SHOTS"
+msgstr "اللقطات"
+
+msgid "Add one file for each camera. They are lined up by their sound; the one with the best sound gives it to the whole video."
+msgstr "أضف ملفًا لكل كاميرا. تُضبط معًا بحسب صوتها، وصاحبة أفضل صوت تعطيه للفيديو كله."
+
+msgid "One video in which everyone is seen."
+msgstr "فيديو واحد يظهر فيه الجميع."
+
+msgid "Fewer changes, at least 5 s apart"
+msgstr "تغييرات أقل، بينها 5 ثوانٍ على الأقل"
+
+msgid "Follows the conversation, changes at least 3 s apart"
+msgstr "يتبع الحديث، وبين التغييرات 3 ثوانٍ على الأقل"
+
+msgid "Goes to every speaker, changes at least 1.4 s apart"
+msgstr "ينتقل إلى كل متحدث، وبين التغييرات 1.4 ثانية على الأقل"
+
+msgid "More options"
+msgstr "خيارات أخرى"
+
+msgid "Set how many people speak if the count is wrong, then analyse again."
+msgstr "حدّد عدد المتحدثين إن كان العدد خاطئًا، ثم حلّل من جديد."
+
+msgid "How large the original is beside the result"
+msgstr "حجم الأصل بجانب النتيجة"
+
+msgid "Drag to resize; double-click for the usual size"
+msgstr "اسحب لتغيير الحجم؛ وانقر مرتين للحجم المعتاد"
+
+msgid "Measured: {}"
+msgstr "القياس: {}"
+
+msgid "Analysing again"
+msgstr "يُحلَّل من جديد"
+
+msgid "Something changed since the analysis"
+msgstr "تغيّر شيء منذ التحليل"
+
+msgid "Analysed"
+msgstr "تم التحليل"
+
+msgid "Check the next one"
+msgstr "راجع التالي"
+
+msgid "SPEAKERS"
+msgstr "المتحدثون"
+
+msgid "Nobody was heard speaking."
+msgstr "لم يُسمع أحد يتحدث."
+
+msgid "Other detected faces ({})"
+msgstr "وجوه أخرى ظهرت ({})"
+
+msgid "Other detected faces"
+msgstr "وجوه أخرى ظهرت"
+
+msgid "Seen, but not heard speaking. They aren't counted as speakers, and nobody cuts to them."
+msgstr "يظهرون ولم يُسمعوا يتحدثون. لا يُحسبون متحدثين، ولا تنتقل الصورة إليهم."
+
+msgid "How sure it is"
+msgstr "مدى التأكد"
+
+msgid "This is how clear the evidence was, not how often it is right. Click one to see what it means."
+msgstr "هذا مدى وضوح الأدلة، لا نسبة الصواب. اضغط أحدها لترى معناه."
+
+msgid "Shots in numbers"
+msgstr "اللقطات بالأرقام"
+
+msgid "Face match"
+msgstr "ربط الوجه"
+
+msgid "Confidence"
+msgstr "الثقة"
+
+msgid "TIME"
+msgstr "الوقت"
+
+msgid "When this shot starts"
+msgstr "متى تبدأ هذه اللقطة"
+
+msgid "Ends at"
+msgstr "تنتهي عند"
+
+msgid "When this shot ends"
+msgstr "متى تنتهي هذه اللقطة"
+
+msgid "The next shot shows the same. Merge makes one of them."
+msgstr "اللقطة التالية تُظهر الشيء نفسه. الدمج يجعلهما لقطة واحدة."
+
+msgid "Somebody who isn't heard"
+msgstr "شخص لا يُسمع"
+
+msgid "WHOSE FACE IS IT"
+msgstr "لمن هذا الوجه"
+
+msgid "Whose face number {} in the picture is"
+msgstr "لمن الوجه رقم {} في الصورة"
+
+msgid "In the order they are in the original picture, from left to right. What you choose counts more than anything found."
+msgstr "بترتيبها في الصورة الأصلية من اليسار إلى اليمين. اختيارك مقدَّم على كل ما وجده التحليل."
+
+msgid "WHAT IS MADE"
+msgstr "ما سيُصنع"
+
+msgid "Made by"
+msgstr "يصنعه"
+
+msgid "Processor"
+msgstr "المعالج"
+
+msgid "PICTURE AND SOUND"
+msgstr "الصورة والصوت"
+
+msgid "FILE"
+msgstr "الملف"
+
+msgid "Go to the next uncertain part"
+msgstr "انتقل إلى الجزء التالي غير المؤكد"
+
+msgid "Zoom to the selected shot"
+msgstr "كبّر اللقطة المحددة"
+
+msgid "Zoom to what is exported"
+msgstr "كبّر ما سيُصدَّر"
+
+msgid "Show the whole recording"
+msgstr "أظهر التسجيل كله"
+
+msgid "Uncertain at {}"
+msgstr "غير مؤكد عند {}"
+
+msgid "Unknown face"
+msgstr "وجه غير معروف"
+
+msgid "Maybe {}"
+msgstr "ربما {}"
+
+msgid "High"
+msgstr "عالية"
+
+msgid "Moderate"
+msgstr "متوسطة"
+
+msgid "Low"
+msgstr "منخفضة"
+
+msgid "Unresolved"
+msgstr "غير محسومة"
+
+msgid "No face"
+msgstr "لا وجه"
+
+msgid "Nothing to go by"
+msgstr "لا دليل"
+
+msgid "speaker"
+msgstr "متحدث"
+
+msgid "speakers"
+msgstr "متحدثون"
+
+msgid "detected person"
+msgstr "شخص ظاهر"
+
+msgid "detected people"
+msgstr "أشخاص ظاهرون"
+
+msgid "camera"
+msgstr "كاميرا"
+
+msgid "cameras"
+msgstr "كاميرات"
+
+msgid "shot"
+msgstr "لقطة"
+
+msgid "shots"
+msgstr "لقطات"
+
+msgid "Voice separation"
+msgstr "فصل الأصوات"
+
+msgid "Speaking-face detection"
+msgstr "كشف الوجه المتحدث"
+
+msgid "Voice-to-face association"
+msgstr "ربط الصوت بالوجه"
+
+msgid "Association coverage"
+msgstr "تغطية الربط"
+
+msgid "How clearly the voices could be told apart, by their sound alone. It says nothing about faces."
+msgstr "مدى وضوح التمييز بين الأصوات، بالصوت وحده. لا يقول شيئًا عن الوجوه."
+
+msgid "How clearly the mouths in the picture could be told to speak or not, while someone was heard. Zero is a coin toss."
+msgstr "مدى وضوح ما إذا كانت الأفواه في الصورة تتحدث أم لا، أثناء سماع أحد. الصفر كرمي عملة."
+
+msgid "How strong the evidence is that the faces given to the speakers are theirs. Short shots give little evidence, so it can be low although every face is right."
+msgstr "مدى قوة الأدلة على أن الوجوه المنسوبة إلى المتحدثين لهم. اللقطات القصيرة تعطي أدلة قليلة، فقد يكون منخفضًا مع أن كل وجه صحيح."
+
+msgid "For how much of all speech the speaker's face is known well enough to be framed. For the rest nobody is picked out."
+msgstr "نسبة الكلام الذي يُعرف فيه وجه المتحدث بما يكفي لتأطيره. وفي الباقي لا يُختار أحد."
+
+msgid "How well the sound of the camera that fits least fits the master sound."
+msgstr "مدى توافق صوت أقل الكاميرات توافقًا مع الصوت الرئيسي."
+
+msgid "Voice separation {} · match {}"
+msgstr "فصل الصوت {0} · الربط {1}"
+
+msgid "Face detection {} · tracking {}"
+msgstr "كشف الوجه {0} · التتبع {1}"
+
+msgid "Speaks once, {} · {} of all speech"
+msgstr "تحدّث مرة واحدة، {0} · {1} من الكلام كله"
+
+msgid "Speaks {} times, {} · {} of all speech"
+msgstr "تحدّث {0} مرة، {1} · {2} من الكلام كله"
+
+msgid "Not heard speaking"
+msgstr "لم يُسمع متحدثًا"
+
+msgid "seen for {}"
+msgstr "ظهر لمدة {}"
+
+msgid "never seen"
+msgstr "لم يظهر"
+
+msgid "Their face is known for {} of what they say"
+msgstr "وجهه معروف في {} مما يقوله"
+
+msgid "A face might be theirs, but it isn't sure enough to be framed"
+msgstr "قد يكون أحد الوجوه له، لكن ذلك غير مؤكد بما يكفي لتأطيره"
+
+msgid "No face was matched to this voice"
+msgstr "لم يُربط أي وجه بهذا الصوت"
+
+msgid "One more face was seen only for a moment"
+msgstr "ظهر وجه آخر للحظة فقط"
+
+msgid "{} more faces were seen only for a moment"
+msgstr "ظهرت وجوه أخرى للحظات فقط ({})"
+
+msgid "No speech was heard"
+msgstr "لم يُسمع كلام"
+
+msgid "Faces known for {} of {} speakers"
+msgstr "الوجوه معروفة لـ {0} من {1} متحدثين"
+
+msgid "One uncertain part, {}"
+msgstr "جزء واحد غير مؤكد، {}"
+
+msgid "{} uncertain parts, {} in all"
+msgstr "أجزاء غير مؤكدة: {0}، مدتها {1}"
+
+msgid "Nothing is left to check"
+msgstr "لم يبقَ ما يُراجَع"
+
+msgid "Average length"
+msgstr "متوسط المدة"
+
+msgid "Median length"
+msgstr "المدة الوسطى"
+
+msgid "Shortest"
+msgstr "الأقصر"
+
+msgid "Changes a minute"
+msgstr "التغييرات في الدقيقة"
+
+msgid "Shorter than 2 s"
+msgstr "أقصر من ثانيتين"
+
+msgid "Several people"
+msgstr "عدة أشخاص"
+
+msgid "At the recording's own cuts"
+msgstr "عند قطعات التسجيل نفسه"
+
+msgid "{} of {} changes"
+msgstr "{0} من {1} تغييرًا"
+
+msgid "Changes of camera"
+msgstr "تغييرات الكاميرا"
+
+msgid "Many shots are short because the recording itself is cut that often. A calmer rhythm changes little about it."
+msgstr "كثير من اللقطات قصير لأن التسجيل نفسه كثير القطع. الإيقاع الأهدأ لا يغيّر ذلك إلا قليلًا."
+
+msgid "Many shots are short. Try a calmer rhythm."
+msgstr "كثير من اللقطات قصير. جرّب إيقاعًا أهدأ."
+
+msgid "{} starts to speak"
+msgstr "{} يبدأ التحدث"
+
+msgid "The picture stays: others speak here, but too briefly to change it for them"
+msgstr "تبقى الصورة: يتحدث غيره هنا، لكن لوقت أقصر من أن تتغير لأجله"
+
+msgid "The recording itself cuts to another picture here, still of {}"
+msgstr "التسجيل نفسه ينتقل هنا إلى صورة أخرى، وما زالت تُظهر {}"
+
+msgid "No face could be matched to the voice heard here"
+msgstr "لم يمكن ربط أي وجه بالصوت المسموع هنا"
+
+msgid "The face of who speaks isn't in the picture here"
+msgstr "وجه من يتحدث ليس في الصورة هنا"
+
+msgid "It isn't sure enough whose face goes with the voice, so nobody is picked out"
+msgstr "ليس مؤكدًا بما يكفي لمن الوجه الذي يتحدث، لذلك لم يُختر أحد"
+
+msgid "Only a camera that can't be used here shows who speaks, so nobody is picked out"
+msgstr "من يتحدث لا تُظهره إلا كاميرا لا يمكن استخدامها هنا، لذلك لم يُختر أحد"
+
+msgid "Speaker detection is off, so the whole scene is shown"
+msgstr "كشف المتحدث متوقف، لذلك يظهر المشهد كاملًا"
+
+msgid "The whole scene is shown to be safe. Pick someone under Shows if you know better."
+msgstr "يظهر المشهد كاملًا احتياطًا. اختر شخصًا تحت «تعرض» إن كنت تعرف أفضل."
+
+msgid "It isn't sure that who is shown is who speaks. Check it in the preview."
+msgstr "ليس مؤكدًا أن الظاهر هو من يتحدث. راجعه في المعاينة."
+
+msgid "The whole picture, with blurred edges"
+msgstr "الصورة كاملة، بحواف مموّهة"
+
+msgid "Two pictures, one for each"
+msgstr "صورتان، واحدة لكل منهما"
+
+msgid "Start of the recording"
+msgstr "بداية التسجيل"
+
+msgid "Glide"
+msgstr "انزلاق"
+
+msgid "Cut to another camera"
+msgstr "قطع إلى كاميرا أخرى"
+
+msgid "A cut of the recording itself"
+msgstr "قطع من التسجيل نفسه"
+
+msgid "A plain cut"
+msgstr "قطع عادي"
+
+msgid "Format"
+msgstr "الصيغة"
+
+msgid "Shots"
+msgstr "اللقطات"
+
+msgid "Shows"
+msgstr "تعرض"
+
+msgid "Crop"
+msgstr "الاقتصاص"
+
+msgid "Begins with"
+msgstr "تبدأ بـ"
+
+msgid "Confidence: {}"
+msgstr "الثقة: {}"
+
+msgid "No speaker"
+msgstr "ليس متحدثًا"
+
+# Edit: text boxes, blurs, copy and paste
+
+msgid "text"
+msgstr "النص"
+
+msgid "Edit text"
+msgstr "تعديل النص"
+
+msgid "Paste"
+msgstr "لصق"
+
+msgid "Select all"
+msgstr "تحديد الكل"
+
+msgid "Add blur"
+msgstr "إضافة ضبابية"
+
+msgid "Strength"
+msgstr "الشدة"
+
+msgid "Blur start"
+msgstr "بداية الضبابية"
+
+msgid "Blur end"
+msgstr "نهاية الضبابية"
+
+
+
+msgid "What was copied is no longer in media"
+msgstr "ما نُسخ لم يعد في الوسائط"
+
+# Edit's right-click menus, and the sidebar without the row of tabs.
+msgid "Put a video, picture or GIF on top…"
+msgstr "ضع فيديو أو صورة أو صورة GIF فوق الفيديو…"
+
+msgid "Cut out a part of the video…"
+msgstr "قُصّ جزءًا من الفيديو…"
+
+msgid "Change the music…"
+msgstr "تغيير الموسيقى…"
+
+msgid "Add music…"
+msgstr "إضافة موسيقى…"
+
+msgid "Add media…"
+msgstr "إضافة وسائط…"
+
+msgid "Play the hook ({} s)"
+msgstr "تشغيل الهوك ({} ث)"
+
+msgid "Play the hook"
+msgstr "تشغيل الهوك"
+
+msgid "Start at the playhead"
+msgstr "البدء عند مؤشر التشغيل"
+
+msgid "End at the playhead"
+msgstr "الانتهاء عند مؤشر التشغيل"
+
+msgid "Put in the middle"
+msgstr "وضعه في المنتصف"
+
+msgid "Fill the picture"
+msgstr "ملء الصورة"
+
+msgid "Move earlier"
+msgstr "تقديمه"
+
+msgid "Move later"
+msgstr "تأخيره"
+
+msgid "Normal"
+msgstr "عادية"
+
+msgid "Rotate 90°"
+msgstr "تدوير 90°"
+
+msgid "Mirror"
+msgstr "عكس كالمرآة"
+
+msgid "Colour, sound and more…"
+msgstr "الألوان والصوت والمزيد…"
+
+msgid "Reset clip"
+msgstr "إعادة ضبط المقطع"
+
+msgid "Play it earlier in the hook"
+msgstr "تقديمها في الهوك"
+
+msgid "Play it later in the hook"
+msgstr "تأخيرها في الهوك"
+
+msgid "Delete the hook"
+msgstr "حذف الهوك"
+
+
+
+msgid "Narrow the sidebar (Ctrl+B)"
+msgstr "تضييق الشريط الجانبي (Ctrl+B)"
+
+msgid "Widen the sidebar (Ctrl+B)"
+msgstr "توسيع الشريط الجانبي (Ctrl+B)"
+
+# Edit's toolbar, timeline and inspector
+
+msgid "Delete (Del)"
+msgstr "حذف (Del)"
+
+msgid "Across, from the left"
+msgstr "أفقيًا، من اليسار"
+
+msgid "Down, from the top"
+msgstr "عموديًا، من الأعلى"
+
+msgid "Timing"
+msgstr "التوقيت"
+
+msgid "Length {}"
+msgstr "المدة {}"
+
+msgid "Video clip"
+msgstr "مقطع فيديو"
+
+msgid "Length"
+msgstr "المدة"
+
+msgid "Sound"
+msgstr "الصوت"
+
+msgid "Picture"
+msgstr "الصورة"
+
+msgid "Rotation"
+msgstr "التدوير"
+
+msgid "The text's words"
+msgstr "كلمات النص"
+
+msgid "Position"
+msgstr "الموضع"
+
+msgid "Type in its box on the video"
+msgstr "اكتب في مربعه على الفيديو"
+
+msgid "Change the music"
+msgstr "تغيير الموسيقى"
+
+msgid "Part of the video"
+msgstr "جزء من الفيديو"
+
+msgid "On top"
+msgstr "فوق الفيديو"
+
+msgid "Width"
+msgstr "العرض"
+
+msgid "Blurred area"
+msgstr "منطقة ضبابية"
+
+msgid "Height"
+msgstr "الارتفاع"
+
+msgid "Nothing to edit yet"
+msgstr "لا شيء للتحرير بعد"
+
+msgid "1 clip · {}"
+msgstr "مقطع واحد · {}"
+
+msgid "{} clips · {}"
+msgstr "{} مقاطع · {}"
+
+msgid "Click a clip, text, blur or what is on top to change it; right-click it for more."
+msgstr "انقر على مقطع أو نص أو منطقة ضبابية أو ما فوق الفيديو لتغييره؛ وانقر بالزر الأيمن لخيارات أكثر."
+
+msgid "Hook"
+msgstr "الهوك"
+
+msgid "Playhead"
+msgstr "مؤشر التشغيل"
+
+msgid "Add a video, or press + on one in the media, to start editing"
+msgstr "أضف فيديو، أو اضغط + على أحدها في الوسائط، لبدء التحرير"
+
+msgid "Timeline zoom"
+msgstr "تكبير الخط الزمني"
+
+msgid "Timeline zoom (+ and −)"
+msgstr "تكبير الخط الزمني (+ و−)"
+
+msgid "Select (V): a click on a clip selects it"
+msgstr "تحديد (V): النقر على مقطع يحدده"
+
+msgid "Split (B): a click on a clip splits it there; S splits at the playhead"
+msgstr "تقسيم (B): النقر على مقطع يقسمه في ذلك الموضع؛ وS يقسم عند مؤشر التشغيل"
+
+msgid "Trim the start to the playhead (I)"
+msgstr "قص البداية حتى مؤشر التشغيل (I)"
+
+msgid "Trim the end to the playhead (O)"
+msgstr "قص النهاية من مؤشر التشغيل (O)"
+
+msgid "Add text at the playhead"
+msgstr "إضافة نص عند مؤشر التشغيل"
+
+msgid "Add a blur at the playhead"
+msgstr "إضافة منطقة ضبابية عند مؤشر التشغيل"
+
+msgid "Put a video, picture or GIF on top of the video"
+msgstr "ضع فيديو أو صورة أو صورة GIF فوق الفيديو"
+
+msgid "Media"
+msgstr "الوسائط"
+
+msgid "Effects"
+msgstr "التأثيرات"
+
+msgid "Effects of the selected clip"
+msgstr "تأثيرات المقطع المحدد"
+
+msgid "Effects: "
+msgstr "التأثيرات: "
+
+msgid "Close the Hook row"
+msgstr "إغلاق صف الهوك"
+
+msgid "Hook: pick the best moments, to play them first"
+msgstr "الهوك: اختر أفضل اللحظات لتُعرض أولًا"
+
+msgid "Effects: select a clip first"
+msgstr "التأثيرات: حدد مقطعًا أولًا"
+
+msgid "More"
+msgstr "المزيد"
+
+msgid "Zoom out (−)"
+msgstr "تصغير (−)"
+
+msgid "Zoom in (+)"
+msgstr "تكبير (+)"
+
+msgid "Fit the whole video (0)"
+msgstr "عرض الفيديو كله (0)"
+
+msgid "Timeline height"
+msgstr "ارتفاع الخط الزمني"
+
+msgid "Drag to resize the timeline; double-click to fit its tracks"
+msgstr "اسحب لتغيير ارتفاع الخط الزمني؛ وانقر مرتين ليناسب مساراته"
+
+msgid "Select tool or Split tool"
+msgstr "أداة التحديد أو أداة التقسيم"
+
+msgid "Cut, copy or paste the selection"
+msgstr "قص المحدد أو نسخه أو لصقه"
+
+msgid "Zoom the timeline in, out or to fit"
+msgstr "تكبير الخط الزمني أو تصغيره أو ملاءمته"
+
+# Projects
+
+msgid "Add media to this project…"
+msgstr "إضافة وسائط إلى هذا المشروع…"
+
+msgid "Cliptera ended before it was saved. Restoring it changes no file until you save it."
+msgstr "أُغلق Cliptera قبل حفظه. استعادته لا تغيّر أي ملف حتى تحفظه."
+
+msgid "Delete it"
+msgstr "حذفه"
+
+msgid "Delete the unsaved project"
+msgstr "حذف المشروع غير المحفوظ"
+
+msgid "Don't save"
+msgstr "عدم الحفظ"
+
+msgid "Empty this list"
+msgstr "إفراغ هذه القائمة"
+
+msgid "Find {}"
+msgstr "البحث عن {}"
+
+msgid "Find the file…"
+msgstr "البحث عن الملف…"
+
+msgid "New project"
+msgstr "مشروع جديد"
+
+msgid "Open a saved project"
+msgstr "فتح مشروع محفوظ"
+
+msgid "Opening…"
+msgstr "جارٍ الفتح…"
+
+msgid "Open project"
+msgstr "فتح مشروع"
+
+msgid "Open project…"
+msgstr "فتح مشروع…"
+
+msgid "Project: {}"
+msgstr "المشروع: {}"
+
+msgid "Project: {}, {}"
+msgstr "المشروع: {}، {}"
+
+msgid "Recent projects"
+msgstr "المشاريع الأخيرة"
+
+msgid "Restore"
+msgstr "استعادة"
+
+msgid "Restore your unsaved project?"
+msgstr "هل تريد استعادة مشروعك غير المحفوظ؟"
+
+msgid "Save as…"
+msgstr "حفظ باسم…"
+
+msgid "Save project"
+msgstr "حفظ المشروع"
+
+msgid "Save project as…"
+msgstr "حفظ المشروع باسم…"
+
+msgid "Save the changes to {}?"
+msgstr "هل تريد حفظ التغييرات في {}؟"
+
+msgid "Save the project first"
+msgstr "حفظ المشروع أولًا"
+
+msgid "Save this project?"
+msgstr "هل تريد حفظ هذا المشروع؟"
+
+msgid "Saving…"
+msgstr "جارٍ الحفظ…"
+
+msgid "This project isn't saved yet: Ctrl+S saves it"
+msgstr "لم يُحفظ هذا المشروع بعد: احفظه بـ Ctrl+S"
+
+msgid "Unsaved"
+msgstr "غير محفوظ"
+
+msgid "Untitled project"
+msgstr "مشروع بلا اسم"
+
+msgid "What you edited since it was last saved is lost when a new project takes its place."
+msgstr "ما عدّلته منذ آخر حفظ يضيع عندما يحل مشروع جديد محله."
+
+msgid "What you edited since it was last saved is lost when another project takes its place."
+msgstr "ما عدّلته منذ آخر حفظ يضيع عندما يحل مشروع آخر محله."
+
+msgid "What you edited since it was last saved is lost when Cliptera closes without saving it."
+msgstr "ما عدّلته منذ آخر حفظ يضيع إذا أُغلق Cliptera دون حفظه."
+
+msgid "Less than a minute ago"
+msgstr "قبل أقل من دقيقة"
+
+msgid "1 minute ago"
+msgstr "قبل دقيقة"
+
+msgid "{} minutes ago"
+msgstr "قبل {} دقيقة"
+
+msgid "1 hour ago"
+msgstr "قبل ساعة"
+
+msgid "{} hours ago"
+msgstr "قبل {} ساعة"
+
+msgid "1 day ago"
+msgstr "قبل يوم"
+
+msgid "2 days ago"
+msgstr "قبل يومين"
+
+msgid "3 days ago"
+msgstr "قبل 3 أيام"
+
+msgid "4 days ago"
+msgstr "قبل 4 أيام"
+
+msgid "5 days ago"
+msgstr "قبل 5 أيام"
+
+msgid "6 days ago"
+msgstr "قبل 6 أيام"
+
+msgid "7 days ago"
+msgstr "قبل 7 أيام"
+
+msgid "8 days ago"
+msgstr "قبل 8 أيام"
+
+msgid "9 days ago"
+msgstr "قبل 9 أيام"
+
+msgid "10 days ago"
+msgstr "قبل 10 أيام"
+
+msgid "{} days ago"
+msgstr "قبل {} يومًا"
+
+msgid "1 clip, {}"
+msgstr "مقطع واحد، {}"
+
+msgid "{} clips, {}"
+msgstr "عدد المقاطع {}، {}"
+
+msgid "Projects can't be saved here"
+msgstr "لا يمكن حفظ المشاريع هنا"
+
+msgid "Finish or cancel the export first"
+msgstr "أنهِ التصدير أو ألغِه أولًا"
+
+msgid "Save the open project first"
+msgstr "احفظ المشروع المفتوح أولًا"
+
+msgid "The project was not saved"
+msgstr "لم يُحفظ المشروع"
+
+msgid "{} is there already. Choose it in the list to replace it."
+msgstr "{} موجود بالفعل. اختره في القائمة لاستبداله."
+
+msgid "Project saved"
+msgstr "حُفظ المشروع"
+
+msgid "Project saved, but {} was deleted: it will be missing when the project is opened again"
+msgstr "حُفظ المشروع، لكن {} حُذف: سيكون مفقودًا عند فتح المشروع مرة أخرى"
+
+msgid "The project can't be opened"
+msgstr "تعذّر فتح المشروع"
+
+msgid "{}: it isn't a Cliptera project, or it is damaged"
+msgstr "{}: ليس مشروع Cliptera، أو أنه تالف"
+
+msgid "{}: the project is damaged"
+msgstr "{}: المشروع تالف"
+
+msgid "{}: it was made with a newer Cliptera; update Cliptera to open it"
+msgstr "{}: أُنشئ بإصدار أحدث من Cliptera؛ حدّث Cliptera لفتحه"
+
+msgid "{}: the file is no longer there"
+msgstr "{}: الملف لم يعد موجودًا"
+
+msgid "{}: it can't be read: {}"
+msgstr "{0}: تعذّرت قراءته: {1!}"
+
+msgid "Unsaved work can't be kept"
+msgstr "لا يمكن الاحتفاظ بالعمل غير المحفوظ"
+
+msgid "Save the project yourself from time to time: {}"
+msgstr "احفظ المشروع بنفسك من وقت لآخر: {!}"
+
+msgid "1 file is missing: press Find beside it in the media"
+msgstr "ملف واحد مفقود: اضغط زر البحث بجانبه في الوسائط"
+
+msgid "{} files are missing: press Find beside them in the media"
+msgstr "ملفات مفقودة ({}): اضغط زر البحث بجانبها في الوسائط"
+
+msgid "{} is missing: find it in the media, or delete its clip"
+msgstr "{} مفقود: ابحث عنه في الوسائط، أو احذف مقطعه"
+
+msgid "Found {}"
+msgstr "عُثر على {}"
+
+msgid "{} can't be used for {}: it has no picture"
+msgstr "لا يمكن استخدام {0} بدل {1}: ليس فيه صورة"
+
+msgid "{} can't be used for {}: it isn't a video"
+msgstr "لا يمكن استخدام {0} بدل {1}: ليس فيديو"
+
+msgid "{} can't be used for {}: it has no sound"
+msgstr "لا يمكن استخدام {0} بدل {1}: ليس فيه صوت"
+
+msgid "{} can't be used for {}: it is too short"
+msgstr "لا يمكن استخدام {0} بدل {1}: إنه أقصر من اللازم"
+
+msgid "Moment start"
+msgstr "بداية اللحظة"
+
+msgid "Moment end"
+msgstr "نهاية اللحظة"
+
+msgid "Snapping is on (N): what is dragged stops at what is near; hold Shift to pass it"
+msgstr "الالتقاط مفعّل (N): ما تسحبه يتوقف عند أقرب شيء إليه؛ استمر بالضغط على Shift لتجاوزه"
+
+msgid "Snapping is off (N)"
+msgstr "الالتقاط متوقف (N)"
+
+msgid "Snapping on or off; Shift passes it"
+msgstr "تشغيل الالتقاط أو إيقافه؛ وShift يتجاوزه"
+
+msgid "Put back what is being dragged"
+msgstr "إعادة ما يُسحب إلى مكانه"
+
+# Results and reasons. {!} in the Arabic is a message of its own, translated
+# as one.
+
+# Parts of messages, and steps that tell how much is done
+
+msgid "1 word"
+msgstr "كلمة واحدة"
+
+msgid "{} words"
+msgstr "{} كلمة"
+
+msgid "Clipping"
+msgstr "جارٍ القص"
+
+# What Cuts & Subtitles made
+
+msgid "{} written. Check them, then press {}."
+msgstr "كُتبت {!}. راجعها، ثم اضغط {}."
+
+msgid "1 part"
+msgstr "جزء واحد"
+
+msgid "{} parts"
+msgstr "{} أجزاء"
+
+msgid "subtitles added"
+msgstr "أُضيفت الترجمة"
+
+msgid "nothing was quiet enough to cut"
+msgstr "لم يكن فيه صمت كافٍ للقص"
+
+msgid "Saved {} · 1 pause cut, {} → {}"
+msgstr "حُفظ {} · قُصّ فاصل واحد، {} ← {!}"
+
+msgid "Saved {} · {} pauses cut, {} → {}"
+msgstr "حُفظ {} · قُصّت الفواصل ({})، {} ← {!}"
+
+msgid "no words were heard"
+msgstr "لم تُسمع أي كلمات"
+
+msgid "{}, no words were heard"
+msgstr "{!}، ولم تُسمع أي كلمات"
+
+msgid "Only 1 word was heard just as written, so check the times below."
+msgstr "سُمعت كلمة واحدة فقط كما كُتبت، فراجع التوقيتات في الأسفل."
+
+msgid "Only {} words were heard just as written, so check the times below."
+msgstr "لم يُسمع كما كُتب سوى {} من الكلمات، فراجع التوقيتات في الأسفل."
+
+msgid "Left out what the lyrics page added: {}."
+msgstr "حُذف ما أضافته صفحة الكلمات: {}."
+
+msgid "Left out what the lyrics page added: {}” and {} more."
+msgstr "حُذف ما أضافته صفحة الكلمات: {}” و{} أخرى."
+
+msgid "Subtitles are now written by a far more accurate model that runs on your graphics card. It needs a one-time setup."
+msgstr "تُكتب الترجمة الآن بنموذج أدق بكثير يعمل على بطاقة الرسوميات. يحتاج إلى إعداد لمرة واحدة."
+
+msgid "Speech recognition stopped responding several times. Keep the computer from sleeping while subtitles are written, then try again."
+msgstr "توقف التعرّف على الكلام عن الاستجابة عدة مرات. امنع الحاسوب من السكون أثناء كتابة الترجمة، ثم أعد المحاولة."
+
+msgid "The graphics card can't be used right now. Restart the computer if its driver was just updated, then try again."
+msgstr "لا يمكن استخدام بطاقة الرسوميات الآن. أعد تشغيل الحاسوب إن كان تعريفها قد حُدّث للتو، ثم أعد المحاولة."
+
+msgid "The graphics card has too little free memory. Close games and other programs that use it, then try again."
+msgstr "الذاكرة المتاحة في بطاقة الرسوميات قليلة جدًا. أغلق الألعاب والبرامج الأخرى التي تستخدمها، ثم أعد المحاولة."
+
+msgid "The graphics card couldn't be used right now. Close games and other programs that use it, or restart the computer, then set up subtitles again."
+msgstr "تعذّر استخدام بطاقة الرسوميات الآن. أغلق الألعاب والبرامج الأخرى التي تستخدمها، أو أعد تشغيل الحاسوب، ثم أعِد إعداد الترجمة."
+
+msgid "Unreadable transcript: {}"
+msgstr "نص غير مقروء: {}"
+
+msgid "whisper-cli is missing after the installation"
+msgstr "whisper-cli مفقود بعد التثبيت"
+
+# Saving clips, downloads and recordings
+
+msgid "Downloading · {}"
+msgstr "جارٍ التنزيل · {}"
+
+msgid "Downloading · {} · {} left"
+msgstr "جارٍ التنزيل · {} · يتبقى {}"
+
+msgid "{} · total size unavailable"
+msgstr "{!} · الحجم الكلي غير معروف"
+
+msgid "Fast copy cuts only at keyframes, so the clip starts {} s early. Choose Auto for an exact cut."
+msgstr "لا يقص النسخ السريع إلا عند الإطارات المفتاحية، لذا يبدأ المقطع أبكر بـ {} ث. اختر «تلقائي» لقص دقيق."
+
+msgid "The name can't contain \"{}\""
+msgstr "لا يمكن أن يحتوي الاسم على \"{}\""
+
+msgid "\"{}\" isn't a usable file name"
+msgstr "لا يصلح \"{}\" اسمًا لملف"
+
+msgid "The name is too long"
+msgstr "الاسم طويل جدًا"
+
+msgid "Unsupported extension \".{}\" (use mp4, mkv, mov or webm)"
+msgstr "الامتداد \".{}\" غير مدعوم (استخدم mp4 أو mkv أو mov أو webm)"
+
+msgid "no clip range is selected"
+msgstr "لم يُحدَّد ما يُقصّ"
+
+msgid "no live stream is open"
+msgstr "لا يوجد بث مباشر مفتوح"
+
+msgid "the player didn't hand over the footage"
+msgstr "لم يسلّم المشغّل اللقطات"
+
+msgid "a live clip is already being saved"
+msgstr "يُحفظ مقطع مباشر بالفعل"
+
+msgid "no continuous cached footage is available at the playhead yet"
+msgstr "لا توجد بعد لقطات متواصلة مخزنة عند مؤشر التشغيل"
+
+msgid "not enough cached footage before the playhead"
+msgstr "اللقطات المخزنة قبل مؤشر التشغيل غير كافية"
+
+msgid "could not create output folder: {}"
+msgstr "تعذّر إنشاء مجلد الإخراج: {!}"
+
+msgid "{}. What was recorded is kept in {} and Cliptera tries again when it starts"
+msgstr "{!}. ما سُجّل محفوظ في {}، وسيحاول Cliptera مجددًا عند تشغيله"
+
+msgid "only {} s of {} s could be converted"
+msgstr "أمكن تحويل {} ث فقط من {} ث"
+
+msgid "could not start {}: {}"
+msgstr "تعذّر تشغيل {}: {!}"
+
+msgid "{} did not finish within {} s and was stopped"
+msgstr "لم ينتهِ {} خلال {} ث فأُوقف"
+
+msgid "error while running {}: {}"
+msgstr "خطأ أثناء تشغيل {}: {!}"
+
+msgid "FFmpeg exited abnormally: {}"
+msgstr "توقف FFmpeg على نحو غير متوقع: {!}"
+
+msgid "FFmpeg failed ({})"
+msgstr "فشل FFmpeg ({!})"
+
+msgid "FFmpeg failed ({}): {}"
+msgstr "فشل FFmpeg ({!}): {}"
+
+msgid "exit code {}"
+msgstr "رمز الخروج {}"
+
+msgid "terminated by signal"
+msgstr "أُنهي بإشارة"
+
+msgid "no output file was produced: {}"
+msgstr "لم يُنتج أي ملف: {!}"
+
+msgid "the output file is empty"
+msgstr "الملف الناتج فارغ"
+
+msgid "the output is {} s long, expected {} s"
+msgstr "مدة الملف الناتج {} ث، والمتوقع {} ث"
+
+msgid "Vertical output is not 1080×1920"
+msgstr "الفيديو العمودي ليس 1080×1920"
+
+msgid "Connection lost · {}s captured · reconnecting…"
+msgstr "انقطع الاتصال · التُقط {} ث · جارٍ إعادة الاتصال…"
+
+msgid "could not verify the output: {}"
+msgstr "تعذّر التحقق من الملف الناتج: {!}"
+
+msgid "ffprobe failed: {}"
+msgstr "فشل ffprobe: {}"
+
+msgid "the output's duration couldn't be read"
+msgstr "تعذّرت قراءة مدة الملف الناتج"
+
+msgid "{} unavailable: {}"
+msgstr "{} غير متاح: {!}"
+
+msgid "{} unavailable (custom path): {}"
+msgstr "{} غير متاح (مسار محدد): {!}"
+
+msgid "not found on PATH"
+msgstr "غير موجود في مسارات النظام (PATH)"
+
+msgid "not detected"
+msgstr "لم يُعثر عليه"
+
+msgid "not loaded"
+msgstr "غير محمّل"
+
+msgid "configured path {} is not an executable file"
+msgstr "المسار المحدد {} ليس ملفًا تنفيذيًا"
+
+msgid "{} unavailable: {} failed its version check: {}"
+msgstr "{} غير متاح: لم يجتز {} فحص الإصدار: {!}"
+
+msgid "{} unavailable (custom path): {} failed its version check: {}"
+msgstr "{} غير متاح (مسار محدد): لم يجتز {} فحص الإصدار: {!}"
+
+# What the system says, on Linux; Windows says it in its own language
+
+msgid "No space left on device (os error 28)"
+msgstr "لا مساحة كافية على القرص"
+
+msgid "Permission denied (os error 13)"
+msgstr "لا إذن بذلك"
+
+msgid "No such file or directory (os error 2)"
+msgstr "الملف أو المجلد غير موجود"
+
+msgid "Read-only file system (os error 30)"
+msgstr "القرص للقراءة فقط"
+
+# Opening and playing
+
+msgid "the video couldn't be loaded"
+msgstr "تعذّر تحميل الفيديو"
+
+msgid "this kind of video can't be played"
+msgstr "لا يمكن تشغيل هذا النوع من الفيديو"
+
+msgid "nothing in it can be played"
+msgstr "لا شيء فيه يمكن تشغيله"
+
+msgid "yt-dlp is missing"
+msgstr "yt-dlp مفقود"
+
+msgid "playback backend is not available: {}"
+msgstr "المشغّل غير متاح: {!}"
+
+msgid "playback backend error: {}"
+msgstr "خطأ في المشغّل: {!}"
+
+msgid "ffprobe isn't available, so Cliptera can't inspect videos. Install FFmpeg (which includes ffprobe) or fix the configured ffprobe path, then restart Cliptera."
+msgstr "ffprobe غير متاح، لذلك لا يستطيع Cliptera فحص الفيديوهات. ثبّت FFmpeg (وهو يتضمن ffprobe) أو صحّح مسار ffprobe المحدد، ثم أعد تشغيل Cliptera."
+
+msgid "ffprobe couldn't be started."
+msgstr "تعذّر تشغيل ffprobe."
+
+msgid "ffprobe returned media information Cliptera couldn't understand."
+msgstr "أعاد ffprobe معلومات وسائط لم يفهمها Cliptera."
+
+msgid "it is a still image, not a video"
+msgstr "إنه صورة ثابتة، وليس فيديو"
+
+msgid "it contains spaces"
+msgstr "فيه مسافات"
+
+msgid "\"{}\" is not a complete web address"
+msgstr "\"{}\" ليس عنوان ويب كاملًا"
+
+msgid "it has no host name"
+msgstr "ليس فيه اسم موقع"
+
+msgid "empty host"
+msgstr "ليس فيه اسم موقع"
+
+msgid "invalid international domain name"
+msgstr "اسم الموقع غير صالح"
+
+msgid "invalid port number"
+msgstr "رقم المنفذ غير صالح"
+
+msgid "invalid IPv4 address"
+msgstr "عنوان IPv4 غير صالح"
+
+msgid "invalid IPv6 address"
+msgstr "عنوان IPv6 غير صالح"
+
+# Edit
+
+msgid "{} could not be added: {}"
+msgstr "تعذّرت إضافة {}: {!}"
+
+msgid "not a file"
+msgstr "ليس ملفًا"
+
+msgid "its duration is unknown"
+msgstr "مدته غير معروفة"
+
+msgid "it has no video or sound"
+msgstr "ليس فيه فيديو ولا صوت"
+
+msgid "it is not a picture"
+msgstr "ليس صورة"
+
+msgid "{} was deleted"
+msgstr "حُذف {}"
+
+msgid "{} videos saved"
+msgstr "حُفظت {} فيديوهات"
+
+msgid "in {}"
+msgstr "في {}"
+
+msgid "the work stopped unexpectedly"
+msgstr "توقف العمل على نحو غير متوقع"
+
+msgid "Background removal isn't set up"
+msgstr "إزالة الخلفية غير معدّة"
+
+msgid "the webcam's pictures could not be read"
+msgstr "تعذّرت قراءة صور الكاميرا"
+
+msgid "the cut-out could not be kept"
+msgstr "تعذّر حفظ الجزء المقصوص"
+
+msgid "the cut-out could not be kept: {}"
+msgstr "تعذّر حفظ الجزء المقصوص: {!}"
+
+msgid "{}.cliptera: {}"
+msgstr "{}.cliptera: {!}"
+
+msgid "its folder is no longer there"
+msgstr "مجلده لم يعد موجودًا"
+
+# Speaker View
+
+msgid "Goes to {}"
+msgstr "يُحفظ في {}"
+
+msgid "a video is gone"
+msgstr "أحد الفيديوهات لم يعد موجودًا"
+
+msgid "A shot's camera is not in the project"
+msgstr "كاميرا إحدى اللقطات ليست في المشروع"
+
+msgid "ffprobe returned something unreadable: {}"
+msgstr "أعاد ffprobe شيئًا غير مقروء: {}"
+
+# Updates and the media tools
+
+msgid "apt couldn't install it: {}"
+msgstr "لم يستطع apt تثبيته: {!}"
+
+msgid "no reason given"
+msgstr "لم يُذكر سبب"
+
+msgid "Couldn't start tar to unpack it: {}"
+msgstr "تعذّر تشغيل tar لفك ضغطه: {!}"
+
+msgid "the file arrived damaged"
+msgstr "وصل الملف تالفًا"
+
+msgid "the connection was lost"
+msgstr "انقطع الاتصال"
+
+msgid "the file is larger than expected"
+msgstr "الملف أكبر من المتوقع"
+
+msgid "The media tools are being updated"
+msgstr "يجري تحديث أدوات الوسائط"
+
+msgid "Cannot locate the per-user data folder"
+msgstr "تعذّر العثور على مجلد بيانات المستخدم"
+
+msgid "Automatic tools are not available for {}/{}; use system tools"
+msgstr "الأدوات التلقائية غير متاحة على {}/{}؛ استخدم أدوات النظام"

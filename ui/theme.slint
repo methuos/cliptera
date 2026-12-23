@@ -21,7 +21,8 @@ export struct Scheme {
     // The theme's own gradient: the logo and its Settings swatch.
     brand-from: color,
     brand-to: color,
-    // Chrome over the backdrop: the sidebar, and the tab and action bars.
+    // Chrome over the backdrop: the sidebar, and the bar at the bottom of a
+    // page.
     sidebar: color,
     bar: color,
     // Cards on a page. Gradient themes let the backdrop glow through them.
@@ -53,7 +54,7 @@ export struct Scheme {
 // Size class of the window, updated by AppWindow when it is resized.
 export global Metrics {
     in-out property <bool> tall: false;
-    // The sidebar, toggled with Ctrl+B or the tab bar's panel button.
+    // The whole sidebar, or (false) its strip of icons; Ctrl+B or its button.
     in-out property <bool> sidebar-open: true;
     // Room for a line explaining each page.
     in-out property <bool> roomy: true;
@@ -62,8 +63,12 @@ export global Metrics {
     // Wider still: a live stream's start and end fit beside each other, and
     // the link row says "Open local file".
     in-out property <bool> broad: true;
-    // Narrow windows show the mode tabs as icons only.
-    in-out property <bool> tab-labels: true;
+    // Room for Speaker View's panels beside its previews.
+    in-out property <bool> spacious: true;
+    // Room for the words on Edit's toolbar, and a wider inspector.
+    in-out property <bool> ample: true;
+    // How much of a page shows beside the sidebar; it scrolls when wider.
+    in-out property <length> page: 1000px;
 }
 
 export global Theme {
@@ -326,10 +331,17 @@ export global Theme {
     out property <color> mode-watch: dark ? #818cf8 : #4f46e5;
 
     out property <color> mode-auto: dark ? #f472b6 : #be185d;
+    out property <color> mode-director: dark ? #22d3ee : #0e7490;
     out property <color> mode-edit: dark ? #f59e0b : #b45309;
     // Edit's hook: the moments put before the video.
     out property <color> hook: dark ? #c084fc : #7e22ce;
     out property <color> mode-settings: dark ? #94a3b8 : #475569;
+    // Edit's tracks, each its own colour, with the hook's purple: a text, a
+    // blur, what is on top of the video, and the clips' effects.
+    out property <color> track-text: dark ? #fbbf24 : #b45309;
+    out property <color> track-blur: dark ? #60a5fa : #1d4ed8;
+    out property <color> track-top: dark ? #2dd4bf : #0f766e;
+    out property <color> track-effects: dark ? #f472b6 : #be185d;
 
     // Behind text: dark enough for white text to read on it.
     public pure function fill(tone: color) -> color {
@@ -339,7 +351,11 @@ export global Theme {
             : tone == mode-record || tone == danger || tone == danger-strong ? #dc2626
             : tone == mode-watch ? #4f46e5
             : tone == mode-auto ? #be185d
-            : tone == mode-edit ? #b45309
+            : tone == mode-director ? #0e7490
+            : tone == mode-edit || tone == track-text ? #b45309
+            : tone == track-blur ? #1d4ed8
+            : tone == track-top ? #0f766e
+            : tone == track-effects ? #be185d
             : tone == hook ? #9333ea
             : tone;
     }

@@ -55,7 +55,7 @@ export component LiveClipBox inherits Rectangle {
                 }
 
                 Text {
-                    text: UiState.timeline.available != "" ? UiState.timeline.available : "—";
+                    text: UiState.live-kept != "" ? UiState.live-kept : "—";
                     color: Theme.text;
                     font-size: Theme.font-lg;
                     font-weight: 700;

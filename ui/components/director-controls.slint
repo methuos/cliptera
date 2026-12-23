@@ -1,0 +1,85 @@
+// Controls that always show what Speaker View holds, also after a change
+// was refused or undone.
+
+import { ComboBox } from "std-widgets.slint";
+import { Theme } from "../theme.slint";
+import { Icon, Icons } from "icons.slint";
+import { SyncedField } from "controls.slint";
+
+export component HeldList inherits ComboBox {
+    in property <int> value;
+    callback picked(int);
+    height: 28px;
+    init => { self.current-index = self.value; }
+    changed value => { self.current-index = self.value; }
+    changed model => { self.current-index = self.value; }
+    selected => {
+        self.picked(self.current-index);
+        self.current-index = self.value;
+    }
+}
+
+// Tells what was typed once, with Enter or when the field is left.
+export component HeldField inherits SyncedField {
+    property <string> typed;
+    property <bool> waits;
+    callback picked(string);
+    function tell() {
+        if (self.waits) {
+            self.waits = false;
+            self.picked(self.typed);
+        }
+    }
+    held: true;
+    edited(text) => {
+        self.typed = text;
+        self.waits = true;
+    }
+    accepted => { self.tell(); }
+    changed has-focus => {
+        if (!self.has-focus) {
+            self.tell();
+        }
+    }
+}
+
+// The head of a part of a panel that is opened and closed.
+export component DisclosureHead inherits Rectangle {
+    in property <string> text;
+    in-out property <bool> open;
+    height: 24px;
+    border-radius: Theme.radius-sm;
+    background: touch.has-hover ? Theme.surface-raised : transparent;
+    accessible-role: button;
+    accessible-label: root.text;
+    accessible-expandable: true;
+    accessible-expanded: root.open;
+    accessible-action-default => { root.open = !root.open; }
+    touch := TouchArea {
+        mouse-cursor: pointer;
+        clicked => { root.open = !root.open; }
+    }
+    HorizontalLayout {
+        spacing: 6px;
+        Text {
+            text: root.text;
+            color: Theme.text-muted;
+            font-size: Theme.font-xs;
+            font-weight: 700;
+            horizontal-alignment: left;
+            vertical-alignment: center;
+            horizontal-stretch: 1;
+            min-width: 0px;
+            overflow: elide;
+        }
+        VerticalLayout {
+            alignment: center;
+            Icon {
+                source: Icons.down;
+                tint: Theme.text-muted;
+                size: 14px;
+                transform-rotation: root.open ? 180deg : 0deg;
+            }
+        }
+    }
+}

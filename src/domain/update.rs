@@ -3,6 +3,7 @@
 //! has got.
 
 use std::path::PathBuf;
+use std::time::SystemTime;
 
 use semver::Version;
 
@@ -10,6 +11,13 @@ use super::feedback::REPOSITORY;
 
 /// Automatic checks look at most this often.
 pub const CHECK_EVERY_SECS: u64 = 24 * 60 * 60;
+
+/// The media tools, when Cliptera installed them and keeps them up to date.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
+pub struct MediaTools {
+    /// When they were last found to be the newest there are.
+    pub newest_at: Option<SystemTime>,
+}
 
 /// A release as GitHub lists it.
 #[derive(Debug, Clone, PartialEq, Eq)]

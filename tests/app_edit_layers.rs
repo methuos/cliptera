@@ -112,6 +112,16 @@ fn videos_pictures_and_gifs_go_on_top_and_are_placed_with_the_mouse() {
         rig.app.with_state(|s| s.edit.selected),
         Selected::Clip(_)
     ));
+    // Its settings show at once; its menu opens the panel if it was closed.
+    rig.find("Speed", AccessibleRole::Slider);
+    let name = rig
+        .app
+        .with_state(|s| s.edit.project.assets[0].name.clone());
+    rig.click("Hide the settings panel");
+    assert!(rig.find_all("Speed", AccessibleRole::Slider).is_empty());
+    let clip = rig.find(&name, AccessibleRole::Button);
+    rig.right_click_at(rig.middle(&clip));
+    rig.menu("Colour, sound and more…");
     rig.find("Speed", AccessibleRole::Slider);
     rig.click_element(&rig.find("9:16", AccessibleRole::RadioButton));
     assert_eq!(
@@ -180,8 +190,17 @@ fn videos_pictures_and_gifs_go_on_top_and_are_placed_with_the_mouse() {
     let moved = rig.app.with_state(|s| layers(s)[0].clone());
     assert!((moved.x - 0.2).abs() < 0.03, "{}", moved.x);
     assert!(moved.y < 0.4, "{}", moved.y);
-    let corner = rig.find("Size of logo [1].png", AccessibleRole::Slider);
-    let grip = centre(&corner);
+    // Selected, it has a corner at each corner; the lower right one.
+    let corners = rig.find_all("Resize logo [1].png", AccessibleRole::Slider);
+    assert_eq!(corners.len(), 4);
+    let corner = corners
+        .iter()
+        .max_by(|a, b| {
+            let (a, b) = (centre(a), centre(b));
+            (a.x + a.y).total_cmp(&(b.x + b.y))
+        })
+        .unwrap();
+    let grip = centre(corner);
     rig.drag(grip, LogicalPosition::new(grip.x + 30.0, grip.y + 15.0));
     let grown = rig.app.with_state(|s| layers(s)[0].clone());
     assert!(
@@ -190,10 +209,15 @@ fn videos_pictures_and_gifs_go_on_top_and_are_placed_with_the_mouse() {
         moved.size,
         grown.size
     );
+    // Its upper left corner stays where it was.
+    let left = |l: &cliptera::domain::editor::Layer| l.x - l.size / 2.0;
     assert!(
-        (grown.x - moved.x).abs() < 1e-6,
-        "it grows around its centre"
+        (left(&grown) - left(&moved)).abs() < 0.01,
+        "{} → {}",
+        left(&moved),
+        left(&grown)
     );
+    assert!(grown.x > moved.x);
     // Its panel: half see-through.
     rig.find("Opacity", AccessibleRole::Slider);
     rig.app.dispatch(Action::Edit(E::Set(

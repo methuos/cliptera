@@ -35,6 +35,29 @@ pub enum VideoEncoder {
     Vaapi(PathBuf),
 }
 
+/// VP9 and Opus for WebM, which holds neither H.264 nor AAC. The processor
+/// encodes them.
+pub const WEBM_ARGS: &[&str] = &[
+    "-c:v",
+    "libvpx-vp9",
+    "-crf",
+    "28",
+    "-b:v",
+    "0",
+    "-deadline",
+    "realtime",
+    "-cpu-used",
+    "5",
+    "-row-mt",
+    "1",
+    "-pix_fmt",
+    "yuv420p",
+    "-c:a",
+    "libopus",
+    "-b:a",
+    "160k",
+];
+
 impl VideoEncoder {
     /// Options for the whole command; they go before its inputs.
     pub fn global_args(&self) -> Vec<String> {
@@ -94,6 +117,63 @@ impl VideoEncoder {
             Self::Vaapi(_) => &["-c:v", "h264_vaapi", "-rc_mode", "CQP", "-qp", "20"],
         };
         args.iter().map(|arg| (*arg).to_owned()).collect()
+    }
+
+    /// For a file about half as large that still looks good.
+    pub fn small_codec_args(&self) -> Vec<String> {
+        self.coarser_codec_args(6)
+    }
+
+    /// For a clip of an online video, which its site has already compressed:
+    /// as good and as large as libx264 makes it at its own settings (medium,
+    /// CRF 23), measured on 4K.
+    pub fn online_codec_args(&self) -> Vec<String> {
+        self.coarser_codec_args(match self {
+            Self::Nvenc => 7,
+            Self::Processor => 2,
+            _ => 0,
+        })
+    }
+
+    /// How the card reads the video too and keeps its pictures, so that the
+    /// processor never touches them: the options before the input, and the
+    /// filter that then stands in for `upload`. `None` where that isn't
+    /// known to work. What a card can't read this way ends with an error.
+    pub fn reading_args(&self) -> Option<(Vec<String>, Option<&'static str>)> {
+        let args = |args: &[&str]| args.iter().map(|arg| (*arg).to_owned()).collect();
+        match self {
+            Self::Nvenc => Some((
+                args(&["-hwaccel", "cuda", "-hwaccel_output_format", "cuda"]),
+                None,
+            )),
+            Self::Vaapi(device) => Some((
+                args(&[
+                    "-hwaccel",
+                    "vaapi",
+                    "-hwaccel_device",
+                    &device.to_string_lossy(),
+                    "-hwaccel_output_format",
+                    "vaapi",
+                ]),
+                Some("scale_vaapi=format=nv12"),
+            )),
+            _ => None,
+        }
+    }
+
+    /// `codec_args` with every quality number higher by `coarser`.
+    fn coarser_codec_args(&self, coarser: i32) -> Vec<String> {
+        let mut args = self.codec_args();
+        for at in 1..args.len() {
+            let quality = matches!(
+                args[at - 1].as_str(),
+                "-crf" | "-cq" | "-global_quality" | "-qp" | "-qp_i" | "-qp_p" | "-qp_b"
+            );
+            if let Some(value) = args[at].parse::<i32>().ok().filter(|_| quality) {
+                args[at] = (value + coarser).to_string();
+            }
+        }
+        args
     }
 
     pub fn on_card(&self) -> bool {
@@ -201,6 +281,11 @@ impl Tries {
 
     pub fn encoder(&self) -> &VideoEncoder {
         &self.encoder
+    }
+
+    /// Whether the processor makes what the card fails.
+    pub fn falls_back(&self) -> bool {
+        self.fall_back
     }
 
     /// Whether to make the export again, after a try that ended with `made`;

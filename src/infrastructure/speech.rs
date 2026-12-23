@@ -16,6 +16,7 @@ use super::managed_tools::{self, tools_root, BigFile};
 use super::process::ProcessSpec;
 use super::session;
 use crate::services::auto_edit::{PreciseTools, SpeechTools};
+use crate::utils::fs::plain_path;
 
 /// Pinned to commits so the content behind the URLs can't change.
 const MODELS: &str =
@@ -267,53 +268,14 @@ pub fn environment(command: &mut std::process::Command, binary: &Path) {
     }
 }
 
-/// `path` as whisper-cli can open it. On Windows it reads its command line
-/// in the system's code page (its cli.cpp says so), which has no room for
-/// most letters of other languages: a folder named in them, a Windows user's
-/// for one, which every model and sound file is in, is given by its short
-/// name, all ASCII. Elsewhere, and when there is no short name, the path is
-/// given as it is.
-pub fn arg(path: &Path) -> std::ffi::OsString {
-    #[cfg(windows)]
-    if !path.to_str().is_some_and(str::is_ascii) {
-        if let Some(short) = short_path(path) {
-            return short;
-        }
-    }
-    path.as_os_str().to_owned()
-}
-
-/// A file `name`d in `dir` that whisper-cli is to write, as it can write it.
-pub fn arg_in(dir: &Path, name: &str) -> std::ffi::OsString {
-    let mut path = PathBuf::from(arg(dir));
-    path.push(name);
-    path.into_os_string()
-}
-
-/// The 8.3 name Windows gives an existing file or folder, if it is ASCII.
-/// Volumes can be set up without such names.
-#[cfg(windows)]
-fn short_path(path: &Path) -> Option<std::ffi::OsString> {
-    use std::os::windows::ffi::{OsStrExt, OsStringExt};
-    use windows_sys::Win32::Storage::FileSystem::GetShortPathNameW;
-
-    let wide: Vec<u16> = path.as_os_str().encode_wide().chain([0]).collect();
-    // SAFETY: a NUL-terminated string; with no buffer it answers the size
-    // needed, NUL included.
-    let needed = unsafe { GetShortPathNameW(wide.as_ptr(), std::ptr::null_mut(), 0) };
-    if needed == 0 {
-        return None;
-    }
-    let mut buffer = vec![0u16; needed as usize];
-    // SAFETY: the buffer holds `needed` characters; it answers how many it
-    // wrote, NUL left out.
-    let written = unsafe { GetShortPathNameW(wide.as_ptr(), buffer.as_mut_ptr(), needed) };
-    if written == 0 || written >= needed {
-        return None;
-    }
-    buffer.truncate(written as usize);
-    let short = std::ffi::OsString::from_wide(&buffer);
-    short.to_str().is_some_and(str::is_ascii).then_some(short)
+/// whisper-cli with `model`, working in `folder`. Its other files are there,
+/// and are given to it by their names alone: on Windows it reads its command
+/// line in the system's code page (its cli.cpp says so).
+pub fn whisper(tools: &SpeechTools, model: &Path, folder: &Path) -> ProcessSpec {
+    ProcessSpec::new(&tools.binary)
+        .in_directory(folder)
+        .arg("-m")
+        .arg(plain_path(model, folder))
 }
 
 /// Reports what a setup does.
@@ -325,11 +287,11 @@ pub struct Setup<'a> {
 }
 
 impl Setup<'_> {
-    fn goes_on(&self) -> bool {
+    pub(super) fn goes_on(&self) -> bool {
         !self.stop.load(Ordering::Relaxed)
     }
 
-    fn step<'a>(&'a self, text: &'a str) -> Step<'a> {
+    pub(super) fn step<'a>(&'a self, text: &'a str) -> Step<'a> {
         let step = Step {
             text,
             shown: Cell::new(None),
@@ -341,14 +303,14 @@ impl Setup<'_> {
 }
 
 /// One phase with a known length, reported once per percent.
-struct Step<'a> {
+pub(super) struct Step<'a> {
     text: &'a str,
     shown: Cell<Option<u32>>,
     setup: &'a Setup<'a>,
 }
 
 impl Step<'_> {
-    fn show(&self, share: f64) -> bool {
+    pub(super) fn show(&self, share: f64) -> bool {
         let percent = Some((share * 100.0) as u32);
         if self.shown.replace(percent) != percent {
             (self.setup.progress)(self.text, Some(share as f32));
@@ -362,7 +324,7 @@ pub fn install(setup: &Setup) -> Result<(), String> {
     let home = home().ok_or("Cannot locate the per-user data folder")?;
     std::fs::create_dir_all(&home).map_err(|e| e.to_string())?;
     let lock = std::fs::File::create(home.join("install.lock")).map_err(|e| e.to_string())?;
-    wait_for_lock(&lock, setup)?;
+    wait_for_lock(&lock, setup, BUSY)?;
     if has_card(&home) {
         match card() {
             Some(card) if card.suits() => {
@@ -393,7 +355,7 @@ pub fn install(setup: &Setup) -> Result<(), String> {
 /// One that was just cancelled may still be putting its things away: a model
 /// being loaded for the check, a package tool being stopped. It is waited
 /// for, as long as the user doesn't cancel this one too.
-fn wait_for_lock(lock: &std::fs::File, setup: &Setup) -> Result<(), String> {
+pub(super) fn wait_for_lock(lock: &std::fs::File, setup: &Setup, busy: &str) -> Result<(), String> {
     let started = std::time::Instant::now();
     let mut told = false;
     loop {
@@ -405,7 +367,7 @@ fn wait_for_lock(lock: &std::fs::File, setup: &Setup) -> Result<(), String> {
         }
         let waited = started.elapsed();
         if waited > LOCK_PATIENCE {
-            return Err("Subtitles are already being set up in another Cliptera window".into());
+            return Err(busy.into());
         }
         if !told && waited > Duration::from_millis(500) {
             (setup.progress)("Finishing the setup that was cancelled", None);
@@ -419,6 +381,7 @@ fn wait_for_lock(lock: &std::fs::File, setup: &Setup) -> Result<(), String> {
 /// whole setup.
 const LOCK_PATIENCE: Duration = Duration::from_secs(60);
 
+const BUSY: &str = "Subtitles are already being set up in another Cliptera window";
 const CARD_BUSY: &str = "The graphics card couldn't be used right now. Close games and \
     other programs that use it, or restart the computer, then set up subtitles again.";
 
@@ -473,15 +436,11 @@ fn card_check(home: &Path, setup: &Setup) -> CardCheck {
     let Ok(dir) = session::scratch() else {
         return CardCheck::Busy;
     };
-    let wav = dir.path().join("silence.wav");
-    if std::fs::write(&wav, silence()).is_err() {
+    let wav = "silence.wav";
+    if std::fs::write(dir.path().join(wav), silence()).is_err() {
         return CardCheck::Busy;
     }
-    let spec = ProcessSpec::new(&tools.binary)
-        .arg("-m")
-        .arg(arg(&tools.model))
-        .arg("-f")
-        .arg(arg(&wav));
+    let spec = whisper(&tools, &tools.model, dir.path()).args(["-f", wav]);
     let mut command = spec.to_command();
     environment(&mut command, &tools.binary);
     // Loading the model from a slow disk takes a while.
@@ -630,7 +589,7 @@ mod tests {
                 std::thread::sleep(Duration::from_millis(900));
                 fs2::FileExt::unlock(&old).unwrap();
             });
-            assert_eq!(wait_for_lock(&new, &setup), Ok(()));
+            assert_eq!(wait_for_lock(&new, &setup, BUSY), Ok(()));
         });
         assert_eq!(
             said.lock().unwrap().as_slice(),
@@ -642,7 +601,7 @@ mod tests {
         stop.store(true, Ordering::Relaxed);
         let started = std::time::Instant::now();
         assert_eq!(
-            wait_for_lock(&new, &setup).unwrap_err(),
+            wait_for_lock(&new, &setup, BUSY).unwrap_err(),
             managed_tools::STOPPED
         );
         assert!(started.elapsed() < Duration::from_secs(2));
@@ -668,24 +627,27 @@ mod tests {
     }
 
     #[test]
-    fn whisper_is_given_paths_it_can_open() {
+    fn whisper_finds_its_model_from_where_it_works() {
         let dir = tempfile::tempdir().unwrap();
-        // A Windows user named in Arabic has the models in such a folder.
-        let folder = dir.path().join("أحمد");
-        std::fs::create_dir(&folder).unwrap();
-        let model = folder.join("ggml-large-v3-q5_0.bin");
+        // A Windows user named in Arabic has both in such a folder.
+        let user = dir.path().join("أحمد");
+        let work = user.join("Temp");
+        std::fs::create_dir_all(&work).unwrap();
+        let model = user.join(LARGE.file);
         std::fs::write(&model, b"model").unwrap();
-        let given = PathBuf::from(arg(&model));
-        assert_eq!(std::fs::read(&given).unwrap(), b"model", "{given:?}");
-        let written = PathBuf::from(arg_in(&folder, "0"));
-        assert_eq!(written.file_name().unwrap(), "0");
-        std::fs::write(written.with_extension("json"), b"{}").unwrap();
-        assert!(folder.join("0.json").is_file());
+        let tools = SpeechTools {
+            binary: "whisper-cli".into(),
+            model: model.clone(),
+            precise: None,
+        };
+        let spec = whisper(&tools, &model, &work);
+        assert_eq!(spec.directory.as_deref(), Some(work.as_path()));
+        assert_eq!(spec.args[0], "-m");
+        assert_eq!(std::fs::read(work.join(&spec.args[1])).unwrap(), b"model");
         if cfg!(windows) {
-            // Short, where the volume has short names, as it does by default.
-            assert!(given == model || given.to_str().is_some_and(str::is_ascii));
+            assert!(spec.args[1].is_ascii(), "{spec:?}");
         } else {
-            assert_eq!(given, model);
+            assert_eq!(spec.args[1], model);
         }
     }
 

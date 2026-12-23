@@ -69,6 +69,13 @@ impl OperationControl {
             },
         )
     }
+    /// Something to know about what is being made, said once it is saved.
+    pub fn note(&self, text: impl Into<String>) {
+        self.sink.send(ServiceEvent::Source(SourceEvent::Note {
+            operation: self.operation,
+            text: text.into(),
+        }));
+    }
     pub fn report(&self, phase: impl Into<String>, fraction: Option<f32>) {
         self.sink.send(ServiceEvent::Source(SourceEvent::Progress {
             operation: self.operation,

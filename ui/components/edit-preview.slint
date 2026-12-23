@@ -3,12 +3,99 @@
 
 import { Theme } from "../theme.slint";
 import { Icon, Icons } from "icons.slint";
-import { IconButton } from "controls.slint";
+import { ButtonStyle, IconButton, ToneButton } from "controls.slint";
 import { Command } from "edit-controls.slint";
-import { EditUi, EditKind, EditCommand, EditOverlayView, EditOnTopView } from "../edit-state.slint";
+import { PartPicker } from "edit-part.slint";
+import { ItemMenu, WorkMenu } from "edit-menus.slint";
+import { EditUi, EditKind, EditCommand, EditOverlayView, EditOnTopView, EditBlurView } from "../edit-state.slint";
 
-// A video, picture or GIF on top of the video. Dragged, it moves; its corner
-// dragged, it grows or shrinks. Reported once, on release.
+// One of the four corners of what is selected on the picture: dragged, it
+// resizes it. Reports which corner and how far the pointer went.
+component Corner inherits Rectangle {
+    // -1 for the left or top, 1 for the right or bottom.
+    in property <int> sx;
+    in property <int> sy;
+    in property <string> label;
+    callback grabbed();
+    callback pulled(int, int, length, length);
+    callback let-go();
+    callback cancelled();
+
+    property <length> from-x;
+    property <length> from-y;
+    property <length> dx;
+    property <length> dy;
+    width: 16px;
+    height: 16px;
+    accessible-role: slider;
+    accessible-label: self.label;
+    Rectangle {
+        width: 10px;
+        height: 10px;
+        border-radius: 2px;
+        background: #ffffff;
+        border-width: 1.5px;
+        border-color: Theme.mode-edit;
+        drop-shadow-blur: 3px;
+        drop-shadow-color: #00000080;
+    }
+    TouchArea {
+        mouse-cursor: root.sx == root.sy ? nwse-resize : nesw-resize;
+        moved => {
+            if (self.pressed) {
+                root.dx = self.absolute-position.x + self.mouse-x - root.from-x;
+                root.dy = self.absolute-position.y + self.mouse-y - root.from-y;
+                root.pulled(root.sx, root.sy, root.dx, root.dy);
+            }
+        }
+        pointer-event(event) => {
+            if (event.kind == PointerEventKind.cancel) {
+                root.cancelled();
+            } else if (event.kind == PointerEventKind.down && event.button == PointerEventButton.left) {
+                root.from-x = self.absolute-position.x + self.mouse-x;
+                root.from-y = self.absolute-position.y + self.mouse-y;
+                root.dx = 0px;
+                root.dy = 0px;
+                root.grabbed();
+            } else if (event.kind == PointerEventKind.up && event.button == PointerEventButton.left) {
+                root.let-go();
+            }
+        }
+    }
+}
+
+// The outline of what is selected on the picture, and its four corners.
+// Only here, never in the export.
+component Handles inherits Rectangle {
+    in property <string> name;
+    callback grabbed();
+    callback pulled(int, int, length, length);
+    callback let-go();
+    callback cancelled();
+    Rectangle {
+        x: -1px;
+        y: -1px;
+        width: parent.width + 2px;
+        height: parent.height + 2px;
+        border-width: 1.5px;
+        border-color: Theme.mode-edit;
+    }
+    for corner in 4: Corner {
+        sx: mod(corner, 2) == 0 ? -1 : 1;
+        sy: corner < 2 ? -1 : 1;
+        x: (self.sx < 0 ? 0px : root.width) - self.width / 2;
+        y: (self.sy < 0 ? 0px : root.height) - self.height / 2;
+        label: @tr("Resize ") + root.name;
+        grabbed => { root.grabbed(); }
+        pulled(sx, sy, dx, dy) => { root.pulled(sx, sy, dx, dy); }
+        let-go => { root.let-go(); }
+        cancelled => { root.cancelled(); }
+    }
+}
+
+// A video, picture or GIF on top of the video. Dragged, it moves; selected,
+// its corners resize it, the opposite corner staying where it is. Reported
+// once, on release.
 component OnTop inherits Rectangle {
     in property <EditOnTopView> item;
     in property <length> canvas-width;
@@ -20,27 +107,55 @@ component OnTop inherits Rectangle {
     // Set while dragging; bindings would depend on the position they move.
     property <length> dx: 0px;
     property <length> dy: 0px;
-    property <length> grow: 0px;
-    property <length> cx: clamp(self.item.x * self.canvas-width + self.dx, 0px, self.canvas-width);
-    property <length> cy: clamp(self.item.y * self.canvas-height + self.dy, 0px, self.canvas-height);
-    property <float> size: clamp(self.item.size + self.grow * 2 / self.canvas-width, 0.05, 1);
+    // The corner pulled, and how far.
+    property <int> sx: 0;
+    property <int> sy: 0;
+    property <length> pull-x: 0px;
+    property <length> pull-y: 0px;
+    property <length> base: self.item.size * self.canvas-width;
+    property <float> ratio: max(self.item.ratio, 0.01);
+    // Along the corner's diagonal, keeping its shape.
+    property <length> wide: clamp(self.base + (self.sx * self.pull-x + self.sy * self.pull-y / self.ratio) / 2,
+        0.05 * self.canvas-width, self.canvas-width);
+    property <length> cx: clamp(self.item.x * self.canvas-width + self.dx + self.sx * (self.wide - self.base) / 2,
+        0px, self.canvas-width);
+    property <length> cy: clamp(self.item.y * self.canvas-height + self.dy
+        + self.sy * (self.wide - self.base) * self.ratio / 2, 0px, self.canvas-height);
+    property <float> size: self.wide / self.canvas-width;
 
-    width: self.size * self.canvas-width;
+    width: self.wide;
     height: self.width * self.item.ratio;
     x: self.cx - self.width / 2;
     y: self.cy - self.height / 2;
-    background: self.item.has-picture ? transparent : #00000080;
+    property <bool> box: self.item.part && !self.item.has-picture && EditUi.has-whole;
+    background: self.item.has-picture || self.box ? transparent : #00000080;
     accessible-role: button;
     accessible-label: @tr("On top: ") + self.item.name;
+    accessible-action-default => { EditUi.select(EditKind.layer, self.item.id); }
 
     if root.item.has-picture: Image {
         width: 100%;
         height: 100%;
         source: root.item.picture;
         image-fit: fill;
-        opacity: root.item.opacity;
+        // A part of the video fades with it.
+        opacity: root.item.opacity * (root.item.part ? 1 - EditUi.shade : 1);
     }
-    if !root.item.has-picture: Icon {
+    // A part of the video: its whole picture, so large and so placed that the
+    // part fills the box.
+    if root.box: Rectangle {
+        clip: true;
+        opacity: root.item.opacity * (1 - EditUi.shade);
+        Image {
+            width: root.width / max(root.item.crop.width, 0.001);
+            height: root.height / max(root.item.crop.height, 0.001);
+            x: -root.item.crop.x * self.width;
+            y: -root.item.crop.y * self.height;
+            source: EditUi.whole;
+            image-fit: fill;
+        }
+    }
+    if !root.item.has-picture && !root.box: Icon {
         source: Icons.layers;
         tint: #ffffffb3;
         size: min(24px, root.width / 3);
@@ -48,104 +163,277 @@ component OnTop inherits Rectangle {
     function report() {
         EditUi.move-layer(root.item.id, root.cx / root.canvas-width, root.cy / root.canvas-height, root.size);
     }
-    drag := TouchArea {
-        mouse-cursor: move;
-        moved => {
-            if (self.pressed) {
-                root.dx = self.absolute-position.x + self.mouse-x - root.from-x;
-                root.dy = self.absolute-position.y + self.mouse-y - root.from-y;
-            }
-        }
-        pointer-event(event) => {
-            if (event.kind == PointerEventKind.cancel) {
-                root.dx = 0px;
-                root.dy = 0px;
-            } else if (event.kind == PointerEventKind.down && event.button == PointerEventButton.left) {
-                root.from-x = self.absolute-position.x + self.mouse-x;
-                root.from-y = self.absolute-position.y + self.mouse-y;
-                root.focus-keys();
-            } else if (event.kind == PointerEventKind.up && event.button == PointerEventButton.left) {
-                if (abs(root.dx) > 2px || abs(root.dy) > 2px) {
-                    root.report();
-                } else {
-                    EditUi.select(EditKind.layer, root.item.id);
-                }
-                root.dx = 0px;
-                root.dy = 0px;
-            }
-        }
+    function settle() {
+        root.dx = 0px;
+        root.dy = 0px;
+        root.sx = 0;
+        root.sy = 0;
+        root.pull-x = 0px;
+        root.pull-y = 0px;
     }
-    // Its corner: dragged out it grows, in it shrinks, around its centre.
-    // Nothing is drawn round it, so the preview shows it as exported; the
-    // pointer turns into arrows over the corner.
-    Rectangle {
-        x: parent.width - 14px;
-        y: parent.height - 14px;
-        width: 20px;
-        height: 20px;
-        accessible-role: slider;
-        accessible-label: @tr("Size of ") + root.item.name;
-        accessible-value: round(root.size * 100) + "%";
+    menu := ItemMenu {
+        kind: EditKind.layer;
+        id: root.item.id;
+        start: root.item.start;
+        end: root.item.end;
         TouchArea {
-            mouse-cursor: nwse-resize;
+            mouse-cursor: move;
             moved => {
                 if (self.pressed) {
-                    root.grow = (self.absolute-position.x + self.mouse-x - root.from-x
-                        + (self.absolute-position.y + self.mouse-y - root.from-y) / max(root.item.ratio, 0.01)) / 2;
+                    root.dx = self.absolute-position.x + self.mouse-x - root.from-x;
+                    root.dy = self.absolute-position.y + self.mouse-y - root.from-y;
                 }
             }
             pointer-event(event) => {
                 if (event.kind == PointerEventKind.cancel) {
-                    root.grow = 0px;
+                    root.settle();
                 } else if (event.kind == PointerEventKind.down && event.button == PointerEventButton.left) {
                     root.from-x = self.absolute-position.x + self.mouse-x;
                     root.from-y = self.absolute-position.y + self.mouse-y;
                     root.focus-keys();
+                } else if (event.kind == PointerEventKind.down && event.button == PointerEventButton.right) {
+                    root.focus-keys();
+                } else if (event.kind == PointerEventKind.up && event.button == PointerEventButton.right) {
+                    menu.open(self.mouse-x, self.mouse-y);
                 } else if (event.kind == PointerEventKind.up && event.button == PointerEventButton.left) {
-                    if (abs(root.grow) > 1px) {
+                    if (abs(root.dx) > 2px || abs(root.dy) > 2px) {
                         root.report();
                     } else {
                         EditUi.select(EditKind.layer, root.item.id);
                     }
-                    root.grow = 0px;
+                    root.settle();
                 }
             }
         }
     }
+    if root.item.selected: Handles {
+        name: root.item.name;
+        grabbed => { root.focus-keys(); }
+        pulled(sx, sy, dx, dy) => {
+            root.sx = sx;
+            root.sy = sy;
+            root.pull-x = dx;
+            root.pull-y = dy;
+        }
+        let-go => {
+            if (abs(root.pull-x) > 1px || abs(root.pull-y) > 1px) {
+                root.report();
+            }
+            root.settle();
+        }
+        cancelled => { root.settle(); }
+    }
 }
 
-component Overlay inherits Rectangle {
-    in property <EditOverlayView> item;
+// A part of the picture blurred: the whole picture blurred, seen through its
+// box. Dragged it moves; selected, its corners resize it.
+component BlurArea inherits Rectangle {
+    in property <EditBlurView> item;
     in property <length> canvas-width;
     in property <length> canvas-height;
     callback focus-keys();
 
     property <length> from-x;
     property <length> from-y;
+    property <length> dx: 0px;
+    property <length> dy: 0px;
+    property <int> sx: 0;
+    property <int> sy: 0;
+    property <length> pull-x: 0px;
+    property <length> pull-y: 0px;
+    property <length> least: 0.03 * min(self.canvas-width, self.canvas-height);
+    // Its edges: the corner pulled moves, the opposite one stays.
+    property <length> left: (self.item.x - self.item.width / 2) * self.canvas-width + self.dx
+        + (self.sx < 0 ? self.pull-x : 0px);
+    property <length> right: (self.item.x + self.item.width / 2) * self.canvas-width + self.dx
+        + (self.sx > 0 ? self.pull-x : 0px);
+    property <length> top: (self.item.y - self.item.height / 2) * self.canvas-height + self.dy
+        + (self.sy < 0 ? self.pull-y : 0px);
+    property <length> bottom: (self.item.y + self.item.height / 2) * self.canvas-height + self.dy
+        + (self.sy > 0 ? self.pull-y : 0px);
+
+    x: clamp(min(self.left, self.right - self.least), 0px, self.canvas-width - self.least);
+    y: clamp(min(self.top, self.bottom - self.least), 0px, self.canvas-height - self.least);
+    width: min(max(self.least, self.right - self.left), self.canvas-width - self.x);
+    height: min(max(self.least, self.bottom - self.top), self.canvas-height - self.y);
+    accessible-role: button;
+    accessible-label: @tr("Blur");
+    accessible-action-default => { EditUi.select(EditKind.blur, self.item.id); }
+
+    Rectangle {
+        clip: true;
+        if root.item.has-picture: Image {
+            x: -root.x;
+            y: -root.y;
+            width: root.canvas-width;
+            height: root.canvas-height;
+            source: root.item.picture;
+            image-fit: fill;
+        }
+        if !root.item.has-picture: Rectangle { background: #80808099; }
+        // As the video under it fades or flashes.
+        if EditUi.shade > 0: Rectangle { background: #000000; opacity: EditUi.shade; }
+        if EditUi.flash > 0: Rectangle { background: #ffffff; opacity: EditUi.flash; }
+    }
+    function report() {
+        EditUi.place-blur(root.item.id, (root.x + root.width / 2) / root.canvas-width,
+            (root.y + root.height / 2) / root.canvas-height,
+            root.width / root.canvas-width, root.height / root.canvas-height);
+    }
+    function settle() {
+        root.dx = 0px;
+        root.dy = 0px;
+        root.sx = 0;
+        root.sy = 0;
+        root.pull-x = 0px;
+        root.pull-y = 0px;
+    }
+    menu := ItemMenu {
+        kind: EditKind.blur;
+        id: root.item.id;
+        start: root.item.start;
+        end: root.item.end;
+        TouchArea {
+            mouse-cursor: move;
+            moved => {
+                if (self.pressed) {
+                    root.dx = self.absolute-position.x + self.mouse-x - root.from-x;
+                    root.dy = self.absolute-position.y + self.mouse-y - root.from-y;
+                }
+            }
+            pointer-event(event) => {
+                if (event.kind == PointerEventKind.cancel) {
+                    root.settle();
+                } else if (event.kind == PointerEventKind.down && event.button == PointerEventButton.left) {
+                    root.from-x = self.absolute-position.x + self.mouse-x;
+                    root.from-y = self.absolute-position.y + self.mouse-y;
+                    root.focus-keys();
+                } else if (event.kind == PointerEventKind.down && event.button == PointerEventButton.right) {
+                    root.focus-keys();
+                } else if (event.kind == PointerEventKind.up && event.button == PointerEventButton.right) {
+                    menu.open(self.mouse-x, self.mouse-y);
+                } else if (event.kind == PointerEventKind.up && event.button == PointerEventButton.left) {
+                    if (abs(root.dx) > 2px || abs(root.dy) > 2px) {
+                        root.report();
+                    } else {
+                        EditUi.select(EditKind.blur, root.item.id);
+                    }
+                    root.settle();
+                }
+            }
+        }
+    }
+    if root.item.selected: Handles {
+        name: @tr("Blur");
+        grabbed => { root.focus-keys(); }
+        pulled(sx, sy, dx, dy) => {
+            root.sx = sx;
+            root.sy = sy;
+            root.pull-x = dx;
+            root.pull-y = dy;
+        }
+        let-go => {
+            if (abs(root.pull-x) > 1px || abs(root.pull-y) > 1px) {
+                root.report();
+            }
+            root.settle();
+        }
+        cancelled => { root.settle(); }
+    }
+}
+
+// A text's box. Clicked it is selected; clicked again or double-clicked it is
+// typed in, right there. Dragged it moves; selected, its corners make it
+// larger or smaller.
+component Overlay inherits Rectangle {
+    in property <EditOverlayView> item;
+    in property <length> canvas-width;
+    in property <length> canvas-height;
+    callback focus-keys();
+
+    property <bool> typing: EditUi.typing == self.item.id;
+    // What its box holds while it is typed in.
+    property <string> typed;
+    property <string> words: self.typing ? self.typed : self.item.text;
+    property <length> from-x;
+    property <length> from-y;
     // Set while dragging; bindings would depend on the position they move.
     property <length> dx: 0px;
     property <length> dy: 0px;
-    property <length> cx: clamp(self.item.x * self.canvas-width + self.dx, 0px, self.canvas-width);
-    property <length> cy: clamp(self.item.y * self.canvas-height + self.dy, 0px, self.canvas-height);
+    property <int> sx: 0;
+    property <int> sy: 0;
+    property <length> pull-x: 0px;
+    property <length> pull-y: 0px;
+    // How much larger a corner pulled makes it, along its diagonal, from
+    // its size when the corner was taken.
+    property <length> base-w: 1px;
+    property <length> base-h: 1px;
+    property <float> grow: self.sx == 0 ? 1 : clamp(
+        1 + (self.sx * self.pull-x / 1px * self.base-w / 1px + self.sy * self.pull-y / 1px * self.base-h / 1px)
+            / (self.base-w / 1px * self.base-w / 1px + self.base-h / 1px * self.base-h / 1px),
+        self.item.smallest / max(self.item.size, 0.001), self.item.largest / max(self.item.size, 0.001));
+    property <length> cx: clamp(self.item.x * self.canvas-width + self.dx
+        + self.sx * (self.grow - 1) * self.base-w / 2, 0px, self.canvas-width);
+    property <length> cy: clamp(self.item.y * self.canvas-height + self.dy
+        + self.sy * (self.grow - 1) * self.base-h / 2, 0px, self.canvas-height);
     // As the export draws it: letters this tall, an outline or a box around
     // them in proportion (editor::OUTLINE and PADDING).
-    property <length> letters: self.item.letters * min(self.canvas-width, self.canvas-height);
+    property <length> letters: self.item.letters * self.grow * min(self.canvas-width, self.canvas-height);
     property <length> border: self.item.style == 1 ? self.letters * 0.25 : 0px;
+    property <length> font: max(4px, self.letters * self.item.em);
+    // Its lines stand as far apart as the export's, whatever the font's own
+    // line is here.
+    property <float> spacing: self.item.line <= 0 ? 1
+        : self.item.line / (line.preferred-height / line.font-size);
+    // An empty box being typed in shows what to do, as wide as that.
+    property <bool> empty: self.typing && self.typed == "";
 
-    width: shown.width + 2 * self.border;
-    height: shown.height + 2 * self.border;
+    width: (self.empty ? hint.width : shown.width) + 2 * self.border;
+    height: (self.empty ? hint.height : shown.height) + 2 * self.border;
     x: self.cx - self.width / 2;
     y: self.cy - self.height / 2;
     background: self.item.style == 1 ? self.item.back : transparent;
     accessible-role: button;
     accessible-label: @tr("Text: ") + self.item.text;
+    accessible-action-default => { EditUi.select(EditKind.text, self.item.id); }
 
+    function settle() {
+        root.dx = 0px;
+        root.dy = 0px;
+        root.sx = 0;
+        root.sy = 0;
+        root.pull-x = 0px;
+        root.pull-y = 0px;
+    }
+
+    line := Text {
+        visible: false;
+        text: "X";
+        font-family: root.item.family;
+        font-size: 100px;
+    }
+    hint := Text {
+        x: root.border;
+        y: root.border;
+        visible: root.empty;
+        text: @tr("Type your text");
+        line-height-factor: root.spacing;
+        color: root.item.color.transparentize(0.45);
+        font-family: root.item.family;
+        font-size: max(4px, root.letters * root.item.em);
+        stroke: root.item.style == 0 ? root.item.back.transparentize(0.45) : transparent;
+        stroke-width: root.item.style == 0 ? root.letters * 0.1 : 0px;
+        stroke-style: outside;
+    }
+    // While it is typed in, the typing draws the letters and this only
+    // their outline under them.
     shown := Text {
         x: root.border;
         y: root.border;
         width: min(self.preferred-width, root.canvas-width * 0.94);
-        text: root.item.text;
-        color: root.item.color;
+        text: root.words;
+        line-height-factor: root.spacing;
+        color: root.typing ? transparent : root.item.color;
         font-family: root.item.family;
         font-size: max(4px, root.letters * root.item.em);
         horizontal-alignment: center;
@@ -154,40 +442,110 @@ component Overlay inherits Rectangle {
         stroke-width: root.item.style == 0 ? root.letters * 0.1 : 0px;
         stroke-style: outside;
     }
-    if root.item.selected: Rectangle {
-        x: -3px;
-        y: -3px;
-        width: parent.width + 6px;
-        height: parent.height + 6px;
-        border-width: 1px;
-        border-radius: 3px;
-        border-color: Theme.mode-edit;
-    }
-    drag := TouchArea {
-        mouse-cursor: move;
-        moved => {
-            if (self.pressed) {
-                root.dx = self.absolute-position.x + self.mouse-x - root.from-x;
-                root.dy = self.absolute-position.y + self.mouse-y - root.from-y;
-            }
-        }
-        pointer-event(event) => {
-            if (event.kind == PointerEventKind.cancel) {
-                root.dx = 0px;
-                root.dy = 0px;
-            } else if (event.kind == PointerEventKind.down && event.button == PointerEventButton.left) {
-                root.from-x = self.absolute-position.x + self.mouse-x;
-                root.from-y = self.absolute-position.y + self.mouse-y;
-                root.focus-keys();
-            } else if (event.kind == PointerEventKind.up && event.button == PointerEventButton.left) {
-                EditUi.select(EditKind.text, root.item.id);
-                if (abs(root.dx) > 2px || abs(root.dy) > 2px) {
-                    EditUi.move-text(root.item.id, root.cx / root.canvas-width, root.cy / root.canvas-height);
+    if !root.typing: menu := ItemMenu {
+        kind: EditKind.text;
+        id: root.item.id;
+        start: root.item.start;
+        end: root.item.end;
+        TouchArea {
+            mouse-cursor: move;
+            moved => {
+                if (self.pressed) {
+                    root.dx = self.absolute-position.x + self.mouse-x - root.from-x;
+                    root.dy = self.absolute-position.y + self.mouse-y - root.from-y;
                 }
-                root.dx = 0px;
-                root.dy = 0px;
+            }
+            double-clicked => { EditUi.start-typing(root.item.id); }
+            pointer-event(event) => {
+                if (event.kind == PointerEventKind.cancel) {
+                    root.settle();
+                } else if (event.kind == PointerEventKind.down && event.button == PointerEventButton.left) {
+                    root.from-x = self.absolute-position.x + self.mouse-x;
+                    root.from-y = self.absolute-position.y + self.mouse-y;
+                    root.focus-keys();
+                } else if (event.kind == PointerEventKind.down && event.button == PointerEventButton.right) {
+                    root.focus-keys();
+                } else if (event.kind == PointerEventKind.up && event.button == PointerEventButton.right) {
+                    menu.open(self.mouse-x, self.mouse-y);
+                } else if (event.kind == PointerEventKind.up && event.button == PointerEventButton.left) {
+                    if (abs(root.dx) > 2px || abs(root.dy) > 2px) {
+                        EditUi.select(EditKind.text, root.item.id);
+                        EditUi.move-text(root.item.id, root.cx / root.canvas-width, root.cy / root.canvas-height);
+                    } else if (root.item.selected) {
+                        // Clicked again: typed in.
+                        EditUi.start-typing(root.item.id);
+                    } else {
+                        EditUi.select(EditKind.text, root.item.id);
+                    }
+                    root.settle();
+                }
             }
         }
+    }
+    // The typing lies exactly over the letters it draws.
+    if root.typing: ContextMenuArea {
+        x: shown.x;
+        y: shown.y;
+        width: root.empty ? hint.width : shown.width;
+        height: root.empty ? hint.height : shown.height;
+        Menu {
+            MenuItem { title: @tr("Cut"); enabled: input.has-selection; activated => { input.cut(); } }
+            MenuItem { title: @tr("Copy"); enabled: input.has-selection; activated => { input.copy(); } }
+            MenuItem { title: @tr("Paste"); activated => { input.paste(); } }
+            MenuItem { title: @tr("Select all"); enabled: root.typed != ""; activated => { input.select-all(); } }
+            MenuSeparator { }
+            MenuItem { title: @tr("Done"); activated => { EditUi.stop-typing(); root.focus-keys(); } }
+        }
+        input := TextInput {
+            width: 100%;
+            height: 100%;
+            init => {
+                self.text = root.item.text;
+                root.typed = self.text;
+                self.focus();
+                self.select-all();
+            }
+            color: root.item.color;
+            font-family: root.item.family;
+            font-size: max(4px, root.letters * root.item.em);
+            line-height-factor: root.spacing;
+            horizontal-alignment: center;
+            wrap: word-wrap;
+            single-line: false;
+            text-cursor-width: max(2px, root.font / 14);
+            selection-background-color: Theme.mode-edit.transparentize(0.45);
+            selection-foreground-color: root.item.color;
+            accessible-role: text-input;
+            accessible-label: @tr("Text");
+            edited => {
+                root.typed = self.text;
+                EditUi.type-text(root.item.id, self.text);
+            }
+        }
+    }
+    if root.item.selected || root.typing: Handles {
+        name: @tr("text");
+        grabbed => {
+            root.base-w = max(1px, root.width);
+            root.base-h = max(1px, root.height);
+            if (!root.typing) {
+                root.focus-keys();
+            }
+        }
+        pulled(sx, sy, dx, dy) => {
+            root.sx = sx;
+            root.sy = sy;
+            root.pull-x = dx;
+            root.pull-y = dy;
+        }
+        let-go => {
+            if (root.grow != 1) {
+                EditUi.size-text(root.item.id, root.cx / root.canvas-width, root.cy / root.canvas-height,
+                    root.item.size * root.grow);
+            }
+            root.settle();
+        }
+        cancelled => { root.settle(); }
     }
 }
 
@@ -198,6 +556,8 @@ component VolumeBar inherits Rectangle {
     accessible-role: slider;
     accessible-label: @tr("Preview volume");
     accessible-value: round(self.shown * 100) + "%";
+    accessible-action-increment => { EditUi.set-volume(min(self.shown + 0.05, 1)); }
+    accessible-action-decrement => { EditUi.set-volume(max(self.shown - 0.05, 0)); }
     Rectangle {
         y: (parent.height - self.height) / 2;
         height: 4px;
@@ -226,7 +586,10 @@ export component EditPreview inherits VerticalLayout {
         border-radius: root.full ? 0px : Theme.radius;
         border-width: root.full ? 0px : 1px;
         border-color: Theme.border;
-        clip: true;
+        // Cutting round corners draws every frame twice. With bars beside or
+        // above the picture, it doesn't reach the corners.
+        property <length> bars: max((self.width - canvas.width) / 2, (self.height - canvas.height) / 2);
+        clip: self.bars < self.border-radius || EditUi.picking;
 
         canvas := Rectangle {
             width: min(stage.width, stage.height * EditUi.canvas-aspect);
@@ -248,16 +611,39 @@ export component EditPreview inherits VerticalLayout {
                 background: #ffffff;
                 opacity: EditUi.flash;
             }
-            TouchArea {
-                mouse-cursor: pointer;
-                clicked => {
-                    root.focus-keys();
-                    EditUi.do(EditCommand.play);
+            // A click ends typing in a text's box, or plays; right-clicked, it
+            // offers what can be added, and to paste where it was clicked.
+            work := WorkMenu {
+                        paste => { EditUi.paste-at(area.mouse-x / canvas.width, area.mouse-y / canvas.height); }
+                area := TouchArea {
+                    mouse-cursor: pointer;
+                    pointer-event(event) => {
+                        if (event.kind == PointerEventKind.down && event.button == PointerEventButton.right) {
+                            root.focus-keys();
+                        } else if (event.kind == PointerEventKind.up && event.button == PointerEventButton.right) {
+                            work.open(self.mouse-x, self.mouse-y);
+                        }
+                    }
+                    clicked => {
+                        if (EditUi.typing != 0) {
+                            EditUi.stop-typing();
+                            root.focus-keys();
+                        } else {
+                            root.focus-keys();
+                            EditUi.do(EditCommand.play);
+                        }
+                    }
+                    double-clicked => {
+                        root.focus-keys();
+                        EditUi.do(EditCommand.full-screen);
+                    }
                 }
-                double-clicked => {
-                    root.focus-keys();
-                    EditUi.do(EditCommand.full-screen);
-                }
+            }
+            for item in EditUi.blurred: BlurArea {
+                item: item;
+                canvas-width: canvas.width;
+                canvas-height: canvas.height;
+                focus-keys => { root.focus-keys(); }
             }
             for item in EditUi.on-top: OnTop {
                 item: item;
@@ -296,13 +682,48 @@ export component EditPreview inherits VerticalLayout {
                 }
             }
         }
-        if EditUi.preview-text != "": Text {
+        if EditUi.preview-text != "": VerticalLayout {
             width: parent.width - 24px;
-            text: EditUi.preview-text;
-            color: #ffffffb3;
-            font-size: Theme.font-sm;
-            horizontal-alignment: center;
-            wrap: word-wrap;
+            alignment: center;
+            spacing: 10px;
+            Text {
+                text: EditUi.preview-text;
+                color: #ffffffb3;
+                font-size: Theme.font-sm;
+                horizontal-alignment: center;
+                wrap: word-wrap;
+            }
+            if EditUi.clips.length == 0 && EditUi.importing == 0: HorizontalLayout {
+                alignment: center;
+                spacing: 8px;
+                ToneButton {
+                    text: @tr("Open file");
+                    accessible-label: @tr("Open a file to start editing");
+                    icon: Icons.folder;
+                    tone: Theme.mode-edit;
+                    clicked => { EditUi.open-files(); }
+                }
+                ToneButton {
+                    text: @tr("Open project");
+                    accessible-label: @tr("Open a saved project");
+                    icon: Icons.edit;
+                    button-style: ButtonStyle.outline;
+                    clicked => { EditUi.open-project(); }
+                }
+            }
+            if EditUi.missing > 0: HorizontalLayout {
+                alignment: center;
+                ToneButton {
+                    text: @tr("Find the file…");
+                    icon: Icons.folder;
+                    tone: Theme.mode-edit;
+                    clicked => { EditUi.relink(EditUi.missing); }
+                }
+            }
+        }
+        if EditUi.picking: PartPicker {
+            width: 100%;
+            height: 100%;
         }
     }
 
@@ -330,15 +751,22 @@ export component EditPreview inherits VerticalLayout {
             clicked => { root.focus-keys(); EditUi.do(EditCommand.play); }
         }
         Command { icon: Icons.right; label: @tr("Next frame"); command: step-forward; enabled: EditUi.total > 0; }
-        Text {
-            text: EditUi.time-text;
-            color: Theme.text-muted;
-            font-size: Theme.font-xs;
-            font-family: Theme.mono-family;
-            vertical-alignment: center;
+        // Placed by hand, so that each new time isn't measured, and the whole
+        // page laid out and drawn again for it.
+        Rectangle {
             horizontal-stretch: 1;
-            min-width: 0px;
-            overflow: elide;
+            Text {
+                x: 0px;
+                y: 0px;
+                width: 100%;
+                height: 100%;
+                text: EditUi.time-text;
+                color: Theme.text-muted;
+                font-size: Theme.font-xs;
+                font-family: Theme.mono-family;
+                vertical-alignment: center;
+                overflow: elide;
+            }
         }
         Command {
             icon: EditUi.muted ? Icons.muted : Icons.volume;

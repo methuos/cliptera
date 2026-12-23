@@ -1,4 +1,4 @@
-//! Settings → 9:16, Edit and Convey: each section's own settings.
+//! Settings → Vertical, Edit and Cuts & Subtitles: each section's own settings.
 
 use slint::Color;
 

@@ -1,0 +1,116 @@
+// The project Edit's work is saved in: its name and whether it is saved, with
+// the menu to start, open and save projects.
+
+import { Theme } from "../theme.slint";
+import { Icon, Icons } from "icons.slint";
+import { Tip } from "tip.slint";
+import { EditUi } from "../edit-state.slint";
+
+export component ProjectButton inherits Rectangle {
+    callback focus-keys();
+    in property <length> most: 230px;
+
+    property <string> name: EditUi.project.named ? EditUi.project.name : @tr("Untitled project");
+    property <string> note: EditUi.project.opening ? @tr("Opening…") : EditUi.project.saving ? @tr("Saving…")
+        : EditUi.project.unsaved ? @tr("Unsaved") : EditUi.project.named ? @tr("Saved") : "";
+    // The name gives way, never the word that says it isn't saved.
+    width: min(self.most, content.preferred-width);
+    height: 34px;
+    border-radius: Theme.radius-sm;
+    background: touch.pressed ? Theme.mode-edit.transparentize(0.62)
+        : touch.has-hover ? Theme.surface-raised : transparent;
+    border-width: 1px;
+    border-color: touch.has-hover ? Theme.border-strong : Theme.border;
+    accessible-role: button;
+    accessible-label: self.note == "" ? @tr("Project: {}", self.name) : @tr("Project: {}, {}", self.name, self.note);
+    accessible-action-default => { root.open(); }
+
+    function open() {
+        area.show({ x: 0px, y: root.height + 2px });
+    }
+
+    touch := TouchArea {
+        mouse-cursor: pointer;
+        // What is typed in a field is kept before the menu opens.
+        pointer-event(event) => {
+            if (event.kind == PointerEventKind.down) {
+                root.focus-keys();
+            }
+        }
+        clicked => { root.open(); }
+    }
+    content := HorizontalLayout {
+        width: parent.width;
+        padding-left: 9px;
+        padding-right: 7px;
+        spacing: 6px;
+        VerticalLayout {
+            alignment: center;
+            Icon { source: Icons.edit; tint: Theme.mode-edit; size: 15px; }
+        }
+        Text {
+            text: root.name;
+            color: Theme.text;
+            font-size: Theme.font-sm;
+            font-weight: 600;
+            vertical-alignment: center;
+            horizontal-stretch: 1;
+            min-width: 0px;
+            overflow: elide;
+        }
+        if root.note != "": HorizontalLayout {
+            spacing: 5px;
+            if EditUi.project.unsaved: VerticalLayout {
+                alignment: center;
+                Rectangle { width: 7px; height: 7px; border-radius: 3.5px; background: Theme.warning; }
+            }
+            Text {
+                text: root.note;
+                color: EditUi.project.unsaved ? Theme.warning : Theme.text-faint;
+                font-size: Theme.font-xs;
+                vertical-alignment: center;
+            }
+        }
+        VerticalLayout {
+            alignment: center;
+            Icon { source: Icons.down; tint: Theme.text-faint; size: 12px; }
+        }
+    }
+    Tooltip {
+        Tip {
+            text: EditUi.project.named ? EditUi.project.path : @tr("This project isn't saved yet: Ctrl+S saves it");
+        }
+    }
+
+    area := ContextMenuArea {
+        enabled: false;
+        Menu {
+            MenuItem { title: @tr("New project"); activated => { EditUi.keys-back += 1; EditUi.new-project(); } }
+            MenuItem { title: @tr("Open project…"); activated => { EditUi.keys-back += 1; EditUi.open-project(); } }
+            Menu {
+                title: @tr("Recent projects");
+                enabled: EditUi.recent-projects.length > 0;
+                for recent[i] in EditUi.recent-projects: MenuItem {
+                    title: recent;
+                    activated => { EditUi.keys-back += 1; EditUi.open-recent(i); }
+                }
+                MenuSeparator { }
+                MenuItem { title: @tr("Empty this list"); activated => { EditUi.keys-back += 1; EditUi.forget-recent(); } }
+            }
+            MenuSeparator { }
+            MenuItem {
+                title: @tr("Save project");
+                enabled: !EditUi.project.saving;
+                activated => { EditUi.keys-back += 1; EditUi.save-project(); }
+            }
+            MenuItem {
+                title: @tr("Save project as…");
+                enabled: !EditUi.project.saving;
+                activated => { EditUi.keys-back += 1; EditUi.save-project-as(); }
+            }
+            MenuSeparator { }
+            // Not the same: these go into the project that is open.
+            MenuItem { title: @tr("Add media to this project…"); activated => { EditUi.keys-back += 1; EditUi.add-files(); } }
+        }
+    }
+}

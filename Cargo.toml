@@ -28,8 +28,12 @@ directories = "6"
 # Loads libmpv at runtime, so a missing library is a reported error, not a
 # failure to start.
 libloading = "0.8"
+# Runs the model that finds people in webcams, with a library downloaded
+# when it is first wanted. Exact: it has no final version 2 yet.
+ort = { version = "=2.0.0-rc.15", default-features = false, features = ["std", "load-dynamic", "api-18"] }
 serde = { version = "1", features = ["derive"] }
-serde_json = "1"
+# Exact numbers and untouched parts: a saved project is read as it was.
+serde_json = { version = "1", features = ["float_roundtrip", "raw_value"] }
 # Compares Cliptera's versions by semantic versioning to find updates.
 semver = "1"
 rfd = "0.17"
@@ -42,15 +46,17 @@ tracing = "0.1"
 tracing-subscriber = { version = "0.3", features = ["env-filter", "fmt"] }
 url = "2"
 
-# Windows: a console for terminal starts, job objects so that stopping a
-# tool also stops the programs it started (Unix uses process groups), and
-# short names of folders for a tool that can't read others.
+# Windows: a console for terminal starts, no error boxes for tools that lack
+# a file, job objects so that stopping a tool also stops the programs it
+# started (Unix uses process groups), and short names of folders for a tool
+# that can't read others.
 [target.'cfg(windows)'.dependencies]
 windows-sys = { version = "0.61", features = [
     "Win32_Foundation",
     "Win32_Security",
     "Win32_Storage_FileSystem",
     "Win32_System_Console",
+    "Win32_System_Diagnostics_Debug",
     "Win32_System_JobObjects",
     "Win32_System_Threading",
 ] }

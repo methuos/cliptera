@@ -1,4 +1,4 @@
-//! Convey on real tools: FFmpeg measures the audio and renders the edited
+//! Cuts & Subtitles on real tools: FFmpeg measures the audio and renders the edited
 //! video, whisper.cpp transcribes it locally.
 
 use std::path::{Path, PathBuf};
@@ -95,7 +95,7 @@ impl AutoEditBackend for AutoEdit {
 
 /// Work on another thread doesn't end when nobody waits for it any more.
 #[derive(Default)]
-struct StopWhenDropped(Arc<AtomicBool>);
+pub(super) struct StopWhenDropped(pub(super) Arc<AtomicBool>);
 
 impl Drop for StopWhenDropped {
     fn drop(&mut self) {
@@ -305,13 +305,10 @@ async fn detect(
             None,
         );
         let dir = session::scratch().map_err(|e| e.to_string())?;
-        let wav = dir.path().join("speech.wav");
-        extract(request, *span, &wav).await?;
-        let spec = ProcessSpec::new(&tools.binary)
-            .arg("-m")
-            .arg(speech::arg(&tools.model))
-            .arg("-f")
-            .arg(speech::arg_in(dir.path(), "speech.wav"))
+        let wav = "speech.wav";
+        extract(request, *span, &dir.path().join(wav)).await?;
+        let spec = speech::whisper(tools, &tools.model, dir.path())
+            .args(["-f", wav])
             .args(["-t", &threads(), "-l", "auto", "-dl"]);
         let mut command = spec.to_command();
         speech::environment(&mut command, &tools.binary);
@@ -390,14 +387,12 @@ async fn detect_each(
         };
         show(0);
         let dir = session::scratch().map_err(|e| e.to_string())?;
-        let mut spec = ProcessSpec::new(&tools.binary)
-            .arg("-m")
-            .arg(speech::arg(&precise.language_model))
-            .args(["-t", &threads(), "-l", "auto", "-dl"]);
+        let mut spec = speech::whisper(tools, &precise.language_model, dir.path());
+        spec = spec.args(["-t", &threads(), "-l", "auto", "-dl"]);
         for (i, span) in batch.iter().enumerate() {
             let name = format!("{i}.wav");
             extract(request, *span, &dir.path().join(&name)).await?;
-            spec = spec.arg("-f").arg(speech::arg_in(dir.path(), &name));
+            spec = spec.args(["-f", &name]);
         }
         let mut current = 0;
         run_whisper(&spec, tools, |line| {
@@ -490,7 +485,10 @@ async fn transcribe_all(
         (false, true) => "Arabic and English".to_owned(),
         (false, false) => spoken.label().to_owned(),
     };
-    tracing::info!("Convey: {} pieces to transcribe, {languages}", chunks.len());
+    tracing::info!(
+        "Cuts & Subtitles: {} pieces to transcribe, {languages}",
+        chunks.len()
+    );
     let seconds: Vec<Span> = chunks.iter().map(|(span, _)| *span).collect();
     let total = length(&seconds).max(0.1);
     let at_once = match sound {
@@ -618,9 +616,7 @@ async fn transcribe(
     mut on_seconds: impl FnMut(f64) + Send,
 ) -> Result<Vec<Heard>, String> {
     let dir = session::scratch().map_err(|e| e.to_string())?;
-    let mut spec = ProcessSpec::new(&tools.binary)
-        .arg("-m")
-        .arg(speech::arg(&tools.model))
+    let mut spec = speech::whisper(tools, &tools.model, dir.path())
         .args(["-t", &threads(), "-l", language.code()])
         // No carried context: a mistake would repeat through the video.
         .args(["-mc", "0"])
@@ -638,11 +634,7 @@ async fn transcribe(
     for (n, span) in spans.iter().enumerate() {
         let name = format!("{n}.wav");
         extract(request, *span, &dir.path().join(&name)).await?;
-        spec = spec
-            .arg("-f")
-            .arg(speech::arg_in(dir.path(), &name))
-            .arg("-of")
-            .arg(speech::arg_in(dir.path(), &n.to_string()));
+        spec = spec.args(["-f", &name, "-of", &n.to_string()]);
     }
     let mut finished = 0;
     let before = |count: usize| length(&spans[..count.min(spans.len())]);
@@ -672,8 +664,6 @@ async fn transcribe(
     }
 }
 
-/// Where the tools need the graphics card, they stop as soon as it can't be
-/// used: without it they would take days.
 /// Where the tools need the graphics card, they stop as soon as it can't be
 /// used: without it they would take days. A card that the computer's sleep
 /// interrupted never finishes its work, so that is started again.
@@ -1032,7 +1022,13 @@ async fn render(
 }
 
 fn ffmpeg(request: &EditRequest) -> ProcessSpec {
-    ProcessSpec::new(&request.ffmpeg).args(["-hide_banner", "-nostdin", "-loglevel", "error", "-y"])
+    ProcessSpec::new(&request.ffmpeg).in_background().args([
+        "-hide_banner",
+        "-nostdin",
+        "-loglevel",
+        "error",
+        "-y",
+    ])
 }
 
 /// `out_time_us=1500000`

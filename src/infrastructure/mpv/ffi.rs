@@ -45,6 +45,10 @@ pub const EVENT_SET_PROPERTY_REPLY: c_int = 4;
 pub const EVENT_COMMAND_REPLY: c_int = 5;
 pub const EVENT_END_FILE: c_int = 7;
 pub const EVENT_FILE_LOADED: c_int = 8;
+/// A seek began.
+pub const EVENT_SEEK: c_int = 20;
+/// Its picture is there.
+pub const EVENT_PLAYBACK_RESTART: c_int = 21;
 pub const EVENT_PROPERTY_CHANGE: c_int = 22;
 
 pub const END_FILE_REASON_ERROR: c_int = 4;
@@ -109,6 +113,8 @@ pub struct Api {
     pub command_async: unsafe extern "C" fn(*mut Handle, u64, *mut *const c_char) -> c_int,
     pub set_property_async:
         unsafe extern "C" fn(*mut Handle, u64, *const c_char, c_int, *mut c_void) -> c_int,
+    /// Waits for mpv's core, so never on the UI or the render thread.
+    pub get_property: unsafe extern "C" fn(*mut Handle, *const c_char, c_int, *mut c_void) -> c_int,
     pub get_property_async: unsafe extern "C" fn(*mut Handle, u64, *const c_char, c_int) -> c_int,
     pub observe_property: unsafe extern "C" fn(*mut Handle, u64, *const c_char, c_int) -> c_int,
     pub request_log_messages: unsafe extern "C" fn(*mut Handle, *const c_char) -> c_int,
@@ -184,6 +190,8 @@ impl Api {
                 version & 0xffff
             ));
         }
+        #[cfg(target_os = "linux")]
+        avoid_slow_gathers(&library);
         Ok(Api {
             create: sym!("mpv_create"),
             initialize: sym!("mpv_initialize"),
@@ -192,6 +200,7 @@ impl Api {
             abort_async_command: sym!("mpv_abort_async_command"),
             command_async: sym!("mpv_command_async"),
             set_property_async: sym!("mpv_set_property_async"),
+            get_property: sym!("mpv_get_property"),
             get_property_async: sym!("mpv_get_property_async"),
             observe_property: sym!("mpv_observe_property"),
             request_log_messages: sym!("mpv_request_log_messages"),
@@ -215,5 +224,59 @@ impl Api {
         unsafe { CStr::from_ptr((self.error_string)(code)) }
             .to_string_lossy()
             .into_owned()
+    }
+}
+
+/// Reading scattered values at once ("gathering") takes most of Intel's
+/// processors of 2015 to 2021 several times longer since a flaw in them was
+/// fixed ("Downfall"). FFmpeg doesn't know, and its scaler gathers: half of
+/// the work of making a preview's frames small. It has another way, with the
+/// same result, for older processors that gather slowly; told that this is
+/// one, it takes that (measured 2026-12-22: a quarter less).
+///
+/// Only where libmpv uses FFmpeg's own libraries, as on Linux; on Windows it
+/// contains them and doesn't let them be told.
+#[cfg(target_os = "linux")]
+fn avoid_slow_gathers(library: &Library) {
+    const FIX: &str = "/sys/devices/system/cpu/vulnerabilities/gather_data_sampling";
+    /// `AV_CPU_FLAG_SLOW_GATHER`, since FFmpeg 5.0. Older ones ignore it.
+    const SLOW_GATHER: c_int = 0x0200_0000;
+    if !std::fs::read_to_string(FIX).is_ok_and(|fix| gathers_slowly(&fix)) {
+        return;
+    }
+    // SAFETY: libavutil's functions with the signatures its cpu.h gives
+    // them, called before libmpv does anything with FFmpeg. What was found
+    // out about the processor stays as it is.
+    unsafe {
+        let get = library.get::<unsafe extern "C" fn() -> c_int>(b"av_get_cpu_flags\0");
+        let force = library.get::<unsafe extern "C" fn(c_int)>(b"av_force_cpu_flags\0");
+        if let (Ok(get), Ok(force)) = (get, force) {
+            force(get() | SLOW_GATHER);
+        }
+    }
+}
+
+/// What Linux says about the flaw, as "Mitigation: Microcode (locked)".
+#[cfg(target_os = "linux")]
+fn gathers_slowly(fix: &str) -> bool {
+    fix.contains("Mitigation: Microcode")
+}
+
+#[cfg(all(test, target_os = "linux"))]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn only_a_processor_with_the_fix_gathers_slowly() {
+        assert!(gathers_slowly("Mitigation: Microcode\n"));
+        assert!(gathers_slowly("Mitigation: Microcode (locked)\n"));
+        for other in [
+            "Not affected\n",
+            "Vulnerable: No microcode\n",
+            "Mitigation: AVX disabled, no microcode\n",
+            "",
+        ] {
+            assert!(!gathers_slowly(other), "{other}");
+        }
     }
 }

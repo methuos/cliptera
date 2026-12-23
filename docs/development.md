@@ -19,8 +19,7 @@ the graphics card where it can be (Settings → General, mpv's `auto-copy-safe`)
 decodes, a mark in the data folder (`decoding-<pid>`, holding the boot and login,
 or the Windows sign-in) tells the next start whether Cliptera stopped without
 closing in the same run of the system; if so, the switch goes off
-(`infrastructure/session.rs`). See
-[performance measurements](performance-2026-09-30.md).
+(`infrastructure/session.rs`).
 
 Cliptera logs to stderr only: start it from a terminal to see its log. Set
 `RUST_LOG` to change what goes there. The default is
@@ -34,7 +33,7 @@ line is logged too.
   per-user folder, while a small window says so. An internet connection is
   needed for the initial download.
   No separate FFmpeg, ffprobe, yt-dlp or libmpv installation is required.
-  A daily startup check installs newer compatible packages when available.
+  They update themselves at most once a day, after Cliptera closes.
   See [automatic media tools](automatic-tools.md) for supported architectures,
   sources, offline behavior and the system-tools opt-out.
 - Existing valid custom executable paths in `settings.json` still override
@@ -63,17 +62,38 @@ line is logged too.
 
 The test suite contains:
 - `tests/export_integration.rs` uses real FFmpeg/ffprobe to verify graceful
-  recording stop, 9:16 audio and picture output, collision safety and failure cleanup.
+  recording stop, vertical audio and picture output, collision safety and failure cleanup.
+- `tests/cutout_integration.rs`, `tests/app_cutout.rs` and `tests/app_edit_cutout.rs` are ignored: they set up
+  and run the real model on a clip of a stream given by the environment, by itself
+  and in the whole application.
+- `tests/director_integration.rs` renders Speaker View's videos with real FFmpeg and checks
+  every picture and the sound, and `tests/app_director.rs` uses the page in the whole
+  application. What needs the models runs when `CLIPTERA_DIRECTOR_MODELS` names the
+  folder they are in (such as `~/.local/share/cliptera/tools/director`), and the whole
+  way when `CLIPTERA_DIRECTOR_FOOTAGE` names a recorded conversation of a minute or
+  more. `tests/director_evaluation.rs` is ignored: it prints how well Speaker View
+  does on a recording somebody annotated; the top of the file says how.
 - `tests/auto_edit_integration.rs` cuts pauses from a generated video and renders
   every layout; an ignored test installs and runs real transcription.
 - `tests/record_integration.rs` records a local live stream that freezes, drops,
   ends and is interrupted, and checks that no footage is lost.
 - `tests/app_local.rs`, `app_online.rs`, `app_live.rs` and `app_edit.rs` run the whole
   application in the test process, with real FFmpeg, yt-dlp and libmpv, and use it
-  with the mouse and the keyboard. The sites they use are folders on this
+  with the mouse and the keyboard. `app_edit_workspace.rs` does the same with
+  Edit's toolbar, settings panel, right-click menus and timeline height.
+  `app_edit_timeline.rs` drags and trims texts, blurs, what is on top and the
+  hook's moments on the timeline.
+  `app_edit_match.rs` compares Edit's preview with its export, picture by picture.
+  `app_edit_project.rs` saves a real project and opens it in another Cliptera, a
+  process of its own: after closing, after a crash, and with its videos moved. The sites they use are folders on this
   computer; there is no display and no sound.
 - `tests/ui_layout.rs` renders every page from 480×360 to 1920×1080 and
-  checks that nothing is pushed outside the window.
+  checks that nothing is pushed outside the window, and that a page isn't laid out
+  again for each new time while a video plays.
+- `src/app/controller/tests/anything.rs` does anything in any order, on Edit and on
+  the other pages, and checks after each step that it still makes sense; Speaker View's
+  shots have the same test. The same tries are made every time;
+  `CLIPTERA_ANYTHING=2000 cargo test --lib whatever` makes more.
 - `tests/ffprobe_integration.rs` runs the real ffprobe against the tiny
   fixtures in `tests/fixtures`.
 - `tests/ytdlp_integration.rs` runs the real yt-dlp offline. It inspects a
@@ -81,9 +101,9 @@ The test suite contains:
   arguments refuse `file://` URLs, and checks yt-dlp's real error for an
   invalid URL.
 - `tests/ui_headless.rs` drives the real Slint UI with Slint's testing backend.
-  It clicks and types into the Source URL field, presses Validate, checks that
-  actions without a backend are disabled, and switches modes from both the
-  sidebar and the tabs, drags the 9:16 crop, and exercises separate save/cancel
+  It clicks and types into the link field, presses Open link, checks that
+  actions without a backend are disabled, switches modes from the
+  sidebar and its strip of icons, opens Edit's right-click menus, drags a webcam's box on Vertical, and exercises separate save/cancel
   buttons and custom-tool reset.
 
 The tool tests skip themselves when the tool isn't on `PATH`; export tests that
@@ -171,12 +191,13 @@ installer in detail.
   its NSIS installer, attested.
 - **windows-install-test:** on Windows Server 2022, the newest published
   release is installed, updated with the new installer, checked and
-  uninstalled.
+  uninstalled. The media tools are also set up in a folder with an Arabic name.
 - **dependencies:** `cargo deny` ([deny.toml](../deny.toml)) fails on known
   vulnerabilities and on licenses that can't be combined with GPL-3.0-or-later.
 
 `managed-tools.yml` builds natively on Linux and Windows, installs the managed
-tools, exercises real playback/export, and checks offline reuse.
+tools, exercises real playback/export, checks offline reuse, and updates the tools for
+real, also after an update that was cut off (`.github/scripts/test-tool-updates.py`).
 See [packaging/README.md](../packaging/README.md) for install/build steps.
 
 Before a public release, manually check current YouTube/Twitch/Kick sources,
@@ -187,30 +208,26 @@ do not establish compatibility with every site's current extractor behavior.
 
 | Area | Status |
 | --- | --- |
-| Loading screen until the media tools have been checked; sidebar (brand, navigation, Settings, status), mode tabs, Clip workspace | ✅ Implemented |
+| Loading screen until the media tools have been checked; sidebar (brand, navigation, Settings, status; a strip of icons when narrow), Clip workspace | ✅ Implemented |
 | Settings page: Light, Dark and four gradient themes (Crimson, Neon, Obsidian, Emerald), persisted | ✅ Implemented |
-| Source URL with offline platform detection (YouTube, Twitch, Kick, TikTok, Instagram, Facebook) | ✅ Implemented |
-| Validate: real yt-dlp inspection in the background (title, duration, live state, resolution…) | ✅ Implemented |
+| Links with offline platform detection (YouTube, Twitch, Kick, TikTok, Instagram, Facebook) | ✅ Implemented |
+| Open link: real yt-dlp inspection in the background (title, duration, live state, resolution…) | ✅ Implemented |
 | Open a local file (native dialog or drag and drop), with ffprobe inspection | ✅ Implemented (Phase 2) |
-| Clip Range: draggable handles, timeline click, a Play clip button and the I, O and P keys; on a live stream the whole broadcast, with typed times | ✅ Implemented (Phase 4) |
+| Clip range: draggable handles, timeline click, the picture under the pointer (files and links), a Play clip button and the I, O and P keys; on a live stream the whole broadcast, with typed times | ✅ Implemented (Phase 4) |
 | Output Location (folder picker, persisted) and optional output filename with validation | ✅ Implemented |
 | FFmpeg / ffprobe / yt-dlp detection, each verified by running it | ✅ Implemented |
 | Sidebar status reflecting real state (Ready / Loading / Inspecting / Missing dependency / Error) | ✅ Implemented |
-| Real FFmpeg clipping: Fast Copy, Accurate Encode and Auto (copy with a verified fallback), live progress, cancel, output verification | ✅ Implemented (Phase 5) |
+| Real FFmpeg clipping: Fast copy, Accurate and Auto (copy with a verified fallback), live progress, cancel, output verification | ✅ Implemented (Phase 5) |
 | Download mode (yt-dlp) and live Record mode that reconnects by itself | ✅ Implemented |
-| 9:16 from live streams, online videos and files: up to four webcams and the gameplay, each a box moved and resized anywhere on the frame, sharp or rounded corners | ✅ Implemented |
+| Vertical (9:16) from live streams, online videos and files: up to four webcams and the gameplay, each a box moved and resized anywhere on the frame, sharp or rounded corners, with or without its background | ✅ Implemented |
 | Everything runs side by side; one place for progress, one for notices | ✅ Implemented |
-| Convey: pause cutting and cutting by time; Song (lyrics timed to the voice) and Podcast (Arabic and English speech) subtitles; vertical layouts | ✅ Implemented |
-| Built-in fonts of reels for Edit's texts and Convey's subtitles; Settings sections for 9:16, Edit and Convey | ✅ Implemented |
+| Cuts & Subtitles: pause cutting and cutting by time; Song (lyrics timed to the voice) and Podcast (Arabic and English speech) subtitles; vertical layouts | ✅ Implemented |
+| Speaker View: one camera or several, who speaks by voice and face, shots and frames, a timeline to change them, export | ✅ Implemented; not yet tried with a produced podcast of several cameras ([evaluation](speaker-view.md#how-well-it-does)) |
+| Built-in fonts of reels for Edit's texts and subtitles; Settings sections for Vertical, Edit and Cuts & Subtitles | ✅ Implemented |
 | Edit: a small video editor for local and saved videos | ✅ Implemented |
+| Edit's projects: save, open, recent ones, unsaved work after a crash, missing media | ✅ Implemented |
 | Video Quality, Audio only, Vertical (9:16) | ✅ Persisted; quality applies to online preview/live clips/transfers, vertical applies to live clips/transfers |
 | libmpv playback of local files in the preview slot (play/pause, seek, volume, mute) | ✅ Implemented (Phase 3) |
 | Playback of validated online sources through embedded libmpv/yt-dlp | ✅ Implemented |
-
-## Audits
-
-- Latest verification: [1 December 2026 audit](audit-2026-12-01.md).
-- [29 September 2026 debug audit](debug-audit-2026-09-29.md)
-- [Performance measurements, 30 September 2026](performance-2026-09-30.md)
 
 Back to the [README](../README.md).

@@ -17,7 +17,11 @@ impl FixtureServer {
             },
         };
         let listener = TcpListener::bind("127.0.0.1:0").unwrap();
-        let url = format!("http://{}/video.mp4", listener.local_addr().unwrap());
+        let kind = match path.extension() {
+            Some(extension) if extension == "webm" => "webm",
+            _ => "mp4",
+        };
+        let url = format!("http://{}/video.{kind}", listener.local_addr().unwrap());
         listener.set_nonblocking(true).unwrap();
         let bytes = std::fs::read(path).unwrap();
         let stop = Arc::new(AtomicBool::new(false));
@@ -81,7 +85,7 @@ impl FixtureServer {
                 } else {
                     "200 OK"
                 };
-                let mut headers=format!("HTTP/1.1 {status}\r\nContent-Type: video/mp4\r\nContent-Length: {}\r\nAccept-Ranges: bytes\r\nConnection: close\r\n",body.len());
+                let mut headers=format!("HTTP/1.1 {status}\r\nContent-Type: video/{kind}\r\nContent-Length: {}\r\nAccept-Ranges: bytes\r\nConnection: close\r\n",body.len());
                 if range.is_some() {
                     headers.push_str(&format!(
                         "Content-Range: bytes {start}-{end}/{}\r\n",

@@ -62,7 +62,7 @@ pub struct EditRequest {
     pub has_audio: bool,
     pub settings: AutoEditSettings,
     pub subtitles: Subtitles,
-    /// How subtitles look: Settings → Convey.
+    /// How subtitles look: Settings → Cuts & Subtitles.
     pub look: CaptionLook,
     /// A file, or a new folder when cutting by time.
     pub output: PathBuf,

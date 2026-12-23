@@ -1,6 +1,6 @@
 #!/usr/bin/env bash
 # Writes the licenses of everything built into Cliptera besides its own code
-# (the Rust crates, the fonts of Edit's texts and Convey's subtitles, and the
+# (the Rust crates, the fonts of Edit's texts and of the subtitles, and the
 # interface's icons) to one text file. The packages ship it beside the
 # program, as those licenses require.
 #

@@ -1,4 +1,4 @@
-// Convey: cut the quiet parts out of a local video, or cut it by time, and
+// Cuts & Subtitles: cut the quiet parts out of a local video, or cut it by time, and
 // give it subtitles: a song's, from its lyrics, or a podcast's, from what is
 // said. Its buttons are in the dock.
 
@@ -108,7 +108,7 @@ component Cuts inherits Group {
     }
     Choice {
         label: @tr("Layout");
-        options: [@tr("Original"), @tr("9:16 Blur"), @tr("9:16 Fill")];
+        options: [@tr("Original"), @tr("9:16 blur"), @tr("9:16 fill")];
         segment-width: 72px;
         selected: UiState.auto-options.layout;
         activated(i) => { UiState.auto-set-layout(i); }
@@ -307,7 +307,7 @@ export component AutoPage inherits VerticalLayout {
     alignment: start;
 
     PageHeader {
-        title: @tr("Convey");
+        title: @tr("Cuts & Subtitles");
         subtitle: @tr("Cut the quiet parts out of a video, or cut it by time, and add a song's or a podcast's subtitles.");
     }
 

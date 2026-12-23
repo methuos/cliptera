@@ -2,8 +2,8 @@
 //! other pages' last choices, kept only while Cliptera runs.
 //!
 //! Every start is clean: the file holds the theme, the output folder, the
-//! graphics card and update choices and each section's settings (9:16, Edit
-//! and Convey), never what was opened, a page's last choices or how the
+//! graphics card and update choices and each section's settings (Vertical, Edit
+//! and Cuts & Subtitles), never what was opened, a page's last choices or how the
 //! window was left. Those fields are
 //! `#[serde(skip)]`: never written, and ignored in a file an older version
 //! wrote. [`Settings::kept`] is what the file holds.
@@ -18,6 +18,7 @@ use serde::{Deserialize, Serialize};
 
 use super::captions::{CaptionBackground, CaptionLook, CaptionStyle, ClipLayout};
 use super::clip::RenderMode;
+use super::director::DirectorSettings;
 use super::fonts::Fonts;
 use super::studio::{CamCorners, StudioLayout};
 
@@ -230,7 +231,7 @@ pub enum SubtitleKind {
     Podcast,
 }
 
-/// Choices on the Convey page.
+/// Choices on the Cuts & Subtitles page.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(default)]
 pub struct AutoEditSettings {
@@ -295,7 +296,7 @@ impl Recent {
     }
 }
 
-/// Settings → 9:16.
+/// Settings → Vertical.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Default, Serialize, Deserialize)]
 #[serde(default)]
 pub struct StudioSettings {
@@ -320,7 +321,7 @@ impl Default for EditSettings {
     }
 }
 
-/// Settings → Convey: how subtitles look.
+/// Settings → Cuts & Subtitles: how subtitles look.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Default, Serialize, Deserialize)]
 #[serde(default)]
 pub struct SubtitleSettings {
@@ -360,7 +361,7 @@ pub struct Settings {
     pub schema_version: u32,
     pub theme: ThemeMode,
     pub language: Language,
-    /// The webcams and gameplay last laid out on 9:16. Not saved.
+    /// The webcams and gameplay last laid out on Vertical. Not saved.
     #[serde(skip)]
     pub studio_layout: StudioLayout,
     pub studio: StudioSettings,
@@ -377,9 +378,12 @@ pub struct Settings {
     /// The Download and Record pages' last choices. Not saved.
     #[serde(skip)]
     pub download: DownloadSettings,
-    /// Convey's last choices. Not saved.
+    /// The last choices on Cuts & Subtitles. Not saved.
     #[serde(skip)]
     pub auto_edit: AutoEditSettings,
+    /// Speaker View's last choices. Kept with each project, not here.
+    #[serde(skip)]
+    pub director: DirectorSettings,
     pub tools: ToolPaths,
     /// Links opened since Cliptera started, newest first. Not saved.
     #[serde(skip)]
@@ -422,6 +426,7 @@ impl Settings {
             },
             download: DownloadSettings::default(),
             auto_edit: AutoEditSettings::default(),
+            director: DirectorSettings::default(),
             recent: Vec::new(),
             ..self.clone()
         }
@@ -456,6 +461,7 @@ impl Default for Settings {
             hardware_encoding: true,
             download: DownloadSettings::default(),
             auto_edit: AutoEditSettings::default(),
+            director: DirectorSettings::default(),
             tools: ToolPaths::default(),
             recent: Vec::new(),
             updates: UpdateSettings::default(),

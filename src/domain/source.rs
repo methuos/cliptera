@@ -113,7 +113,7 @@ impl fmt::Display for SourcePlatform {
     }
 }
 
-/// Why text typed into the Source URL field isn't a usable URL.
+/// Why text typed into the link field isn't a usable URL.
 #[derive(Debug, Clone, PartialEq, Eq, Error)]
 pub enum UrlError {
     #[error("no URL entered")]
@@ -129,7 +129,7 @@ impl UrlError {
     pub fn user_message(&self) -> String {
         match self {
             UrlError::Empty => "No URL entered".into(),
-            UrlError::Malformed(reason) => format!("Not a valid URL: {reason}"),
+            UrlError::Malformed(reason) => format!("Not a valid link: {reason}"),
             UrlError::UnsupportedScheme(scheme) => {
                 format!("Only http and https links are supported (got {scheme}:)")
             }
